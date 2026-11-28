@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "about": "What spec_gate_hook.py lets run before the brief passes spec_gate (R6, PLAN 6.3). Anything not named here waits for the brief. Add to a list to allow more; hooks.py apply copies this file next to the hook and hooks.py check compares its SHA-256.",
+  "free_tools": {
+    "about": "Built-in tools that write no repo file and start no worker (Artifact*: the PO page lives on claude.ai). SendMessage continues a worker that already runs: a 3.0.x limit (CHANGELOG).",
+    "names": ["AskUserQuestion", "TodoWrite", "TodoRead", "ToolSearch", "Skill", "ListSkills", "SearchSkills", "ListPlugins",
+              "SearchPlugins", "EnterPlanMode", "ExitPlanMode", "TaskOutput", "BashOutput", "KillShell", "KillBash", "TaskStop",
+              "ListMcpResourcesTool", "ReadMcpResourceTool", "ExitWorktree", "SendMessage", "Artifact", "ArtifactComments",
+              "ArtifactData"]
+  },
+  "mcp": {
+    "about": "mcp__<server>__<tool>, in this order: a dispatch name blocks; an allow_tools name runs; a block word anywhere in the tool name blocks; an allow word as a whole part of the tool name (split at _ - and case changes) runs; everything else blocks.",
+    "dispatch": ["mcp__ccd_session__start_session"],
+    "allow_tools": ["mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up", "mcp__ccd_session__mark_chapter"],
+    "block_words": ["write", "edit", "create", "move", "delete", "execute", "start_process", "run", "send", "post", "update",
+                    "upload", "push", "publish", "deploy", "kill", "trash", "share", "merge", "rename", "insert", "remove",
+                    "submit", "install", "apply", "reply", "react", "copy", "set", "clear", "stop", "archive", "save",
+                    "import", "export", "generate"],
+    "allow_words": ["search", "fetch", "read", "get", "list", "find", "query", "describe", "info", "status", "view"]
+  },
+  "shell": {
+    "about": "Bash / PowerShell / Monitor before the brief passes: every simple command of the line (bash -c, sh -c, cmd /c, powershell -Command, pwsh -c, eval and env opened) must be one of these, and no output may go to a file, also inside a wrapped command string. Blocked options match as OPTION, OPTION=VALUE, any prefix of a --long option (--snap = --snapshot) and a one-letter option inside a bundle (-ofile, -ro); short_values: the letters whose value follows in the same word, where reading a bundle stops (date -Iseconds).",
+    "commands": ["ls", "dir", "cat", "type", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "findstr", "find", "pwd", "cd",
+                 "echo", "date", "which", "where", "true", "get-content", "gc", "get-childitem", "gci", "select-string", "sls",
+                 "get-location", "gl", "set-location", "sl", "write-output", "write-host", "test-path", "get-item", "gi",
+                 "resolve-path", "get-date", "measure-object", "get-command", "get-filehash"],
+    "blocked_options": {"find": ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"],
+                        "rg": ["--pre", "--pre-glob", "--hostname-bin"],
+                        "date": ["-s", "--set"]},
+    "short_values": {"date": "dfIr"},
+    "null_targets": ["/dev/null", "nul", "$null", "/dev/stdout", "/dev/stderr"],
+    "git": ["status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "describe", "check-ignore"],
+    "git_options": ["-C", "--git-dir", "--work-tree", "--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs"],
+    "git_blocked_options": ["--output", "--ext-diff", "-O", "--open-files-in-pager"],
+    "dw_tools": {
+      "about": "python <script> where the script lies in DIRECTOR/tools or DIRECTOR/adapters/claude; first: the allowed first word; blocked: options that write (matched like the shell's blocked options); values: an option that may only take these values (BOOTSTRAP steps 4 and 7).",
+      "spec_gate.py": {"first": ["check"]},
+      "gate_check.py": {"blocked": ["--snapshot", "--out"]},
+      "dispatch_check.py": {},
+      "memory_size_check.py": {},
+      "privacy_scan.py": {},
+      "doctor.py": {},
+      "worktree.py": {"first": ["status", "same", "cwd"]},
+      "hooks.py": {"first": ["check"]},
+      "base_sync_check.py": {},
+      "setup_check.py": {},
+      "choice_reconcile.py": {},
+      "resume_archive.py": {},
+      "bootstrap_repo.py": {"values": {"--add": ["CLAUDE.local.md"]}},
+      "setup_project_settings.py": {"blocked": ["--apply"]}
+    }
+  },
+  "director_allow": {
+    "about": "Files in the DIRECTOR folder that may be written before the brief passes (state files and the files of BOOTSTRAP step 3, by exact name; / matches folders). tools/, adapters/ and the snapshot folder are never written by Write / Edit, before or after.",
+    "globs": ["BRIEF.md", "RESUME_STATE*.md", "DIRECTOR_STATE.md", "INDEX.md", "DECISION_REGISTER.md", "PO_PENDING.md",
+              "GUARDS.md", "DIRECTOR_LOG*.md", "HANDOFF_MANIFEST.md", "BASELINE_METRICS.md", "choice_page*.html", ".gitignore", "DIRECTOR_OPERATING_RULES.md",
+              "ACTIVE_WORKSTREAMS.md", "RISK_REGISTER.md", "director_work.json", "orders/**",
+              "reports/**", "logs/**", "research/**"]
+  },
+  "repo_root_allow": {
+    "about": "Files at the top of the checkout that may be written before the brief passes, by exact name (the fast paths and BOOTSTRAP step 4 write them).",
+    "names": ["CLAUDE.md", ".gitignore", "CLAUDE.local.md"]
+  },
+  "git_commit_allow": {
+    "about": "BOOTSTRAP step 4.3: before the brief passes, git add and git commit run only for these files at the top of the checkout, by exact name: git add -- NAME, git [-c user.name=.. -c user.email=..] commit -m MSG [-q] [--] NAME (with file names git commits only those files, never other staged changes). Any other option waits.",
+    "names": ["CLAUDE.md"]
+  }
+}

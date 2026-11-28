@@ -1,0 +1,27 @@
+{
+  "schema": "dw-base-sync/1",
+  "adapter": "adapters/claude/",
+  "overrides": {
+    "README.md": {
+      "why": "variant README (templates/VARIANT_README.md, D8, B7 sections): the base README plus 新增 / 沿用上游 / 拿掉 / 安裝 and this variant's series line; the install commands are in adapters/claude/README.md 安裝 (B19 chain budget)",
+      "base_sha256": "33ec0cce4dcab786711dfe438a3ee180a33d5e5144cbf6bb14c5f9034f3e5755"
+    },
+    "CHANGELOG.md": {
+      "why": "the variant's own history (3.0.0-cld.1 and the upstream handling table); the base history is kept byte for byte in CHANGELOG-upstream.md",
+      "base_sha256": "75f71e10d130fbd1bd69a12c2b7996d411f9bdacf7e6c4ace16853850b7bfcbe"
+    },
+    "VERSION": {
+      "why": "the variant version 3.0.0-cld.1; the base version is in BASE_VERSION",
+      "base_sha256": "2985be8b28d3ade858e8d8fb4bc22f565b1bf6020dff982dce141f7721b9999c"
+    }
+  },
+  "not_ported": {},
+  "variant_files": {
+    "BASE_VERSION": "the base release this variant carries (base_sync_check compares it with the base VERSION)",
+    "CHANGELOG-upstream.md": "byte copy of the base CHANGELOG.md at BASE_VERSION",
+    ".github/workflows/claude-adapter.yml": "CI for the Claude adapter: selftest_claude.py and base_sync_check.py against the base release in BASE_VERSION (review phase 2, ruling 5); a file of its own so selftest.yml stays the base's"
+  },
+  "variant_rules": {
+    "beginner fast path": "BOOTSTRAP.md (a base file, unchanged) defers tools/ to after the card is locked; the variant README 安裝 gives the order - install.py, bootstrap_repo.py and hooks.py apply --beginner (lines 1, 2 and 4 of adapters/claude/README.md 安裝) in the same turn, after fast-path point 2 and before the first requirement question - so the R6 gate is in place for the whole talk (review P1-7)"
+  }
+}

@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Claude Code adapter (3.0.0-cld.1, R6 / PLAN 6.3): the spec gate as a PreToolUse hook, in general AND beginner mode.
+
+  "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "onFailure": "block", "command":
+      "<PY> -I -X utf8 <D>/adapters/claude/spec_gate_hook.py --tools <D>/tools --brief <D>/BRIEF.md --director <D>"}]}]
+
+R6 is a guard against slips, not a security boundary (adapters/claude/README.md lists the known ways around it).
+Before the brief passes `spec_gate.py check` (LOCKED, the user's words and time, no open item, content filled in,
+prior-art survey, approved snapshot = this exact brief) a call runs only when it is on the read-only side
+(GATE_RULES.json beside this file, or --rules):
+  read     Read / Glob / Grep / LS / NotebookRead / WebSearch / WebFetch, and an Agent / Task of a read-only type
+           (--read-only-agent, default Explore, Plan, claude-code-guide, web-fetch) without isolation=worktree. These
+           are answered from the tool name alone, before anything is loaded: they run even when the hook is broken.
+  free     the built-in tools of free_tools (questions, plans, tool search...; no file written, no worker started)
+  shell    Bash / PowerShell / Monitor when every simple command of the line is on the read-only list (git status /
+           log / diff / show / branch --list..., ls, cat, grep, rg, find, the read-only DW tools in DIRECTOR/tools)
+           and no output goes to a file; bash -c, sh -c, cmd /c, powershell -Command, pwsh -c, eval and env are opened
+           and their commands checked too, and each wrapped string gets the same file-output check (cld fix L3); a
+           line that cannot be split that way waits. Blocked options also match as a --long prefix and inside a
+           one-letter bundle (cld fix L1 / L4); after cd, relative DW tools and git add / commit wait
+  init     BOOTSTRAP steps 3, 4, 7 and 11 in general mode (cld fix L2): bootstrap_repo.py (--add CLAUDE.local.md only),
+           setup_project_settings.py without --apply, git check-ignore, and `git add` / `git commit -m MSG -- NAME`
+           of the git_commit_allow names (CLAUDE.md) only
+  mcp      an MCP tool whose name reads (search / fetch / read / get / list...) and has no write word
+  write    Write / Edit / MultiEdit / NotebookEdit of a DIRECTOR state file or a file of BOOTSTRAP step 3
+           (director_allow), of CLAUDE.md, CLAUDE.local.md or .gitignore at the top of the checkout (exact names), or
+           of a file outside any git checkout
+Everything else waits for the brief (exit 2; the reason goes to Claude on stderr): product code, branches,
+worktrees, workers (Agent, claude -p, start_session), other MCP tools, unknown tools.
+
+Always blocked, also after the brief passes: `spec_gate.py approve` (approve anywhere in the arguments) and
+`gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR) from a shell
+(only the user approves: in a terminal, or with the `!` prefix in Claude Code), and Write / Edit into DIRECTOR/tools,
+DIRECTOR/adapters, the snapshot folder or a .claude/settings*.json.
+
+When the brief passes, every other call runs. The brief is read on each gated call (no cache), so a brief edited
+after approval (CHANGED) closes the gate again at once. A hook input that is not a JSON object, a brief that cannot be
+read, a broken GATE_RULES.json or any error of this hook blocks a call that is not a read (exit 2): no result is
+never a pass. The hook entry has "onFailure": "block" (Claude Code 2.1.295 or later), so a hook that cannot start
+blocks too. Standard library only.
+"""
+import argparse
+import fnmatch
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+READ_TOOLS = ("Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch")
+AGENT_TOOLS = ("Agent", "Task")
+READ_ONLY_AGENTS = ("Explore", "Plan", "claude-code-guide", "web-fetch")
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+SHELL_TOOLS = {"Bash": "bash", "Monitor": "bash", "PowerShell": "powershell"}
+WORKTREE_TOOLS = ("EnterWorktree",)
+CHANGE_DIR = ("cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location")
+SHELL_WRAPPERS = ("bash", "sh", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh", "eval", "iex", "invoke-expression")
+PYTHON = re.compile(r"(?:python[\d.]*|pythonw|py)")
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+BRANCH_LIST = {"-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "--column",
+               "--no-column", "--color", "--no-color", "-i", "--ignore-case", "--omit-empty"}
+BRANCH_VALUE = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--abbrev"}
+APPROVE_NOTE = ("規格只能由使用者自己核准：請使用者在終端機跑 `spec_gate.py approve`，或在 Claude Code 對話框用 `!` 開頭"
+                "自己跑。Claude 不代跑。")
+
+
+class Unsplittable(Exception):
+    """A shell line, or a part of it, that cannot be read command by command."""
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def argv_values(argv, name):
+    """The values of `name VALUE` / `name=VALUE` in argv, without argparse (the read path must not fail)."""
+    out = []
+    for i, word in enumerate(argv):
+        if word == name and i + 1 < len(argv):
+            out.append(argv[i + 1])
+        elif word.startswith(name + "="):
+            out.append(word.split("=", 1)[1])
+    return out
+
+
+def read_call(call, argv):
+    """True when the call only reads and is answered from its name alone."""
+    tool, given = call.get("tool_name"), call.get("tool_input")
+    if tool in READ_TOOLS:
+        return True
+    if tool in AGENT_TOOLS and isinstance(given, dict) and given.get("isolation") != "worktree":
+        return given.get("subagent_type") in (tuple(argv_values(argv, "--read-only-agent")) or READ_ONLY_AGENTS)
+    return False
+
+
+def load_rules(path):
+    rules = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    for key, inner in (("free_tools", "names"), ("mcp", "block_words"), ("mcp", "allow_words"), ("mcp", "dispatch"),
+                       ("mcp", "allow_tools"), ("shell", "commands"), ("shell", "git"), ("shell", "null_targets"),
+                       ("shell", "git_options"), ("shell", "git_blocked_options"), ("director_allow", "globs"),
+                       ("repo_root_allow", "names")):
+        if not isinstance((rules.get(key) or {}).get(inner), list):
+            raise ValueError(f"{path}: {key}.{inner} is not a list")
+    if not isinstance(rules["shell"].get("dw_tools"), dict) or not isinstance(rules["shell"].get("blocked_options"), dict):
+        raise ValueError(f"{path}: shell.dw_tools / shell.blocked_options is not an object")
+    return rules
+
+
+def key(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def fold(name):
+    """A name or glob as the file system compares it (case folded on Windows; / kept)."""
+    return name.lower() if os.name == "nt" else name
+
+
+def inside(path, folder):
+    path, folder = key(path), key(folder)
+    return path == folder or path.startswith(folder.rstrip("\\/") + os.sep)
+
+
+# ---- shell lines ------------------------------------------------------------------------------------------------
+
+def simple(command, shell, guard, depth=0, inner=None):
+    """[(name, args, first word)] of every simple command, with bash -c / cmd /c / powershell -Command / eval / env
+    opened; Unsplittable when a part cannot be read that way. inner (a list) gets (string, shell) of every command
+    string a wrapper runs, for the redirect check (cld fix L3)."""
+    if depth > 8:
+        raise Unsplittable("nested too deep")
+    out = []
+    for words in guard.parse(command, shell):
+        if words:
+            out += expand(words, shell, guard, depth, inner)
+    return out
+
+
+def expand(words, shell, guard, depth, inner=None):
+    if ASSIGN.match(words[0]):
+        raise Unsplittable(f"sets {words[0].split('=', 1)[0]} for the command")
+    name, rest = guard.command_name(words[0]), words[1:]
+    if name == "env":
+        i = 0
+        while i < len(rest) and rest[i].startswith("-"):
+            if rest[i] in ("-i", "--ignore-environment", "-0", "--null", "-"):
+                i += 1
+            elif rest[i] in ("-u", "--unset"):
+                i += 2
+            elif rest[i].startswith("--unset="):
+                i += 1
+            else:
+                raise Unsplittable(f"env {rest[i]}")
+        rest = rest[i:]
+        if not rest:
+            return [("env", [], words[0])]
+        if ASSIGN.match(rest[0]):
+            raise Unsplittable("env sets a variable for the command")
+        return expand(rest, shell, guard, depth + 1, inner)
+    if name in SHELL_WRAPPERS:
+        low = [w.lower() for w in rest]
+        if name in ("powershell", "pwsh") and any(w in ("-f", "-fi", "-fil", "-file", "-e", "-ec") or
+                                                  len(w) > 3 and "-encodedcommand".startswith(w) for w in low):
+            raise Unsplittable(f"{name} runs a file or an encoded command")
+        run = guard.string_run(name, rest)
+        if run is None:
+            raise Unsplittable(f"{name} without a command string")
+        if inner is not None:
+            inner.append(run)
+        return simple(run[0], run[1], guard, depth + 1, inner)
+    return [(name, rest, words[0])]
+
+
+def script_of(name, rest, word):
+    """(script word, its args) when the command runs a Python script, else None; Unsplittable for python -c / -m."""
+    if name.endswith(".py"):
+        return word, rest
+    if not PYTHON.fullmatch(name):
+        return None
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        w = rest[i]
+        if w in ("-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q") or name == "py" and re.fullmatch(r"-\d+(?:\.\d+)?(?:-\d+)?", w):
+            i += 1
+        elif w in ("-X", "-W"):
+            i += 2
+        elif w[:2] in ("-X", "-W"):
+            i += 1
+        else:
+            raise Unsplittable(f"{name} {w}")
+    if i >= len(rest):
+        raise Unsplittable(f"{name} without a script reads its commands from the input")
+    return rest[i], rest[i + 1:]
+
+
+def positional(args):
+    return [a for a in args if not a.startswith("-")]
+
+
+def option_hit(word, option, takes=""):
+    """True when word gives option (cld fix L1 / L4): the option itself or OPTION=VALUE; for a --long option also any
+    longer-than-"--" prefix of it, as argparse, getopt_long and git take a unique prefix (--snap = --snapshot); for a
+    one-letter -X option also -XVALUE and a bundle -aX (sort -ofile, git grep -Oless), read letter by letter up to the
+    first letter of takes (an option whose value follows in the same word: date -Iseconds is -I seconds, not -s).
+    Other one-dash words (find's -exec) only match whole. Errs on blocking: an ambiguous prefix the program itself
+    would refuse still matches."""
+    head = word.split("=", 1)[0]
+    if head == option:
+        return True
+    if option.startswith("--"):
+        return head.startswith("--") and len(head) > 2 and option.startswith(head)
+    if len(option) == 2 and option[0] == "-" and option[1] != "-" and word.startswith("-") and not word.startswith("--"):
+        for letter in word[1:]:
+            if letter == option[1]:
+                return True
+            if letter in takes:
+                return False
+    return False
+
+
+def first_hit(args, options, takes=""):
+    """The first word of args that gives one of options (option_hit), or None."""
+    return next((a for a in args if any(option_hit(a, o, takes) for o in options)), None)
+
+
+APPROVE_OPTIONS = {"gate_check.py": ("--snapshot",)}  # cld fix L1: matched with option_hit, so --snap counts
+APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|"
+                           r"gate_check(?:\.py)?\W[^\n]*--sn(?:a(?:p(?:s(?:h(?:o(?:t)?)?)?)?)?)?(?![\w-])", re.I)
+
+
+def approves(commands):
+    """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot), or None.
+    cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
+    prefix (--snap, --snaps=DIR)."""
+    for name, rest, word in commands:
+        try:
+            found = script_of(name, rest, word)
+        except Unsplittable:
+            continue
+        if not found:
+            continue
+        script, args = found
+        base = re.split(r"[\\/]", script)[-1].lower()
+        if base == "spec_gate.py" and "approve" in args or first_hit(args, APPROVE_OPTIONS.get(base, ())):
+            return f"{base} {' '.join(args[:3])}".strip()
+    return None
+
+
+GIT_IDENTITY = re.compile(r"user\.(?:name|email)=[^\n]*")  # git -c user.name=... -c user.email=... (docs/13 step 4.3)
+COMMIT_MESSAGE = ("-m", "--message")
+
+
+def commit_reason(sub, args, base, rules, common):
+    """cld fix L2: None when `git add` / `git commit` only touches a name of git_commit_allow (CLAUDE.md, BOOTSTRAP
+    step 4.3), else why it waits. add: only `--` and those names. commit: -m MSG / -q and at least one pathspec, all
+    of them those names; with pathspecs git commits only those files (--only), never other staged changes."""
+    names = [fold(n) for n in rules["git_commit_allow"]["names"]]
+    specs, j = [], 0
+    while j < len(args):
+        word = args[j]
+        if word == "--":
+            specs += args[j + 1:]
+            break
+        if sub == "commit" and word.startswith("-") and not word.startswith("--") and len(word) > 2 and word[1] == "m":
+            j += 1  # -mMESSAGE
+            continue
+        if sub == "commit" and word.split("=", 1)[0] in COMMIT_MESSAGE:
+            j += 1 if "=" in word else 2
+            continue
+        if sub == "commit" and word in ("-q", "--quiet"):
+            j += 1
+            continue
+        if word.startswith("-"):
+            return f"git {sub} {word.split('=', 1)[0]}"
+        specs.append(word)
+        j += 1
+    if not specs:
+        return f"git {sub} without a file name (only {', '.join(rules['git_commit_allow']['names'])} before the brief)"
+    if base is None:
+        return f"git {sub} with a relative folder and no cwd"
+    repo = common.find_repo(base)
+    if repo is None:
+        return f"git {sub} outside a git checkout"
+    for spec in specs:
+        if re.search(r"[*?\[\]]", spec) or spec.startswith(":"):
+            return f"git {sub} {spec} (a pattern, not a file name)"
+        rel = os.path.relpath(key(os.path.join(base, spec)), key(repo.root))
+        if rel not in names:
+            return f"git {sub} {spec} (only {', '.join(rules['git_commit_allow']['names'])} at the top of the checkout)"
+    return None
+
+
+def git_reason(rest, rules, cwd=None, common=None):
+    shell = rules["shell"]
+    i, base = 0, cwd
+    while i < len(rest) and rest[i].startswith("-"):
+        opt = rest[i].split("=", 1)[0]
+        if opt == "-c" and i + 1 < len(rest) and GIT_IDENTITY.fullmatch(rest[i + 1]):
+            i += 2  # cld fix L2: only the identity of a local commit, no other setting (core.fsmonitor runs a program)
+            continue
+        if opt not in shell["git_options"]:
+            return f"git {opt}"
+        if opt == "-C":
+            value = rest[i].split("=", 1)[1] if "=" in rest[i] else (rest[i + 1] if i + 1 < len(rest) else "")
+            base = os.path.join(base, value) if base is not None else (value if os.path.isabs(value) else None)
+        elif opt in ("--git-dir", "--work-tree"):
+            base = None  # add / commit then wait: the hook does not follow another git folder
+        i += 2 if opt in ("-C", "--git-dir", "--work-tree") and "=" not in rest[i] else 1
+    if i >= len(rest):
+        return None
+    sub, args = rest[i].lower(), rest[i + 1:]
+    if sub in ("add", "commit") and common is not None and rules.get("git_commit_allow"):
+        return commit_reason(sub, args, base, rules, common)
+    if sub not in shell["git"]:
+        return f"git {sub} is not on the read-only list"
+    bad = first_hit(args, shell["git_blocked_options"])
+    if bad:
+        return f"git {sub} {bad.split('=', 1)[0]}"
+    if sub == "branch":
+        listing = any(a in ("-l", "--list") for a in args)
+        j = 0
+        while j < len(args):
+            opt = args[j].split("=", 1)[0]
+            if opt in BRANCH_VALUE:
+                j += 2 if "=" not in args[j] and j + 1 < len(args) and not args[j + 1].startswith("-") else 1
+                continue
+            if args[j].startswith("-") and opt not in BRANCH_LIST:
+                return f"git branch {opt}"
+            if not args[j].startswith("-") and not listing:
+                return "git branch <name> makes a branch"
+            j += 1
+    return None
+
+
+def tool_reason(script, args, rules, cwd, homes):
+    base = re.split(r"[\\/]", script)[-1].lower()
+    entry = rules["shell"]["dw_tools"].get(base)
+    if not isinstance(entry, dict) or base == "about":
+        return f"{base} is not a read-only DW tool"
+    if not os.path.isabs(script) and cwd is None:
+        return f"{base} with a relative path and no cwd"
+    path = os.path.join(cwd or "", script)
+    if not any(inside(path, home) for home in homes):
+        return f"{base} outside DIRECTOR/tools and DIRECTOR/adapters/claude"
+    first = entry.get("first")
+    if first and positional(args)[:1] not in [[f] for f in first]:
+        return f"{base} {' '.join(positional(args)[:1]) or '(no command)'}"
+    bad = first_hit(args, entry.get("blocked") or [])
+    if bad:
+        return f"{base} {bad.split('=', 1)[0]}"
+    for option, allowed in (entry.get("values") or {}).items():  # cld fix L2: an option that takes only these values
+        for k, arg in enumerate(args):
+            if option_hit(arg, option):
+                value = arg.split("=", 1)[1] if "=" in arg else (args[k + 1] if k + 1 < len(args) else "")
+                if value not in allowed:
+                    return f"{base} {option} {value} (only {', '.join(allowed)} before the brief)"
+    return None
+
+
+def command_reason(name, rest, word, rules, cwd, homes, common=None):
+    """None when this simple command only reads, else why it waits."""
+    shell = rules["shell"]
+    if name == "claude":
+        return "dispatch: claude " + " ".join(rest[:2])
+    if name == "git":
+        return git_reason(rest, rules, cwd, common)
+    try:
+        found = script_of(name, rest, word)
+    except Unsplittable as error:
+        return str(error)
+    if found:
+        return tool_reason(*found, rules, cwd, homes)
+    if name not in shell["commands"]:
+        return f"{name} is not on the read-only list"
+    bad = first_hit(rest, shell["blocked_options"].get(name) or [], (shell.get("short_values") or {}).get(name, ""))
+    return f"{name} {bad}" if bad else None
+
+
+NULL_REDIRECT = r"[\d*&]?>>?\|?[ \t]*(?:{})(?=[\s;&|)]|$)"
+
+
+def inner_redirect(string, shell_name, guard, nulls):
+    """cld fix L3: the first file a wrapped command string (bash -c '...', cmd /c, powershell -Command, eval) sends
+    output to, or None. The string runs through redirect_targets like the line itself; then any > left after stream
+    joins (2>&1) and redirects to a null target counts too (eval echo x \\> f: the parse keeps the \\ the shell drops),
+    so a > inside a quoted argument of a wrapped command also waits (errs on blocking)."""
+    found = [t for t in guard.redirect_targets(string, shell_name) if t.lower() not in nulls]
+    if found:
+        return found[0] or ">"
+    rest = guard.FD_DUP.sub(" ", string)
+    rest = re.sub(NULL_REDIRECT.format("|".join(re.escape(n) for n in nulls)), " ", rest, flags=re.I)
+    return ">" if ">" in rest else None
+
+
+def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None):
+    """(always, gated): why the line is always blocked (it approves the brief), and why it waits for the brief."""
+    inner = []
+    try:
+        commands = simple(guard.FD_DUP.sub(" ", command), shell_name, guard, inner=inner)  # 2>&1: not a command
+    except Unsplittable as error:
+        rough = APPROVE_ROUGH.search(command)
+        return ("approve: " + rough.group(0)[:60] if rough else None), f"shell: {error}"
+    approve = approves(commands)
+    if approve:
+        return f"approve: {approve}", None
+    nulls = rules["shell"]["null_targets"]
+    targets = [t for t in guard.redirect_targets(command, shell_name) if t.lower() not in nulls]
+    if targets:
+        return None, f"shell: output to a file ({targets[0] or '>'})"
+    for string, inner_shell in inner:
+        target = inner_redirect(string, inner_shell, guard, nulls)
+        if target:
+            return None, f"shell: output to a file inside a wrapped command ({target})"
+    for name, rest, word in commands:
+        why = command_reason(name, rest, word, rules, cwd, homes, common)
+        if name in CHANGE_DIR:
+            cwd = None  # cld fix: after cd a relative DW tool or git add / commit no longer resolves from the call's cwd
+        if why:
+            return None, why if why.startswith("dispatch:") else f"shell: {why}"
+    return None, None
+
+
+# ---- the other tools --------------------------------------------------------------------------------------------
+
+def mcp_reason(tool, rules):
+    mcp = rules["mcp"]
+    if tool in mcp["dispatch"]:
+        return f"dispatch: {tool}"
+    if tool in mcp["allow_tools"]:
+        return None
+    name = tool.split("__", 2)[-1]
+    low = name.lower()
+    word = next((w for w in mcp["block_words"] if w in low), None)
+    if word:
+        return f"mcp: {tool} ({word})"
+    parts = {p.lower() for p in re.split(r"[_\-]+|(?<=[a-z0-9])(?=[A-Z])", name) if p}
+    return None if parts & set(mcp["allow_words"]) else f"mcp: {tool} (no read word)"
+
+
+def write_reasons(tool, given, cwd, a, rules, common, guard):
+    """(always, gated) for a Write / Edit / MultiEdit / NotebookEdit call."""
+    target = given.get("file_path") or given.get("notebook_path") or given.get("path")
+    if not isinstance(target, str) or not target:
+        return None, f"write: {tool} without a file path"
+    target = guard.plain(target)
+    if target is None:
+        return None, f"write: {tool} to a device path"
+    if not os.path.isabs(target):
+        if cwd is None:
+            return None, f"write: {tool} {target} is a relative path and the call has no cwd"
+        target = os.path.join(cwd, target)
+    director = pathlib.Path(a.director)
+    snapshots = a.snapshot_dir or str(pathlib.Path(a.brief).parent / "brief-history")
+    for folder, label in ((director / "tools", "DIRECTOR/tools"), (director / "adapters", "DIRECTOR/adapters"),
+                          (snapshots, "the snapshot folder")):
+        if inside(target, folder):
+            return f"self: {tool} into {label} (the gate's own files)", None
+    parts = pathlib.PurePath(os.path.normcase(target)).parts
+    if len(parts) > 1 and parts[-2] == ".claude" and fnmatch.fnmatch(parts[-1], "settings*.json"):
+        return f"self: {tool} {target} (Claude Code settings hold the hooks)", None
+    if key(target) == key(a.brief):
+        return None, None
+    if inside(target, director):
+        rel = os.path.relpath(key(target), key(director)).replace("\\", "/")
+        globs = [fold(g) for g in rules["director_allow"]["globs"]]
+        if any(fnmatch.fnmatchcase(rel, g) or g.endswith("/**") and rel.startswith(g[:-2]) for g in globs):
+            return None, None
+        return None, f"write: {tool} DIRECTOR/{rel} is not a state file (director_allow)"
+    repo = common.find_repo(pathlib.Path(target).parent)
+    if repo is None:
+        return None, None
+    rel = os.path.relpath(key(target), key(repo.root))
+    if rel in [fold(n) for n in rules["repo_root_allow"]["names"]]:
+        return None, None
+    return None, f"write: {tool} {target} (product code in {repo.root})"
+
+
+def reasons(call, a, rules, common, guard):
+    """(always, gated): why the call is blocked even after the brief passes, and why it waits for the brief."""
+    tool, given = call.get("tool_name"), call.get("tool_input")
+    given = given if isinstance(given, dict) else {}
+    cwd = call.get("cwd") if isinstance(call.get("cwd"), str) and call.get("cwd") else None
+    if not isinstance(tool, str) or not tool:
+        return None, "tool: the call names no tool"
+    if tool in rules["free_tools"]["names"]:
+        return None, None
+    if tool in WRITE_TOOLS:
+        return write_reasons(tool, given, cwd, a, rules, common, guard)
+    if tool in SHELL_TOOLS:
+        command = given.get("command")
+        if not isinstance(command, str):
+            return None, f"shell: {tool} without a command"
+        tools = pathlib.Path(a.tools)
+        homes = (tools, tools.parent / "adapters" / "claude", HERE)
+        return shell_reasons(command, SHELL_TOOLS[tool], guard, rules, cwd, homes, common)
+    if tool in WORKTREE_TOOLS:
+        return None, f"branch: {tool}"
+    if tool in AGENT_TOOLS:
+        if given.get("isolation") == "worktree":
+            return None, f"dispatch: {tool} with isolation=worktree"
+        return None, f"dispatch: {tool} {given.get('subagent_type') or 'general-purpose'}"
+    if tool.startswith("mcp__"):
+        return None, mcp_reason(tool, rules)
+    return None, f"tool: {tool} is not on the list (GATE_RULES.json)"
+
+
+def blocked(why, extra=(), tail=""):
+    print(f"spec_gate_hook: BLOCKED ({why}).{tail}", file=sys.stderr)
+    for line in extra:
+        print(line, file=sys.stderr)
+    return 2
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace") if sys.stdin is not None else ""
+    try:
+        call = json.loads(raw)
+    except ValueError:
+        call = None
+    if isinstance(call, dict) and read_call(call, argv):
+        return 0  # a read: answered before anything that can fail is loaded
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+        return gate(call, argv)
+    except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
+        return blocked(f"hook error: {type(error).__name__}: {str(error)[:300]}",
+                       ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下；跑 `hooks.py check` 找原因。"])
+
+
+def gate(call, argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tools", required=True, help="the installed DIRECTOR/tools (spec_gate.py, hook_guard.py, _common.py)")
+    ap.add_argument("--brief", required=True, help="DIRECTOR/BRIEF.md")
+    ap.add_argument("--director", required=True, help="the DIRECTOR folder (its state files may be written)")
+    ap.add_argument("--snapshot-dir", help="approved snapshots (default: brief-history/ beside the brief)")
+    ap.add_argument("--rules", help="the gate rules (default: GATE_RULES.json beside this file)")
+    ap.add_argument("--read-only-agent", action="append", help="an Agent type that may run before the gate "
+                    f"(repeatable; default {', '.join(READ_ONLY_AGENTS)})")
+    a = ap.parse_args(argv)
+    if not isinstance(call, dict):
+        return blocked("the hook input is not a JSON object; no result is never a pass")
+    tools = pathlib.Path(a.tools)
+    common, guard = load(tools / "_common.py", "dw_common"), load(tools / "hook_guard.py", "hook_guard")
+    rules = load_rules(a.rules or HERE / "GATE_RULES.json")
+    always, why = reasons(call, a, rules, common, guard)
+    if always:
+        return blocked(always, [APPROVE_NOTE if always.startswith("approve:") else
+                                "這是規格閘門自己的檔（或 Claude Code 的 hook 設定），Write / Edit 一律不改；要改請使用者自己動手。"])
+    if why is None:
+        return 0
+    spec = load(tools / "spec_gate.py", "spec_gate")
+    status, lines = spec.check(a.brief, a.snapshot_dir or spec.default_folder(a.brief))
+    if status == "PASS":
+        return 0
+    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*lines[:6],
+                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md，使用者確認後由使用者自己跑 `spec_gate.py approve`"
+                   "（終端機或 `!` 開頭），再寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
