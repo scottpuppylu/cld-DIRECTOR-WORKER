@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (4.0.0+cld.3): put the Claude hooks of one repo in place and check them, per worktree.
+"""Claude Code adapter (4.0.1+cld.4): put the Claude hooks of one repo in place and check them, per worktree.
 
   python -I -X utf8 adapters/claude/hooks.py check --repo REPO --tools DIRECTOR/tools [--beginner] [--only-this]
   python -I -X utf8 adapters/claude/hooks.py apply --repo REPO --tools DIRECTOR/tools [--beginner] [--only-this]
                                                    [-- <setup_project_settings.py options>]
 
 --tools is the project's installed base tools (install.py install --to DIRECTOR/tools). apply:
-  1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, GATE_RULES.json, hooks.py, hook_json.py) to
-     DIRECTOR/adapters/claude/ and checks
-     each copy's SHA-256, so the hooks never point into a rules checkout that may move;
+  1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, approval_hook.py, guard_check.py, GATE_RULES.json,
+     hooks.py, hook_json.py) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
+     into a rules checkout that may move;
+     cld.4: puts guard_check.py into DIRECTOR/tools (BOOTSTRAP step 11; the spec gate never lets Claude write
+     there, so a trusted install step does it): written when missing or when the file there carries the
+     `dw-cld-guard-check` mark (an older copy); a guard_check.py without the mark is the project's own and is KEPT;
+     guard_check.json beside the adapter keeps REPO and the mode for it;
   2. with options after `--`: runs DIRECTOR/tools/setup_project_settings.py --repo REPO --apply <options> first
      (hook_guard, audit log, inject_scan, resume_inject... exactly as the base documents them, e.g. --runtime-guard);
      with --beginner it always runs it and adds --danger-guard when it is not given (cld review P1-1): the B7
@@ -22,9 +26,12 @@
      - R6: adds the spec gate PreToolUse entry (matcher *, onFailure block) that runs spec_gate_hook.py --brief
        DIRECTOR/BRIEF.md (--brief to change it): no product-code write, branch, worktree or worker dispatch before
        the brief passes spec_gate. It is added in general AND beginner mode, without asking;
+     - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief /
+       --director: the user approves the brief by typing 「核准規格」 in the chat (no terminal, no `!`);
   4. runs check.
 check, per worktree: the spec gate entry is the one this copy writes and answers as it must (a Read runs, a Write of
-product code with no brief is blocked, a Write into DIRECTOR runs); no classic post hook is left beside the
+product code with no brief is blocked, a Write into DIRECTOR runs); the approval entry is there once and answers a
+plain prompt with nothing and exit 0; no classic post hook is left beside the
 dispatcher (an action log line twice is a FAIL) and the dispatcher writes one line per call into a temp log (the
 real log gets no test line); hook_guard is in place (matcher *, onFailure block, a profile; doctor.py tests it further)
 unless --beginner, where the base installs no classic hook_guard (docs/12); --beginner wants the --danger-guard entry
@@ -39,7 +46,9 @@ check, once (P1-6), because a hook that answers right in a test may still never 
     < 2.1.295 FAIL (no onFailure); on Windows < 2.1.310 without Git Bash FAIL; < 2.1.314 WARN (Monitor skips hooks);
     unknown WARN;
   - every copy in DIRECTOR/adapters/claude against its source here, by SHA-256: changed or missing is a FAIL. Run from
-    the deployed copy itself, there is nothing to compare with: WARN.
+    the deployed copy itself, there is nothing to compare with: WARN;
+  - DIRECTOR/tools/guard_check.py: missing, or a marked copy that is not this one, is a FAIL (NO_GUARD_CHECK /
+    STALE_GUARD_CHECK); the project's own (no mark) prints KEPT.
   WARN is never PASS: what cannot be told is not passed.
 
 Per worktree: OK / SET / MISSING (...) / NOT_IGNORED / BAD_JSON / CONFLICT (two action logs) / DISABLED / HOOK_FAIL /
@@ -62,10 +71,12 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-FILES = ("post_tool_hook.py", "spec_gate_hook.py", "GATE_RULES.json", "hooks.py", "hook_json.py")
+FILES = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py", "GATE_RULES.json", "hooks.py",
+         "hook_json.py")
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 CLASSIC = ("audit_log.py", "inject_scan.py", "poll_hint.py")
-DISPATCHER, GATE = "post_tool_hook.py", "spec_gate_hook.py"
+DISPATCHER, GATE, APPROVAL, GUARD_CHECK = "post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py"
+GUARD_MARK = b"# dw-cld-guard-check"
 REL = pathlib.Path(".claude") / "settings.local.json"
 PY = pathlib.Path(sys.executable).as_posix()
 
@@ -100,6 +111,60 @@ def deploy(tools, common):
             raise CannotRun(f"copy of {name} to {target} does not match its source")
         lines.append(f"DEPLOY      {dst.as_posix()}")
     return target, lines
+
+
+def place_guard_check(tools, adapter, common, repo, beginner):
+    """cld.4: BOOTSTRAP step 11's DIRECTOR/tools/guard_check.py from this adapter; lines to print."""
+    src, dst = HERE / GUARD_CHECK, pathlib.Path(tools) / GUARD_CHECK
+    lines = []
+    if dst.is_file() and GUARD_MARK not in dst.read_bytes()[:400]:
+        lines.append(f"KEPT        {dst.as_posix()} (the project's own guard_check.py, no {GUARD_MARK.decode()} mark)")
+    elif not dst.is_file() or sha(dst) != sha(src):
+        common.write_bytes_atomic(dst, src.read_bytes())
+        if sha(dst) != sha(src):
+            raise CannotRun(f"{dst} does not match its source after writing")
+        lines.append(f"GUARD_CHECK {dst.as_posix()} (BOOTSTRAP step 11, written by hooks.py apply)")
+    conf = pathlib.Path(adapter) / "guard_check.json"
+    want = {"repo": pathlib.Path(repo).as_posix(), "beginner": bool(beginner)}
+    try:
+        have = json.loads(conf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        have = None
+    if have != want:
+        common.write_json_atomic(conf, want)
+    return lines
+
+
+def guard_check_state(tools):
+    """(problems, notes) for DIRECTOR/tools/guard_check.py."""
+    src, dst = HERE / GUARD_CHECK, pathlib.Path(tools) / GUARD_CHECK
+    if not dst.is_file():
+        return [f"NO_GUARD_CHECK {dst.as_posix()} (BOOTSTRAP step 11: hooks.py apply puts it there)"], []
+    if GUARD_MARK not in dst.read_bytes()[:400]:
+        return [], [f"KEPT        {dst.as_posix()} (the project's own guard_check.py)"]
+    if sha(dst) != sha(src):
+        return [f"STALE_GUARD_CHECK {dst.as_posix()} (not this adapter's copy: hooks.py apply writes it again)"], []
+    return [], []
+
+
+def approval_command(adapter, tools, brief, director):
+    return (f'"{PY}" -I -X utf8 "{(adapter / APPROVAL).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}" '
+            f'--brief "{pathlib.Path(brief).as_posix()}" --director "{pathlib.Path(director).as_posix()}"')
+
+
+def is_approval(hook):
+    return isinstance(hook, dict) and APPROVAL in str(hook.get("command", ""))
+
+
+def approval_entry(command):
+    return {"hooks": [{"type": "command", "command": command}]}
+
+
+def approval_works(command, wt):
+    """A plain prompt gets no output and exit 0 (the hook never blocks a prompt): (ok, detail)."""
+    code, out, _ = run_hook(command, {"hook_event_name": "UserPromptSubmit", "prompt": "dw hook test",
+                                      "session_id": "dw-hook-test", "cwd": str(wt)}, wt)
+    return code == 0 and not out.strip(), f"approval={code}"
 
 
 def gate_command(adapter, tools, brief, director):
@@ -218,7 +283,7 @@ def post_entry(command):
     return {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
 
 
-def fix(data, adapter, gate_cmd):
+def fix(data, adapter, gate_cmd, approval_cmd):
     """Write the wanted hooks into data; returns a problem text or None."""
     post_cmd, problem = wanted_post(data, adapter)
     if problem:
@@ -229,6 +294,7 @@ def fix(data, adapter, gate_cmd):
             want = post_entry(post_cmd) if event == "PostToolUse" or has_audit else None
             put_entry(data, event, want, ours)
     put_entry(data, "PreToolUse", gate_entry(gate_cmd), is_gate)
+    put_entry(data, "UserPromptSubmit", approval_entry(approval_cmd), is_approval)
     return None
 
 
@@ -352,7 +418,7 @@ def disabled_here(wt, data, doctor):
     return [name for name, d in layers if d.get("disableAllHooks") is True]
 
 
-def problems(data, adapter, gate_cmd, beginner, setup):
+def problems(data, adapter, gate_cmd, beginner, setup, approval_cmd):
     """What is missing in data (a list of short texts)."""
     out = []
     gates = [h for e in (data.get("hooks") or {}).get("PreToolUse") or [] if isinstance(e, dict)
@@ -362,6 +428,10 @@ def problems(data, adapter, gate_cmd, beginner, setup):
     if len(gates) != 1 or gates[0].get("command") != gate_cmd or gates[0].get("onFailure") != "block" \
             or (entry or {}).get("matcher") != "*":
         out.append("spec_gate")
+    approvals = [h for e in (data.get("hooks") or {}).get("UserPromptSubmit") or [] if isinstance(e, dict)
+                 for h in e.get("hooks") or [] if is_approval(h)]
+    if len(approvals) != 1 or approvals[0].get("command") != approval_cmd:
+        out.append("chat approval (UserPromptSubmit approval_hook.py)")
     post_cmd, problem = wanted_post(data, adapter)
     if problem:
         out.append(f"post hooks ({problem})")
@@ -435,6 +505,7 @@ def run(a, passthrough):
     adapter = director / "adapters" / "claude"
     if a.action == "apply":
         adapter, lines = deploy(tools, common)
+        lines += place_guard_check(tools, adapter, common, found.root, a.beginner)
         for line in lines:
             print(line)
         if passthrough:
@@ -448,10 +519,15 @@ def run(a, passthrough):
                 print("CLAUDE_HOOKS: FAIL worktrees=0 problems=1")
                 return 1
     gate_cmd = gate_command(adapter, tools, brief, director)
+    approval_cmd = approval_command(adapter, tools, brief, director)
     doctor = load(tools / "doctor.py", "dw_doctor") if (tools / "doctor.py").is_file() else None
     fails, warns = environment(a, doctor)
     stale, more = copies(adapter)
     fails, warns = fails + stale, warns + more
+    missing_guard, kept = guard_check_state(tools)
+    fails += missing_guard
+    for line in kept:
+        print(line)
     trees = [found.root] if a.only_this else list(setup.worktrees(found.root))
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     count = 0
@@ -472,7 +548,7 @@ def run(a, passthrough):
             print(f"NOT_IGNORED {wt} left untouched (bootstrap_repo.py --repo <this worktree> ignores it)")
             count += 1
             continue
-        miss = problems(data, adapter, gate_cmd, a.beginner, setup)
+        miss = problems(data, adapter, gate_cmd, a.beginner, setup, approval_cmd)
         label = "OK"
         if miss and a.action == "apply" and miss != [m for m in miss if m.startswith("hook_guard")]:
             if path.exists():
@@ -480,7 +556,7 @@ def run(a, passthrough):
                 backup.mkdir(parents=True, exist_ok=True)
                 tag = hashlib.sha1(str(wt.resolve()).encode("utf-8")).hexdigest()[:8]
                 shutil.copy2(path, backup / f"{wt.name}-{tag}-{stamp}.claude-hooks.settings.local.json")
-            problem = fix(data, adapter, gate_cmd)
+            problem = fix(data, adapter, gate_cmd, approval_cmd)
             if problem:
                 print(f"CONFLICT    {wt} ({problem}) left untouched")
                 count += 1
@@ -488,7 +564,7 @@ def run(a, passthrough):
             path.parent.mkdir(exist_ok=True)
             common.write_json_atomic(path, data)
             data = json.loads(path.read_text(encoding="utf-8"))
-            miss, label = problems(data, adapter, gate_cmd, a.beginner, setup), "SET"
+            miss, label = problems(data, adapter, gate_cmd, a.beginner, setup, approval_cmd), "SET"
         if miss:
             print(f"MISSING     {wt} ({', '.join(miss)})")
             count += 1
@@ -498,7 +574,7 @@ def run(a, passthrough):
             print(f"DISABLED    {wt} (disableAllHooks is true in the {', '.join(off)} settings: no hook runs)")
             count += 1
             continue
-        tests = [gate_works(gate_cmd, wt, director)]
+        tests = [gate_works(gate_cmd, wt, director), approval_works(approval_cmd, wt)]
         post_cmd = wanted_post(data, adapter)[0]
         if post_cmd:
             tests.append(post_works(post_cmd, wt))

@@ -33,7 +33,7 @@
     "git_options": ["-C", "--git-dir", "--work-tree", "--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs"],
     "git_blocked_options": ["--output", "--ext-diff", "-O", "--open-files-in-pager"],
     "dw_tools": {
-      "about": "python <script> where the script lies in DIRECTOR/tools or DIRECTOR/adapters/claude; first: the allowed first word; blocked: options that write (matched like the shell's blocked options); values: an option that may only take these values (BOOTSTRAP steps 4 and 7).",
+      "about": "python <script> where the script lies in DIRECTOR/tools or DIRECTOR/adapters/claude; first: the allowed first word (\"\" = no word); blocked: options that write (matched like the shell's blocked options); values: an option that may only take these values (BOOTSTRAP steps 4 and 7).",
       "spec_gate.py": {"first": ["check"]},
       "gate_check.py": {"blocked": ["--snapshot", "--out"]},
       "dispatch_check.py": {},
@@ -47,7 +47,8 @@
       "choice_reconcile.py": {},
       "resume_archive.py": {},
       "bootstrap_repo.py": {"values": {"--add": ["CLAUDE.local.md"]}},
-      "setup_project_settings.py": {"blocked": ["--apply"]}
+      "setup_project_settings.py": {"blocked": ["--apply"]},
+      "guard_check.py": {"first": ["", "fixed"]}
     }
   },
   "director_allow": {

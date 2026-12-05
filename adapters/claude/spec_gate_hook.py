@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (4.0.0+cld.3; since 3.0.0-cld.1, R6 / PLAN 6.3): the spec gate as a PreToolUse hook, in
+"""Claude Code adapter (4.0.1+cld.4; since 3.0.0-cld.1, R6 / PLAN 6.3): the spec gate as a PreToolUse hook, in
 general AND beginner mode.
 
   "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "onFailure": "block", "command":
@@ -29,10 +29,15 @@ prior-art survey, approved snapshot = this exact brief) a call runs only when it
 Everything else waits for the brief (exit 2; the reason goes to Claude on stderr): product code, branches,
 worktrees, workers (Agent, claude -p, start_session), other MCP tools, unknown tools.
 
-Always blocked, also after the brief passes: `spec_gate.py approve` (approve anywhere in the arguments) and
-`gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR) from a shell
-(only the user approves: in a terminal, or with the `!` prefix in Claude Code), and Write / Edit into DIRECTOR/tools,
-DIRECTOR/adapters, the snapshot folder or a .claude/settings*.json.
+Always blocked, also after the brief passes: `spec_gate.py approve` (approve anywhere in the arguments),
+`gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR) and approval_hook.py from a shell (only the user
+approves), and Write / Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, a .claude/settings*.json or
+the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects).
+
+cld.4: the user approves in the chat. approval_hook.py (UserPromptSubmit) writes a pending record when the user
+types 「核准規格」; here, on a gated call, approval_hook.settle accepts the brief only with a record backed by a line
+the user typed (origin human in the session transcript) and then writes the snapshot. A snapshot with no such
+record (spec_gate.py approve run by hand) does not open the gate.
 
 When the brief passes, every other call runs. The brief is read on each gated call (no cache), so a brief edited
 after approval (CHANGED) closes the gate again at once. A hook input that is not a JSON object, a brief that cannot be
@@ -63,8 +68,8 @@ ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 BRANCH_LIST = {"-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "--column",
                "--no-column", "--color", "--no-color", "-i", "--ignore-case", "--omit-empty"}
 BRANCH_VALUE = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--abbrev"}
-APPROVE_NOTE = ("規格只能由使用者自己核准：請使用者在終端機跑 `spec_gate.py approve`，或在 Claude Code 對話框用 `!` 開頭"
-                "自己跑。Claude 不代跑。")
+APPROVE_NOTE = ("規格只能由使用者自己核准：請使用者在對話裡打一句「核准規格」（不用開終端機）。Claude 不代跑核准指令，"
+                "也不寫核准紀錄。")
 
 
 class Unsplittable(Exception):
@@ -229,7 +234,7 @@ def first_hit(args, options, takes=""):
 
 
 APPROVE_OPTIONS = {"gate_check.py": ("--snapshot",)}  # cld fix L1: matched with option_hit, so --snap counts
-APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|"
+APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|approval_hook|"
                            r"gate_check(?:\.py)?\W[^\n]*--sn(?:a(?:p(?:s(?:h(?:o(?:t)?)?)?)?)?)?(?![\w-])", re.I)
 
 
@@ -246,6 +251,8 @@ def approves(commands):
             continue
         script, args = found
         base = re.split(r"[\\/]", script)[-1].lower()
+        if base == "approval_hook.py":  # cld.4: only Claude Code runs it, with the prompt the user sent
+            return f"{base} {' '.join(args[:3])}".strip()
         if base == "spec_gate.py" and "approve" in args or first_hit(args, APPROVE_OPTIONS.get(base, ())):
             return f"{base} {' '.join(args[:3])}".strip()
     return None
@@ -348,7 +355,7 @@ def tool_reason(script, args, rules, cwd, homes):
     if not any(inside(path, home) for home in homes):
         return f"{base} outside DIRECTOR/tools and DIRECTOR/adapters/claude"
     first = entry.get("first")
-    if first and positional(args)[:1] not in [[f] for f in first]:
+    if first and positional(args)[:1] not in [[f] if f else [] for f in first]:  # cld.4: "" = no first word
         return f"{base} {' '.join(positional(args)[:1]) or '(no command)'}"
     bad = first_hit(args, entry.get("blocked") or [])
     if bad:
@@ -456,8 +463,9 @@ def write_reasons(tool, given, cwd, a, rules, common, guard):
         target = os.path.join(cwd, target)
     director = pathlib.Path(a.director)
     snapshots = a.snapshot_dir or str(pathlib.Path(a.brief).parent / "brief-history")
+    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
     for folder, label in ((director / "tools", "DIRECTOR/tools"), (director / "adapters", "DIRECTOR/adapters"),
-                          (snapshots, "the snapshot folder")):
+                          (snapshots, "the snapshot folder"), (config / "projects", "the session transcripts")):
         if inside(target, folder):
             return f"self: {tool} into {label} (the gate's own files)", None
     parts = pathlib.PurePath(os.path.normcase(target)).parts
@@ -552,16 +560,23 @@ def gate(call, argv):
     always, why = reasons(call, a, rules, common, guard)
     if always:
         return blocked(always, [APPROVE_NOTE if always.startswith("approve:") else
-                                "這是規格閘門自己的檔（或 Claude Code 的 hook 設定），Write / Edit 一律不改；要改請使用者自己動手。"])
+                                "這是規格閘門自己的檔（或 Claude Code 的 hook 設定、對話紀錄），Write / Edit 一律不改；"
+                                "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:
         return 0
     spec = load(tools / "spec_gate.py", "spec_gate")
-    status, lines = spec.check(a.brief, a.snapshot_dir or spec.default_folder(a.brief))
-    if status == "PASS":
-        return 0
+    folder = a.snapshot_dir or spec.default_folder(a.brief)
+    status, lines = spec.check(a.brief, folder)
+    problems = [line for line in lines if line.lstrip().startswith("- ")]
+    if status == "PASS" or status == "FAIL" and all(re.match(r"\s*- (?:NOT_APPROVED|CHANGED):", p) for p in problems):
+        approval = load(HERE / "approval_hook.py", "dw_cld_approval")  # cld.4: only the user's chat line approves
+        ok, more = approval.settle(spec, common, a.brief, folder, status)
+        if ok:
+            return 0
+        status, lines = "FAIL", [*lines, *more]
     return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*lines[:6],
-                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md，使用者確認後由使用者自己跑 `spec_gate.py approve`"
-                   "（終端機或 `!` 開頭），再寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"])
+                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間和原話），再請使用者在對話裡打一句"
+                   "「核准規格」（不用開終端機），然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"])
 
 
 if __name__ == "__main__":

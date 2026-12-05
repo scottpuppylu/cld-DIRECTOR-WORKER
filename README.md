@@ -17,7 +17,7 @@
    你自己的 RESUME_STATE、決策登記、PO 待決頁、壓縮門檻設定、記憶索引檢查。
    小白模式下，完整建置等談完需求、要開第一位 worker 前再做。
 3. 會影響其他專案或使用者層設定的事（關 plugin 或 connector、帳號、付費、推送、
-   公開發布、刪除），一律先列清單問我，不要自己做。
+   公開發布、刪除），一律先列清單問我，我說好再由你做。
 4. 建置完成後，照 BOOTSTRAP.md 第 13 步給我第一份回報，用繁體中文。
 5. 開工前先跟我談需求，寫成專案初衷卡給我確認（BOOTSTRAP.md 第 14 步）；
    之後每張工單都要對到初衷卡。我可以用一句話同時確認卡和同意開工。
@@ -73,15 +73,15 @@
 
 ## 所屬系列
 
-本變體＝基板 `4.0.0`（凍結 `80942a9`）＋`adapters/claude/`。
+本變體＝基板 `4.0.1`（`6ed4b2d`）＋`adapters/claude/`。
 
 | repo | 平台 | 目前版號 | 適合什麼情況用 |
 |---|---|---|---|
-| 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限 | `4.0.0` | 做新變體，或只讀規則和工具 |
-| cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `4.0.0+cld.3` | 用 Claude Code |
-| dsh https://github.com/scottpuppylu/dsh-DIRECTOR-WORKER | DeepSeek | `4.0.0+ds.9` | 用 DeepSeek |
-| cdx https://github.com/scottpuppylu/cdx-DIRECTOR-WORKER | Codex | `4.0.0+cdx.14` | 用 OpenAI Codex |
-| agy https://github.com/scottpuppylu/agy-DIRECTOR-WORKER | Antigravity | `4.0.0+agy.8` | 用 Google Antigravity |
+| 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限 | `4.0.1` | 做新變體，或只讀規則和工具 |
+| cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `4.0.1+cld.4` | 用 Claude Code |
+| dsh https://github.com/scottpuppylu/dsh-DIRECTOR-WORKER | DeepSeek | `4.0.1+ds.10` | 用 DeepSeek |
+| cdx https://github.com/scottpuppylu/cdx-DIRECTOR-WORKER | Codex | `4.0.1+cdx.16` | 用 OpenAI Codex |
+| agy https://github.com/scottpuppylu/agy-DIRECTOR-WORKER | Antigravity | `4.0.1+agy.9` | 用 Google Antigravity |
 
 ## 新增（只有這個變體有）
 

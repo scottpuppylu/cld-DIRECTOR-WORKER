@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Claude Code adapter (4.0.1+cld.4): the user approves the brief with one line in the chat, no terminal.
+
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command":
+      "<PY> -I -X utf8 <D>/adapters/claude/approval_hook.py --tools <D>/tools --brief <D>/BRIEF.md --director <D>"}]}]
+
+Only the user's own words count. The flow has two halves, so that nothing Claude writes or reads can approve:
+  1. this hook (UserPromptSubmit, run by Claude Code with the prompt the user sent) does nothing unless the prompt
+     is exactly an approval line:
+       核准規格 / 我核准規格 / 同意並核准這份規格 / 核准規格 版次 3 (。! allowed at the end)
+       approve spec / I approve the spec / approve spec rev 3 (any case)
+     A 版次 given must be the brief's. The brief must pass spec_gate's content check (LOCKED, the user's confirm time
+     and words, ...) and must not wash a CHANGED away (reapprove_problem). Then it writes a PENDING record
+     <snapshot dir>/<版次>-<sha256>.approval.json (kind, prompt and its sha256, recorded_at, session_id,
+     transcript_path, brief sha256 and 版次, verified false) and prints `CLD_SPEC_APPROVAL: PENDING ...` for Claude.
+     It never writes a snapshot and always exits 0 (a prompt is never blocked).
+  2. the spec gate (spec_gate_hook.py, the next gated call) accepts the record only when the session transcript it
+     names (under <CLAUDE_CONFIG_DIR or ~/.claude>/projects/) holds a message typed by the user: type user,
+     origin.kind human (Claude Code writes it for prompts typed in the app or the CLI; messages from other sessions,
+     scheduled tasks, tool results, Claude's own text and compact summaries have another or no origin), not meta,
+     not a sidechain, no tool result, text equal to the prompt, time within WINDOW seconds of recorded_at, and not
+     used by another verified record. Only then does the gate write the snapshot (spec_gate.check approve) and mark
+     the record verified.
+Claude cannot run this hook from a shell (always blocked), cannot Write / Edit the snapshot folder or the
+transcripts (always blocked), and before the brief passes cannot write files from a shell at all.
+Standard library only.
+"""
+import argparse
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import sys
+
+KIND = "dw-cld-spec-approval"
+WINDOW = 180  # seconds between the hook's record and the transcript line of the same prompt
+APPROVE_ZH = re.compile(r"(?:我)?(?:同意並)?核准(?:這份)?規格(?:\s*[(（]?\s*版次\s*(\d+)\s*[)）]?)?\s*[。.!！]?")
+APPROVE_EN = re.compile(r"(?:i )?approve (?:the )?spec(?:\s+rev\s*(\d+))?\s*[.!]?", re.I)
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def approval_line(prompt):
+    """(True, 版次 or None) when the prompt is exactly an approval line, else (False, None)."""
+    if not isinstance(prompt, str):
+        return False, None
+    text = prompt.strip()
+    found = APPROVE_ZH.fullmatch(text) or APPROVE_EN.fullmatch(text)
+    if not found:
+        return False, None
+    return True, (int(found.group(1)) if found.group(1) else None)
+
+
+def config_dir():
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+
+def record_path(folder, rev, sha):
+    return pathlib.Path(folder) / f"{rev}-{sha}.approval.json"
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def stamp(text):
+    """An ISO time (Z or +00:00) as an aware datetime, or None."""
+    if not isinstance(text, str):
+        return None
+    try:
+        value = datetime.datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
+
+
+def prompt_sha(prompt):
+    return hashlib.sha256(prompt.strip().encode("utf-8")).hexdigest()
+
+
+def write_record(common, path, data):
+    common.write_bytes_atomic(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def read_record(path):
+    try:
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# ---- the gate's half: is the record backed by a line the user typed? ---------------------------------------------
+
+def texts(content):
+    """The texts a user message shows: the whole string, each text block, all text blocks joined; None when the
+    message holds a tool result (that is a tool's output, never the user's words)."""
+    if isinstance(content, str):
+        return [content.strip()]
+    if not isinstance(content, list):
+        return []
+    parts = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "tool_result":
+            return None
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+    return [p.strip() for p in parts] + (["".join(parts).strip(), "\n".join(parts).strip()] if parts else [])
+
+
+def human_line(entry, prompt):
+    """True when one transcript entry is the user's own message with this text."""
+    if not isinstance(entry, dict) or entry.get("type") != "user":
+        return False
+    origin = entry.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "human":
+        return False
+    if any(entry.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary", "toolUseResult")):
+        return False
+    message = entry.get("message")
+    if not isinstance(message, dict) or message.get("role", "user") != "user":
+        return False
+    found = texts(message.get("content"))
+    return bool(found) and prompt.strip() in found
+
+
+def used_entries(folder, skip):
+    """uuids already used by another verified record in folder."""
+    out = set()
+    for path in pathlib.Path(folder).glob("*.approval.json"):
+        if path.name == skip:
+            continue
+        data = read_record(path)
+        if data and data.get("verified") and data.get("entry_uuid"):
+            out.add(data["entry_uuid"])
+    return out
+
+
+def verify(record, path, sha, rev):
+    """(entry dict, None) when the record is backed by a line the user typed, else (None, why)."""
+    if record.get("kind") != KIND:
+        return None, "the record is not a DW approval record"
+    if record.get("brief_sha256") != sha or record.get("rev") != rev:
+        return None, "the record is for another brief"
+    prompt = record.get("prompt")
+    if not isinstance(prompt, str) or record.get("prompt_sha256") != prompt_sha(prompt) or not approval_line(prompt)[0]:
+        return None, "the record's prompt is not an approval line"
+    at = stamp(record.get("recorded_at"))
+    if at is None:
+        return None, "the record has no recorded_at"
+    transcript = record.get("transcript_path")
+    if not isinstance(transcript, str) or not transcript:
+        return None, "the record names no transcript"
+    projects = os.path.normcase(os.path.realpath(config_dir() / "projects"))
+    real = os.path.normcase(os.path.realpath(transcript))
+    if not real.startswith(projects.rstrip("\\/") + os.sep):
+        return None, f"the transcript is not under {config_dir().as_posix()}/projects"
+    if not os.path.isfile(real):
+        return None, "the transcript is not there"
+    used = used_entries(pathlib.Path(path).parent, pathlib.Path(path).name)
+    needle = json.dumps(prompt.strip(), ensure_ascii=False)[1:-1].encode("utf-8")
+    ascii_needle = json.dumps(prompt.strip())[1:-1].encode("utf-8")
+    with open(real, "rb") as handle:
+        for raw in handle:
+            if b'"human"' not in raw or (needle not in raw and ascii_needle not in raw):
+                continue
+            try:
+                entry = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if not human_line(entry, prompt):
+                continue
+            when = stamp(entry.get("timestamp"))
+            if when is None or abs((when - at).total_seconds()) > WINDOW:
+                continue
+            if record.get("session_id") and entry.get("sessionId") not in (None, record.get("session_id")):
+                continue
+            if entry.get("uuid") and entry["uuid"] in used:
+                continue
+            return entry, None
+    return None, ("the transcript has no message the user typed with these words at that time "
+                  "(origin human, not a tool result, not from another session or a scheduled task)")
+
+
+def mark_verified(common, path, record, entry):
+    record = dict(record, verified=True, entry_uuid=entry.get("uuid"), entry_timestamp=entry.get("timestamp"),
+                  verified_at=now().isoformat(timespec="seconds"))
+    write_record(common, path, record)
+
+
+def settle(spec, common, brief, folder, status):
+    """The gate's answer once spec_gate.check gave status: (True, lines) to let the call run, (False, lines) to block.
+    PASS needs a verified record of this brief (a snapshot alone, e.g. `spec_gate.py approve` run by hand, is not
+    enough); NOT_APPROVED / CHANGED with a pending record that verifies writes the snapshot here."""
+    try:
+        data = pathlib.Path(brief).read_bytes()
+    except OSError as error:
+        return False, [f"  - NO_BRIEF: {type(error).__name__}"]
+    sha, rev = spec.brief_hash(data), spec.revision(spec.strip_comments(data.decode("utf-8-sig", errors="replace")))
+    path = record_path(folder, rev, sha)
+    record = read_record(path) if path.is_file() else None
+    if record is None:
+        return False, [f"  - NO_CHAT_APPROVAL: {path.name} 不在；請使用者在對話裡打一句「核准規格」"]
+    if record.get("verified") and record.get("brief_sha256") == sha and record.get("rev") == rev and status == "PASS":
+        return True, []
+    entry, why = verify(record, path, sha, rev)
+    if entry is None:
+        return False, [f"  - CHAT_APPROVAL_REJECTED: {why}"]
+    if status != "PASS":
+        status, lines = spec.check(brief, folder, approve=True)
+        if status != "PASS":
+            return False, lines
+    mark_verified(common, path, record, entry)
+    return True, [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
+
+
+# ---- the hook's half: write a pending record for an approval line --------------------------------------------------
+
+def hook(call, argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tools", required=True)
+    ap.add_argument("--brief", required=True)
+    ap.add_argument("--director", required=True)
+    ap.add_argument("--snapshot-dir")
+    a = ap.parse_args(argv)
+    if not isinstance(call, dict) or call.get("hook_event_name") != "UserPromptSubmit":
+        return None
+    ok, asked_rev = approval_line(call.get("prompt"))
+    if not ok:
+        return None
+    tools = pathlib.Path(a.tools)
+    spec, common = load(tools / "spec_gate.py", "spec_gate"), load(tools / "_common.py", "dw_common")
+    folder = pathlib.Path(a.snapshot_dir) if a.snapshot_dir else spec.default_folder(a.brief)
+    try:
+        data = pathlib.Path(a.brief).read_bytes()
+        text = data.decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        return f"CLD_SPEC_APPROVAL: NOT_RECORDED 讀不到初衷卡 {a.brief}（{type(error).__name__}）"
+    sha, rev = spec.brief_hash(data), spec.revision(spec.strip_comments(text))
+    why = [f"{code}: {w}" for code, w in spec.content_problems(text)]
+    if asked_rev is not None and asked_rev != rev:
+        why.append(f"使用者說的版次 {asked_rev} 不是初衷卡的版次 {rev}")
+    stale = None if why else spec.reapprove_problem(data, folder)
+    if stale:
+        why.append(stale)
+    if why:
+        return ("CLD_SPEC_APPROVAL: NOT_RECORDED 初衷卡還不能核准；先補齊（LOCKED、版次、使用者確認時間和原話），"
+                "再請使用者打一次「核准規格」：\n" + "\n".join(f"  - {w}" for w in why[:6]))
+    path = record_path(folder, rev, sha)
+    old = read_record(path) if path.is_file() else None
+    if old and old.get("verified"):
+        return f"CLD_SPEC_APPROVAL: ALREADY_VERIFIED {path.name}"
+    prompt = call["prompt"].strip()
+    folder.mkdir(parents=True, exist_ok=True)
+    write_record(common, path, {
+        "kind": KIND, "prompt": prompt, "prompt_sha256": prompt_sha(prompt),
+        "recorded_at": now().isoformat(timespec="seconds"), "session_id": call.get("session_id"),
+        "transcript_path": call.get("transcript_path"), "brief_sha256": sha, "rev": rev, "verified": False})
+    return (f"CLD_SPEC_APPROVAL: PENDING rev={rev} sha={sha[:12]} record={path.as_posix()} "
+            "(規格閘門在下一個要等規格的動作時核對對話紀錄，通過就寫快照)")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        raw = sys.stdin.buffer.read().decode("utf-8", errors="replace") if sys.stdin is not None else ""
+        try:
+            call = json.loads(raw)
+        except ValueError:
+            call = None
+        out = hook(call, argv)
+    except Exception as error:  # noqa: BLE001 - never block the user's prompt
+        out = f"CLD_SPEC_APPROVAL: ERROR {type(error).__name__}: {str(error)[:200]}"
+    if out:
+        print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

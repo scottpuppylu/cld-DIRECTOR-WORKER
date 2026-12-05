@@ -117,8 +117,17 @@ file is backed up first), and report mode shows it as "(not wanted)". Each is te
         No permissions.deny is written (cld review P1-2: deny goes first and a tool-name deny takes the tool away, so
         no allow rule can open DIRECTOR/ again); the bare Edit / Write / NotebookEdit deny of 4.0.0+cld.2 and earlier
         is taken out
-  --user-snippet  print the entries of these flags for the user settings file; writes nothing (user level is never
-        written; the default is not to install there)
+  --user-snippet  print the entries of these flags for the user settings file; writes nothing (the default is not
+        to install there)
+  --user-snippet --apply (cld.4) the user agreed in the chat (README start prompt): merge those entries into the user
+        settings file, $CLAUDE_CONFIG_DIR/settings.json or else ~/.claude/settings.json. A file that is not a JSON
+        object is left alone. The old file is first copied to settings.json.cldw-<time>.bak (opened exclusively,
+        fsync, read back byte for byte); only the DW entries of these flags are put in (an entry running the same DW
+        script is replaced, nothing else is removed; statusLine only when there is none or it is ours); after
+        writing, the file is read back: the DW entries as wanted and every other key and hook as before. Prints
+        `CLD_USER_SNIPPET: APPLIED backup=<path|none> file=<path>`, or `CLD_USER_SNIPPET: FAILED <why>` (exit 1;
+        the user level is then as it was, the project-level entries stay in force, and the agent fixes the cause
+        and runs it again; the user types nothing)
 4.0.0+cld.3: --stop-gate, --usage-line and --round-guard run the base tool through adapters/claude/hook_json.py (in
 DIRECTOR/adapters/claude/, where adapters/claude/hooks.py apply copies it), which turns the base exit codes into the
 JSON Claude Code reads: a Stop block is {"decision": "block"}, a PreToolUse block is hookSpecificOutput
@@ -371,6 +380,86 @@ def remove_script(data, event, mark):
         del hooks[event]
     if not hooks:
         del data["hooks"]
+
+
+def user_settings_file():
+    """cld.4: the user settings file Claude Code reads: $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json."""
+    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (pathlib.Path(base) if base else pathlib.Path.home() / ".claude") / "settings.json"
+
+
+def other_hooks(data, marks):
+    """Every hook entry part that does not run one of marks, in order: [(event, matcher, hook)] (and the rest of data)."""
+    out = []
+    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+    for event, entries in hooks.items():
+        for e in entries if isinstance(entries, list) else [entries]:
+            if not isinstance(e, dict):
+                out.append((event, None, e))
+                continue
+            for h in e.get("hooks") or []:
+                if not (isinstance(h, dict) and any(m in str(h.get("command", "")) for m in marks)):
+                    out.append((event, json.dumps({k: v for k, v in e.items() if k != "hooks"}, sort_keys=True), h))
+    return out
+
+
+def apply_user_snippet(want, status, target, stamp):
+    """cld.4: merge the cld entries into the user settings file (see --user-snippet --apply); (ok, line)."""
+    target = pathlib.Path(target)
+    try:
+        raw = target.read_bytes() if target.exists() else None
+        data = json.loads(raw.decode("utf-8-sig")) if raw is not None and raw.strip() else {}
+        if not isinstance(data, dict):
+            raise ValueError("the top level is not a JSON object")
+    except (OSError, ValueError) as error:
+        return False, f"CLD_USER_SNIPPET: FAILED cannot read {target.as_posix()} ({error}); not written"
+    backup = None
+    if raw is not None:
+        for n in range(1, 10):
+            backup = target.with_name(f"{target.name}.cldw-{stamp}{'' if n == 1 else f'-{n}'}.bak")
+            try:
+                with open(backup, "xb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                break
+            except FileExistsError:
+                continue
+            except OSError as error:
+                return False, f"CLD_USER_SNIPPET: FAILED backup {backup.as_posix()} ({error}); not written"
+        else:
+            return False, f"CLD_USER_SNIPPET: FAILED no free backup name beside {target.as_posix()}; not written"
+        if backup.read_bytes() != raw:
+            return False, f"CLD_USER_SNIPPET: FAILED backup {backup.as_posix()} does not read back the same; not written"
+    marks = [CLD_HOOKS[name][1] for name in want]
+    before = json.loads(json.dumps(data))
+    for name, entry in want.items():
+        install_script(data, CLD_HOOKS[name][0], entry, CLD_HOOKS[name][1])
+    current = data.get("statusLine")
+    kept_status = ""
+    if status and (current is None or isinstance(current, dict) and STATUS_MARK in str(current.get("command", ""))):
+        data["statusLine"] = status
+    elif status:
+        kept_status = " statusLine=kept (another command is set)"
+    try:
+        load_tool("_common").write_json_atomic(target, data)
+        again = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return False, (f"CLD_USER_SNIPPET: FAILED writing {target.as_posix()} ({error}); the old file is "
+                       f"{backup.as_posix() if backup else 'not there'}")
+    why = [name for name, entry in want.items() if script_entries(again, CLD_HOOKS[name][0], CLD_HOOKS[name][1]) != [entry]]
+    if other_hooks(again, marks) != other_hooks(before, marks):
+        why.append("another hook changed")
+    if {k: v for k, v in again.items() if k not in ("hooks", "statusLine")} != \
+            {k: v for k, v in before.items() if k not in ("hooks", "statusLine")}:
+        why.append("another key changed")
+    if again.get("statusLine") != (status if status and not kept_status else before.get("statusLine")):
+        why.append("statusLine")
+    if why:
+        return False, (f"CLD_USER_SNIPPET: FAILED read back of {target.as_posix()}: {', '.join(why)}; the old file is "
+                       f"{backup.as_posix() if backup else 'not there'}")
+    return True, (f"CLD_USER_SNIPPET: APPLIED backup={backup.as_posix() if backup else 'none'} file={target.as_posix()} "
+                  f"entries={','.join(want) or 'none'}{kept_status}")
 
 
 def cld_install(data, want, status, director, miss):
@@ -1051,7 +1140,8 @@ def main():
                     "the config's runtime.roles.director_may_write (no permissions.deny); needs --config and "
                     "--director-worktree or --only-this (config: director_no_edit)")
     ap.add_argument("--user-snippet", action="store_true", help="cld 4.0.0: print the entries of the cld flags for the "
-                    "user settings file; writes nothing")
+                    "user settings file; writes nothing; with --apply (cld.4, after the user agreed in the chat) "
+                    "merges them into it, backup first")
     ap.add_argument("--only-this", action="store_true", help="only the worktree given by --repo, not all worktrees")
     ap.add_argument("--skip", action="append", default=[], help="skip worktrees whose path contains this text (repeatable)")
     ap.add_argument("--apply", action="store_true", help="write; without it nothing is written")
@@ -1144,15 +1234,26 @@ def main():
         print(json.dumps(snippet, indent=2))
         return 0
     cld = cld_options(a, cfg, cfg_path, repo, director_wt)
-    if a.user_snippet:  # cld 4.0.0: user-level settings are never written by this tool
+    if a.user_snippet:  # cld 4.0.0: prints the entries; cld.4: --apply merges them (the user agreed in the chat)
         want, status = cld_wants(cld, False)
         snippet = {"hooks": {}}
         for name, entry in want.items():
             snippet["hooks"].setdefault(CLD_HOOKS[name][0], []).append(entry)
         if status:
             snippet["statusLine"] = status
-        print("USER_LEVEL: not written; the default is not to install there. To use these in every project, merge "
-              "this into ~/.claude/settings.json by hand (keep what is there):")
+        if a.apply:  # cld.4: the agent writes it after the user agreed in the chat; nobody pastes by hand
+            ok, line = apply_user_snippet(want, status, user_settings_file(),
+                                          datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+            print(line)
+            if ok:
+                return 0
+            print("USER_LEVEL: unchanged; the project-level entries (setup_project_settings.py --apply, hooks.py "
+                  "apply) still guard this project. The agent fixes the cause above and runs --user-snippet --apply "
+                  "again. The entries it would merge:")
+            print(json.dumps(snippet, indent=2))
+            return 1
+        print("USER_LEVEL: not written; the default is not to install there. To use these in every project, the agent "
+              "runs --user-snippet --apply after the user agrees in the chat (backup first, only these entries):")
         print(json.dumps(snippet, indent=2))
         return 0
     hooks =a.hooks or cfg.get("hooks") is True or protect is not None or profile is not None or bool(audit) or loop
@@ -1171,8 +1272,8 @@ def main():
           f"{' cld=' + ','.join(cld['names']) if cld['names'] else ''} "
           f"mode={'APPLY' if a.apply else 'REPORT'}")
     if cld["names"]:
-        print("USER_LEVEL: not installed (default; --user-snippet prints the entries to add to ~/.claude/settings.json "
-              "by hand)")
+        print("USER_LEVEL: not installed (default; after the user agrees in the chat the agent runs --user-snippet "
+              "--apply, which merges them into the user settings file, backup first)")
     home = pathlib.Path.home().resolve()
     targets = [repo] if a.only_this else list(worktrees(repo))
     problems = 0

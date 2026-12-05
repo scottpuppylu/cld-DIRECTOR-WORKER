@@ -2,6 +2,52 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
+## 4.0.1+cld.4 — 2026-12-05
+
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 4.0.0+cld.3，合三件事：跟上基板 4.0.1（PATCH，公開發版 commit `6ed4b2d`，標籤 `v4.0.1`）；GitHub 自動測試的修正（4.0.0+cld.3 的兩個自動測試流程在 GitHub 的 Windows 測試機上失敗，本機全過）；工單 WO_CLD4_NO_MANUAL_STEPS（PO：不要讓使用者多做事）：安裝和核准不再叫使用者開終端機、打指令或手動貼。原本暫用的 `4.0.0+cld.4` 沒有發過，直接用這個版號。
+
+### 跟上基板 4.0.1（CI runner 修正）
+
+- 基板 4.0.1 的 `tools/selftest.py`、`tools/container/run_worker.sh`、`tools/container/worker_clone.sh` 逐位元組帶進來（修了什麼見 `CHANGELOG-upstream.md` 的 4.0.1 一節：Git Bash 暫存資料夾改用 `cygpath -m "$TEMP"`、container 測試用 `os.path.samefile` 比資料夾、B8g 突變測試只在 PATH 找程式、dns_allow 要 UDP 和 TCP 都綁得到）。CI 修正還沒發版時暫時加的這三個覆寫拿掉，現在和基板相同。
+- `BASE_VERSION` 改成 4.0.1，`VARIANT_SYNC.md` 的 `BASE_COMMIT` 改成 `6ed4b2d`，`CHANGELOG-upstream.md` 換成基板 4.0.1 的；`README.md`、`CHANGELOG.md`、`VERSION` 三個覆寫照基板 4.0.1 重審（基板只改了版號、系列表和 CHANGELOG），`base_sha256` 換新。
+- adapter 測試 P1-6（設定把 hook 全關掉要判失敗）的 2 項（`project disableAllHooks is a FAIL`、`local disableAllHooks is a FAIL`）：`selftest_claude.py` 拿測試的暫存資料夾原字串去比 `DISABLED    <repo>`，runner 的 TEMP 是 8.3 短路徑（`RUNNER~1`），`hooks.py` 印的是解析過的長路徑，所以對不上。改成和 `repo.resolve()` 比（`hooks.py` 印的就是這種寫法）。`hooks.py` 本身沒錯，沒改。
+- 根目錄 README 系列表改成目前版號：基板 `4.0.1`、cld `4.0.1+cld.4`、dsh `4.0.1+ds.10`、cdx `4.0.1+cdx.16`、agy `4.0.1+agy.9`。
+
+### 新增
+
+- P1 `adapters/claude/guard_check.py`：BOOTSTRAP 第 11 步的 `DIRECTOR/tools/guard_check.py`，由 `hooks.py apply` 放進 `<D>/tools/`（受信任的安裝步驟，和 `install.py` 一樣），repo 和模式記在 `<D>/adapters/claude/guard_check.json`。以前閘門擋 Claude 寫 `DIRECTOR/tools`，這一步只能叫使用者自己放，沒放就建不完。閘門對 `DIRECTOR/tools` 的保護沒有放寬。檢查項目：`hooks`（`hooks.py check`）、`settings`（設定的報告模式）、`ignored`（`git check-ignore`）、`setup`（`setup_check.py`）、`rounds`（每個有 RESUME_STATE 的 worktree 跑 `round_check.py --dir`）；`all` 另跑 `GUARDS.md` 的 `` `run: 指令` ``。每項印 `OK`／`MISSING` 和重建方法，最後一行 `GUARD_CHECK: PASS|FAIL`。`guard_check.py`（`fixed`）唯讀，規格通過前就能跑；`all` 要等規格。專案自己寫的 `guard_check.py`（沒有 `# dw-cld-guard-check` 標記）不換掉，印 `KEPT`。`hooks.py check` 缺這個檔是 `NO_GUARD_CHECK`、舊版是 `STALE_GUARD_CHECK`，都 FAIL。
+- 第 3 項 `adapters/claude/approval_hook.py`：使用者在對話裡打「核准規格」就核准規格，不用開終端機或打 `!` 指令。UserPromptSubmit 時寫一筆待確認紀錄；規格閘門在下一個要等規格的動作，到對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/`）找使用者打的那一行（`origin.kind: human`、文字相同、時間差 180 秒內、沒被用過），對上了才寫快照。代理寫的假紀錄、工具輸出、別的 session 傳來的訊息、排程工作、代理自己的回覆都不算。從 shell 跑 `approval_hook.py`、寫對話紀錄資料夾一律擋。做法和限制見 `adapters/claude/README.md` R6 一節和已知繞過第 14～16 點。
+- P2 `setup_project_settings.py --user-snippet --apply`：使用者在對話裡同意後，由代理合併進使用者層設定檔（`$CLAUDE_CONFIG_DIR/settings.json`，沒設就是 `~/.claude/settings.json`）。寫前備份 `settings.json.cldw-<時間>.bak`（新建檔、fsync、讀回比對）；只換掉同一支 DW 工具的項目，使用者自己的 hook 和其他設定不動；別人的 statusLine 不換；寫完讀回核對，印 `CLD_USER_SNIPPET: APPLIED backup=<路徑>`。失敗印 `CLD_USER_SNIPPET: FAILED` 和原因，原檔不動，exit 1，不叫使用者手動貼。
+- `selftest_claude.py` 新增 `test_chat_approval`、`test_guard_check`、`test_user_snippet_apply`，全部用暫時的 `CLAUDE_CONFIG_DIR`，不碰真的 `~/.claude`。代理寫假紀錄、工具輸出裡有「核准規格」、別的 session、排程、沒有 origin、一小時前的訊息、同一句拿去核准下一版，都要被拒；mutation 拿掉 human 檢查、工具結果檢查、對話紀錄核對、時間檢查，各自會被抓到。
+
+### 行為改變
+
+- 規格只認對話裡的核准：只有快照、沒有核對過的紀錄（例如自己跑了 `spec_gate.py approve`），閘門不放行（`NO_CHAT_APPROVAL`）。擋下的訊息改成請使用者在對話裡打「核准規格」。
+- `hooks.py apply` 多寫 UserPromptSubmit 的 `approval_hook.py` 項目，並放 `guard_check.py`；`hooks.py check` 會查這兩項。
+- `GATE_RULES.json`：`guard_check.py` 不帶參數或帶 `fixed` 在規格通過前放行。
+- 根目錄 README 開始提示詞第 3 點從「不要自己做」改成「我說好再由你做」：使用者同意的事由代理自己做，不叫使用者開終端機。「核准規格」怎麼打，由閘門擋下時的訊息請使用者打（README 小白鏈只剩 1,032 B，比基板要求的 1,024 B 多不了一行）。第 7.5、8、9 步規格通過後代理自己跑，寫在 `adapters/claude/README.md`。
+
+### 遷移
+
+- 從 4.0.0+cld.3 升上來：基板 4.0.1 不用做任何事（見 `CHANGELOG-upstream.md` 的 4.0.1「遷移」）；cld 的步驟照下面。
+- 重跑一次 `hooks.py apply`（同樣的參數），再跑 `hooks.py check`：會放好 `DIRECTOR/tools/guard_check.py`、裝上 UserPromptSubmit 的 `approval_hook.py`。
+- 已經核准過的規格：升級後閘門會擋（`NO_CHAT_APPROVAL`），請使用者在對話裡打一次「核准規格」就補上紀錄，不用改卡。
+- 以前使用者自己放的 `DIRECTOR/tools/guard_check.py` 會留著（`KEPT`）；要換成這一版的，先把它改名再跑 `hooks.py apply`。
+
+### 跟上游的紀錄（基板 4.0.0）
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| BOOTSTRAP 第 11 步 `guard_check.py`（docs/13：沒有通用版） | 改寫 | 基板文件不改；cld 提供一份，由 `hooks.py apply` 放到基板說的位置，基板的 gate 讀取路徑不變 |
+| `spec_gate.py approve`（docs/12、12a、templates/BRIEF.md 叫代理跑） | 改寫 | 基板檔不改；cld 的閘門本來就擋 Claude 從 shell 跑它，現在改成使用者在對話裡打「核准規格」，閘門核對後由它自己寫同一份快照 |
+| 基板 docs 其他「手動」字句 | 不做 | 都是基板檔（`BASE_SYNC`），cld 不改；cld 的做法寫在 README 和 `adapters/claude/README.md` |
+
+對齊初衷：
+1. 幫到誰：PO 和使用 cld 的人。裝完不用再自己放檔、開終端機或貼設定；核准規格只要在對話裡打一句。依據：WO_CLD4_NO_MANUAL_STEPS、PO 2026-12-05 原話。
+2. Desktop：UserPromptSubmit 和對話紀錄的 `origin` 欄位是在 claude-desktop 2.1.309～2.1.334 的紀錄看到的；沒有這個欄位的版本一律對不上，不會誤放。
+3. 服務的初衷：核准仍然只能由使用者本人表態，靠工具核對，不靠代理自律。
+4. 成品要真的對（初衷 5）：測試在 GitHub CI 和本機都要真的測到，不放寬比對。
+
 ## 4.0.0+cld.3 — 2026-12-05
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 4.0.0+cld.2，基板一樣是 4.0.0（凍結 commit 05401d3，2026-12-05 再合重新凍結的 8fc76ba：B8e～B8g，之後再合 564826f：B9a～B9c，再合 8505dd2：B9d，再合 80942a9：B9e），基板檔一個都沒改，只加 Claude Code 的接法。版號用 `+cld.N` 寫法（基板 4.0.0 B8a）。
