@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (3.0.0-cld.1, G3): ONE PostToolUse / PostToolUseFailure hook that does the work of the three
+"""Claude Code adapter (4.0.0+cld.3; since 3.0.0-cld.1, G3): ONE PostToolUse / PostToolUseFailure hook that does the
+work of the three
 classic post hooks in one process with one read of the hook input.
 
   "PostToolUse":        [{"matcher": "*", "hooks": [{"type": "command", "command": "<PY> -I -X utf8 <D>/adapters/claude/post_tool_hook.py

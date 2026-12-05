@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (3.0.0-cld.1): put the Claude hooks of one repo in place and check them, per worktree.
+"""Claude Code adapter (4.0.0+cld.3): put the Claude hooks of one repo in place and check them, per worktree.
 
   python -I -X utf8 adapters/claude/hooks.py check --repo REPO --tools DIRECTOR/tools [--beginner] [--only-this]
   python -I -X utf8 adapters/claude/hooks.py apply --repo REPO --tools DIRECTOR/tools [--beginner] [--only-this]
                                                    [-- <setup_project_settings.py options>]
 
 --tools is the project's installed base tools (install.py install --to DIRECTOR/tools). apply:
-  1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, GATE_RULES.json, hooks.py) to DIRECTOR/adapters/claude/ and checks
+  1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, GATE_RULES.json, hooks.py, hook_json.py) to
+     DIRECTOR/adapters/claude/ and checks
      each copy's SHA-256, so the hooks never point into a rules checkout that may move;
   2. with options after `--`: runs DIRECTOR/tools/setup_project_settings.py --repo REPO --apply <options> first
      (hook_guard, audit log, inject_scan, resume_inject... exactly as the base documents them, e.g. --runtime-guard);
+     with --beginner it always runs it and adds --danger-guard when it is not given (cld review P1-1): the B7
+     hook_guard.py --hook pre-tool entry blocks force push, reset --hard and recursive delete (D01-D06) after the
+     brief passes too;
   3. in every worktree's .claude/settings.local.json (git-ignored, like setup_project_settings; the old file is copied
      to <git common dir>/director-settings-backup/ first):
      - G3: the PostToolUse / PostToolUseFailure hooks that run audit_log.py, inject_scan.py or poll_hint.py become ONE
@@ -23,7 +27,9 @@ check, per worktree: the spec gate entry is the one this copy writes and answers
 product code with no brief is blocked, a Write into DIRECTOR runs); no classic post hook is left beside the
 dispatcher (an action log line twice is a FAIL) and the dispatcher writes one line per call into a temp log (the
 real log gets no test line); hook_guard is in place (matcher *, onFailure block, a profile; doctor.py tests it further)
-unless --beginner, where the base installs no hook_guard (docs/12) and the spec gate is the hard line.
+unless --beginner, where the base installs no classic hook_guard (docs/12); --beginner wants the --danger-guard entry
+instead. Every cld PreToolUse entry of setup_project_settings.py that is there (danger_guard, usage_line, pause_hook)
+must have matcher * and onFailure block (cld review P2-2); Stop entries get no onFailure (no effect there).
 setup_project_settings.py in report mode then shows MISSING hooks.PostToolUse (it wants the classic entry): that is
 expected after the collapse; this check is the one that counts for the Claude adapter.
 
@@ -56,7 +62,7 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-FILES = ("post_tool_hook.py", "spec_gate_hook.py", "GATE_RULES.json", "hooks.py")
+FILES = ("post_tool_hook.py", "spec_gate_hook.py", "GATE_RULES.json", "hooks.py", "hook_json.py")
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 CLASSIC = ("audit_log.py", "inject_scan.py", "poll_hint.py")
 DISPATCHER, GATE = "post_tool_hook.py", "spec_gate_hook.py"
@@ -367,11 +373,23 @@ def problems(data, adapter, gate_cmd, beginner, setup):
             if len(hooks) != 1 or hooks[0].get("command") != post_cmd or entries[0].get("matcher") != "*":
                 out.append(f"G3 {event} (one dispatcher entry, matcher *)")
     if not beginner:
-        guards = setup.guard_entries(data)
+        guards = setup.classic_guard_entries(data)
         command = setup.hook_command(guards[0]) if guards else None
         if not command or guards[0].get("matcher") != "*" or setup.guard_hook(guards[0]).get("onFailure") != "block" \
                 or not setup.profile_arg(command):
             out.append("hook_guard (setup_project_settings.py --runtime-guard; beginner mode: --beginner)")
+    for name, (event, mark) in getattr(setup, "CLD_HOOKS", {}).items():
+        if event != "PreToolUse":
+            continue
+        entries = [e for e in (data.get("hooks") or {}).get(event) or [] if isinstance(e, dict)
+                   and any(isinstance(h, dict) and mark in str(h.get("command", "")) for h in e.get("hooks") or [])]
+        hooks = [h for e in entries for h in e.get("hooks") or []
+                 if isinstance(h, dict) and mark in str(h.get("command", ""))]
+        if beginner and name == "danger_guard" and not hooks:
+            out.append("danger_guard (beginner: hooks.py apply --beginner adds --danger-guard)")
+        elif hooks and (any(e.get("matcher") != "*" for e in entries)
+                        or any(h.get("onFailure") != "block" for h in hooks)):
+            out.append(f"{name} (matcher *, onFailure block; rerun hooks.py apply)")
     return out
 
 
@@ -385,7 +403,8 @@ def main(argv=None):
     ap.add_argument("--repo", required=True, help="any folder inside the target git repo")
     ap.add_argument("--tools", required=True, help="the installed base tools, DIRECTOR/tools")
     ap.add_argument("--brief", help="the brief the spec gate reads (default: DIRECTOR/BRIEF.md beside --tools)")
-    ap.add_argument("--beginner", action="store_true", help="beginner mode: no hook_guard wanted, the spec gate still is")
+    ap.add_argument("--beginner", action="store_true", help="beginner mode: no classic hook_guard wanted; the spec gate "
+                    "and the --danger-guard entry (apply adds the flag) still are")
     ap.add_argument("--only-this", action="store_true", help="only the worktree given by --repo")
     ap.add_argument("--home", help=argparse.SUPPRESS)  # tests: another user folder
     ap.add_argument("--managed", help=argparse.SUPPRESS)  # tests: another managed-settings.json
@@ -393,6 +412,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if passthrough and a.action != "apply":
         ap.error("options after -- are for apply only")
+    if a.beginner and a.action == "apply" and "--danger-guard" not in passthrough:
+        passthrough = passthrough + ["--danger-guard"]  # cld review P1-1: the beginner gets the danger rules too
     try:
         return run(a, passthrough)
     except CannotRun as error:
@@ -492,7 +513,7 @@ def run(a, passthrough):
     count += len(fails)
     word = "FAIL" if count else "WARN" if warns else "PASS"
     print(f"CLAUDE_HOOKS: {word} worktrees={len(trees)} problems={count} warnings={len(warns)}"
-          + (" (beginner: spec gate without hook_guard)" if a.beginner else ""))
+          + (" (beginner: spec gate and danger guard, no classic hook_guard)" if a.beginner else ""))
     return 0 if word == "PASS" else 1
 
 

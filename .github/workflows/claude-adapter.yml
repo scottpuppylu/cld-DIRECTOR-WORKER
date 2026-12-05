@@ -1,4 +1,5 @@
-# The Claude adapter's own checks (3.0.0-cld.1, review phase 2, ruling 5). A file of its own, so the base workflow
+# The Claude adapter's own checks (4.0.0+cld.3; since 3.0.0-cld.1, review phase 2, ruling 5). A file of its own, so
+# the base workflow
 # selftest.yml stays byte for byte the base's (base_sync_check compares it like every other base file).
 # Third-party actions are pinned to a commit SHA; the comment names the release.
 name: claude-adapter
@@ -11,7 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  # 3.0.0-cld.1 (review phase 2, ruling 5): the Claude adapter. selftest_claude.py tests the spec gate, the hooks and their
+  # 4.0.0+cld.3 (since 3.0.0-cld.1, review phase 2, ruling 5): the Claude adapter. selftest_claude.py tests the spec
+  # gate, the hooks and their
   # check (it passes --claude-version itself, so the runner needs no Claude Code). base_sync_check.py compares this
   # variant with the base release named in BASE_VERSION (tag v<BASE_VERSION> of the base repo): a base file changed here
   # without an override, or an override older than its base file (OVERRIDE_STALE), fails the job.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Base sync check, Claude adapter entry (3.0.0-cld.1). Since base 3.0.0 B6 the check itself is the base's
+"""Base sync check, Claude adapter entry (4.0.0+cld.3; since 3.0.0-cld.1). Since base 3.0.0 B6 the check itself is
+the base's
 tools/base_sync_check.py (one copy for every variant); this file only keeps the old path working and fills in this
 variant's defaults:
 

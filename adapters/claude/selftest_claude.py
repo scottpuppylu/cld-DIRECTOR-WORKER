@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""Self-test of the Claude Code adapter (3.0.0-cld.1). Run from anywhere:
+"""Self-test of the Claude Code adapter (4.0.0+cld.3). Run from anywhere:
 
   python -I -X utf8 adapters/claude/selftest_claude.py [--keep]
 
 Everything runs in a temporary folder (git repos made there, the base tools copied in); nothing outside it is
 written. Covers post_tool_hook.py (G3), spec_gate_hook.py (R6), hooks.py (apply / check, beginner mode) and
-base_sync_check.py, plus the variant's version files. The base tools/selftest.py is a separate run; both must pass.
+base_sync_check.py, the 4.0.0 setup flags (--stop-gate, --danger-guard, --usage-line, --pause-hook,
+--rules-load-log, --director-no-edit, --user-snippet) with a mutation per blocking rule, the cld.3 JSON answers of
+hook_json.py (block and allow, Stop and PreToolUse) and --round-guard, each with mutations, the cld review fixes
+(test_review_fixes: danger rules after approval in beginner and general installs, Director state writes,
+onFailure block on every cld PreToolUse entry), plus the variant's version files. The base tools/selftest.py is a separate run; both must pass.
 Last line `SELFTEST_CLAUDE: PASS|FAIL checks=N failures=N`; exit 0 / 1. Standard library only.
 """
 import hashlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -791,9 +796,10 @@ def test_hooks(tmp):
     b_repo, b_tools = project(tmp, "beginner")
     code, out, err = run(hooks + ["apply", "--repo", b_repo, "--tools", b_tools, "--beginner"])
     pre = commands(settings(b_repo), "PreToolUse")
-    check("hooks beginner: PASS with the spec gate and no hook_guard", code == 0 and "CLAUDE_HOOKS: PASS" in out
-          and "beginner" in out and any("spec_gate_hook.py" in c for c in pre)
-          and not any("hook_guard.py" in c for c in pre), out + err)
+    check("hooks beginner: PASS with the spec gate and the danger guard (cld review P1-1), no classic hook_guard",
+          code == 0 and "CLAUDE_HOOKS: PASS" in out and "beginner" in out and any("spec_gate_hook.py" in c for c in pre)
+          and sum('hook_guard.py" --hook pre-tool' in c for c in pre) == 1
+          and not any("hook_guard.py" in c and "--hook pre-tool" not in c for c in pre), out + err)
     code, out, _ = run(hooks + ["check", "--repo", b_repo, "--tools", b_tools])
     check("hooks: the same repo in general mode wants hook_guard", code == 1 and "hook_guard" in out, out)
 
@@ -816,8 +822,8 @@ def test_beginner_fast_path(tmp):
     in adapters/claude/README.md 安裝 (read once, at install time)."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     adapter = (HERE / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
-    order = "小白模式在快速路徑第 2 點之後、問需求之前，同一輪跑第 1、2、4 行"
-    check("fast path: README runs lines 1, 2, 4 after fast-path point 2, before the first question",
+    order = "小白模式在快速路徑第 2、3 點之間跑第 1、2、4 行"
+    check("fast path: README runs lines 1, 2, 4 between fast-path points 2 and 3 (before the first question)",
           order in readme and "`adapters/claude/README.md`「安裝」" in readme)
     check("fast path: adapters/claude/README.md 安裝 has the same order and the four lines, line 4 --beginner",
           order in adapter and "## 安裝\n" in adapter and "--tools <專案>/DIRECTOR/tools --beginner\n" in adapter
@@ -978,14 +984,732 @@ def test_base_sync(tmp):
     check("sync: no base cannot run (no traceback)", code == 2 and "Traceback" not in out, out)
 
 
+CLD_CONFIG = {"schema_version": 1, "language": {"user": "zh-Hant-TW", "label": "繁體中文（台灣用語）", "check": "po_error",
+                                                "min_ratio": 0.6, "min_units": 20},
+              "runtime": {"usage": {"file": "usage.json"},
+                          "rules_load": {"log": "rules_load.jsonl", "sessions_log": "sessions.jsonl"}}}
+
+
+def cld_project(tmp, name, wrapper=True):
+    """(repo, DIRECTOR/tools, director_work.json) for the cld 4.0.0 setup flags; with wrapper the cld.3 hook_json.py
+    is in DIRECTOR/adapters/claude/ (where hooks.py apply puts it)."""
+    repo, tools = project(tmp, name)
+    if wrapper:
+        (repo / "DIRECTOR" / "adapters" / "claude").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(HERE / "hook_json.py", repo / "DIRECTOR" / "adapters" / "claude" / "hook_json.py")
+    cfg = repo / "DIRECTOR" / "director_work.json"
+    cfg.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    return repo, tools, cfg
+
+
+def setup_run(tools, home, *args):
+    """setup_project_settings.py with HOME / USERPROFILE pointed at an empty folder (user level must stay empty)."""
+    return run([tools / "setup_project_settings.py", *args], env=dict(os.environ, HOME=str(home), USERPROFILE=str(home)))
+
+
+def local_bytes(wt):
+    path = wt / ".claude" / "settings.local.json"
+    return path.read_bytes() if path.is_file() else b""
+
+
+def entries_of(data, event, text):
+    return [e for e in (data.get("hooks") or {}).get(event) or []
+            if any(text in str(h.get("command", "")) for h in e.get("hooks") or [])]
+
+
+def classic_gone(wt):
+    """Take the classic hook_guard entry out of the settings by hand (so the next setup run puts it back)."""
+    data = settings(wt)
+    data["hooks"]["PreToolUse"] = [e for e in data["hooks"]["PreToolUse"] if not any(
+        "hook_guard.py" in str(h.get("command", "")) and "--hook pre-tool" not in str(h.get("command", ""))
+        for h in e.get("hooks") or [])]
+    (wt / ".claude" / "settings.local.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+OLD_DENY = ["Edit", "Write", "NotebookEdit"]
+
+
+def old_settings(wt):
+    """The Director settings 4.0.0+cld.2 wrote (bare tool-name deny) plus one deny rule of the user's own."""
+    path = wt / ".claude" / "settings.local.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"permissions": {"deny": OLD_DENY + ["Bash(curl:*)"]},
+                                "env": {"DW_SESSION_ROLE": "director"}}, indent=2), encoding="utf-8")
+
+
+def pre_tool_verdict(data, call, cwd, env=None):
+    """Every PreToolUse hook command of the settings on one call, as Claude Code runs them: "block" when one exits
+    other than 0 (2, or anything else under onFailure block) or answers permissionDecision deny, else "allow"."""
+    codes = []
+    for command in commands(data, "PreToolUse"):
+        done = subprocess.run(shlex.split(command), input=json.dumps(call), capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60, cwd=cwd, env=env)
+        deny = answer(done.stdout).get("permissionDecision") == "deny"
+        codes.append(f"{done.returncode}{'(json deny)' if deny else ''} {done.stderr[-160:]}")
+        if done.returncode != 0 or deny:
+            return "block", codes
+    return "allow", codes
+
+
+def pre_call(repo, tool, given):
+    return {"hook_event_name": "PreToolUse", "session_id": "selftest", "cwd": str(repo), "tool_name": tool,
+            "tool_input": given}
+
+
+DANGER_AFTER_APPROVE = (("force push", "git push --force origin main"), ("force push -f", "git push -f origin main"),
+                        ("reset --hard", "git reset --hard HEAD~1"), ("recursive delete", "rm -rf ."))
+
+
+def test_review_fixes(tmp):
+    """cld review 2026-12 (P1-1, P1-2, P2-2): the install lines as README gives them - line 4 (--beginner) and line 3
+    (-- --runtime-guard --danger-guard) - still block force push, reset --hard and rm -rf after the brief is approved;
+    hooks.py check wants the danger guard in beginner mode and onFailure block on it; the Director writes its own
+    state file but no product code, the old bare deny is taken out; mutations."""
+    home, managed = tmp / "rf-home", tmp / "rf-managed.json"
+    (home / ".claude").mkdir(parents=True)
+
+    def install(hooks_py, name, extra):
+        repo, tools = project(tmp, name)
+        code, out, err = run([hooks_py, "--home", home, "--managed", managed, "--claude-version", "2.1.320", "apply",
+                              "--repo", repo, "--tools", tools] + extra)
+        brief = repo / "DIRECTOR" / "BRIEF.md"
+        brief.write_text(SPEC_OK, encoding="utf-8")
+        a_code, a_out, a_err = run([tools / "spec_gate.py", "approve", "--brief", brief])
+        return repo, tools, code, out + err, a_code == 0, a_out + a_err
+
+    beginner = None
+    for label, name, extra in (("beginner, line 4", "rf-beginner", ["--beginner"]),
+                               ("general, line 3", "rf-general", ["--", "--runtime-guard", "--danger-guard"])):
+        repo, tools, code, out, approved, a_out = install(HERE / "hooks.py", name, extra)
+        check(f"review P1-1 {label}: apply PASS", code == 0 and "CLAUDE_HOOKS: PASS" in out, out[-800:])
+        check(f"review P1-1 {label}: the brief is approved (spec_gate.py approve)", approved, a_out)
+        data = settings(repo)
+        guard = entries_of(data, "PreToolUse", 'hook_guard.py" --hook pre-tool')
+        check(f"review P1-1 {label}: one danger guard entry, matcher *, onFailure block", len(guard) == 1
+              and guard[0].get("matcher") == "*" and all(h.get("onFailure") == "block" for h in guard[0]["hooks"]),
+              commands(data, "PreToolUse"))
+        for what, line in DANGER_AFTER_APPROVE:
+            verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": line}), repo)
+            check(f"review P1-1 {label}: after approval {what} is blocked", verdict == "block", codes)
+        for what, tool, given in (("git status", "Bash", {"command": "git status"}),
+                                  ("write product code", "Write", {"file_path": str(repo / "app.py"), "content": "x"})):
+            verdict, codes = pre_tool_verdict(data, pre_call(repo, tool, given), repo)
+            check(f"review P1-1 {label}: after approval {what} runs", verdict == "allow", codes)
+        if name == "rf-beginner":
+            beginner = (repo, tools)
+    if beginner:
+        repo, tools = beginner
+        hooks = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+        local = repo / ".claude" / "settings.local.json"
+        kept = local.read_bytes()
+        data = settings(repo)
+        for e in entries_of(data, "PreToolUse", 'hook_guard.py" --hook pre-tool'):
+            for h in e["hooks"]:
+                h.pop("onFailure", None)
+        local.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--beginner"])
+        check("review P2-2: hooks.py check FAILs on the danger entry without onFailure block", code == 1
+              and "danger_guard (matcher *, onFailure block" in out, out[-600:])
+        data["hooks"]["PreToolUse"] = [e for e in data["hooks"]["PreToolUse"] if not any(
+            'hook_guard.py" --hook pre-tool' in str(h.get("command", "")) for h in e.get("hooks") or [])]
+        local.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--beginner"])
+        check("review P1-1: hooks.py check --beginner FAILs without the danger guard", code == 1
+              and "danger_guard (beginner" in out, out[-600:])
+        local.write_bytes(kept)
+
+    # mutation: hooks.py apply --beginner no longer adds --danger-guard
+    mut = tmp / "rf-mut-adapter" / "adapters" / "claude"
+    shutil.copytree(HERE, mut, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    if mutant_file(mut / "hooks.py", [('    if a.beginner and a.action == "apply" and "--danger-guard" not in passthrough:\n',
+                                       "    if False:\n")], mut / "hooks.py"):
+        repo, tools, code, out, approved, a_out = install(mut / "hooks.py", "rf-mut-beginner", ["--beginner"])
+        verdict, codes = pre_tool_verdict(settings(repo), pre_call(repo, "Bash", {"command": "git push --force origin main"}),
+                                          repo) if (repo / ".claude" / "settings.local.json").is_file() else ("allow", [])
+        check("cld mutation caught: --beginner without the danger guard (apply not PASS, or force push runs after "
+              "approval)", code != 0 or "CLAUDE_HOOKS: PASS" not in out or verdict == "allow", out[-400:] + str(codes))
+
+    # P1-2: the Director's settings of cld.2 are migrated; the Director writes DIRECTOR/, not product code
+    repo, tools, cfg = cld_project(tmp, "rf-director")
+    old_settings(repo)
+    args = ["--repo", repo, "--config", cfg, "--only-this", "--director-no-edit"]
+    code, out, err = setup_run(tools, home, *args)
+    check("review P1-2: report mode lists the old deny and the missing config glob", code == 1
+          and "permissions.deny Edit/Write/NotebookEdit (old first fence" in out
+          and "config runtime.roles.director_may_write **/DIRECTOR/**" in out, out + err)
+    code, out, err = setup_run(tools, home, *args, "--apply")
+    data = settings(repo)
+    roles = (json.loads(cfg.read_text(encoding="utf-8")).get("runtime") or {}).get("roles") or {}
+    check("review P1-2: apply takes the old deny out, keeps the user's own deny rule, adds the config glob", code == 0
+          and (data.get("permissions") or {}).get("deny") == ["Bash(curl:*)"]
+          and roles.get("director_may_write") == ["**/DIRECTOR/**"] and "director_state=0" in out, out + err)
+    backups = list((repo / ".git" / "director-settings-backup").glob("*.director_work.json"))
+    check("review P1-2: the config is backed up before it is changed", len(backups) == 1, backups)
+    env = dict(os.environ, DW_SESSION_ROLE="director")
+    for what, tool, given, want in (
+            ("writes DIRECTOR/RESUME_STATE.md", "Write", {"file_path": str(repo / "DIRECTOR" / "RESUME_STATE.md"),
+                                                          "content": "x"}, "allow"),
+            ("edits DIRECTOR/RESUME_STATE.md", "Edit", {"file_path": str(repo / "DIRECTOR" / "RESUME_STATE.md"),
+                                                        "old_string": "a", "new_string": "b"}, "allow"),
+            ("writes product code", "Write", {"file_path": str(repo / "app.py"), "content": "x"}, "block"),
+            ("shell-writes product code", "Bash", {"command": "echo x > app.py"}, "block"),
+            ("commits", "Bash", {"command": "git commit -m x"}, "block")):
+        verdict, codes = pre_tool_verdict(data, pre_call(repo, tool, given), repo, env)
+        check(f"review P1-2: the Director {what} -> {want}", verdict == want, codes)
+    code, out, err = setup_run(tools, home, *args, "--apply")
+    check("review P1-2: a re-run is OK (glob not added twice)", code == 0 and "\nSET " not in out
+          and json.loads(cfg.read_text(encoding="utf-8"))["runtime"]["roles"]["director_may_write"] == ["**/DIRECTOR/**"],
+          out + err)
+    cfg.rename(cfg.with_suffix(".off"))
+    code, out, err = setup_run(tools, home, "--repo", repo, "--only-this", "--director-no-edit", "--apply")
+    cfg.with_suffix(".off").rename(cfg)
+    check("review P1-2: --director-no-edit needs a config", code != 0 and "needs a director_work.json" in out + err,
+          out + err)
+
+
+def test_cld_wiring(tmp):
+    """cld 4.0.0 setup flags (WO B / F): right JSON, project level only, a re-run adds nothing, dropping the flags
+    restores the file; every blocking rule has a mutation that the setup's own hook test or these checks catch."""
+    repo, tools, cfg = cld_project(tmp, "cldwire")
+    side = tmp / "cldwire-side"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(side))
+    home = tmp / "cldhome"
+    home.mkdir()
+    base = ["--repo", repo, "--config", cfg, "--lang-hook"]
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    check("cld wiring: baseline --lang-hook apply", code == 0 and "RESULT OK" in out, out + err)
+    before = {wt: local_bytes(wt) for wt in (repo, side)}
+    flags = ["--stop-gate", "--danger-guard", "--usage-line", "--rules-load-log", "--pause-hook", tmp / "PAUSE",
+             "--director-no-edit", "--director-worktree", repo]
+    code, out, err = setup_run(tools, home, *base, *flags, "--apply")
+    check("cld wiring: every flag SET on both worktrees and every sample (allow and block) answers right",
+          code == 0 and "RESULT OK" in out and out.count("\nSET ") == 2 and "HOOK_FAIL" not in out
+          and all(w in out for w in ("stop_block=2", "stop_again=0", "danger_allow=0", "danger_block=2",
+                                     "director_write=2", "director_state=0", "usage_low=0", "usage_stop=2", "pause_off=0", "pause_on=2",
+                                     "rules_load=0", "sessions_load=0", "status_line=0")), out + err)
+    check("cld wiring: says user level is not installed", "USER_LEVEL: not installed" in out, out)
+    check("cld wiring: nothing written at user level (~ stays empty)", not any(home.rglob("*")),
+          [str(p) for p in home.rglob("*")])
+    check("cld wiring: only the git-ignored project file is written (no .claude/settings.json)",
+          not (repo / ".claude" / "settings.json").exists() and not (side / ".claude" / "settings.json").exists())
+    check("cld wiring: the hook tests never touch the real usage file, logs or stop state",
+          not any((cfg.parent / n).exists() for n in ("usage.json", "rules_load.jsonl", "sessions.jsonl", ".dw_state")),
+          sorted(os.listdir(cfg.parent)))
+    d, s = settings(repo), settings(side)
+    stop = commands(d, "Stop")
+    check("cld wiring: Stop is lang_check then stop_gate --hook stop (no separate completion hook)", len(stop) == 2
+          and "lang_check.py" in stop[0] and 'stop_gate.py" --hook stop' in stop[1], stop)
+    for wt, data in ((repo, d), (side, s)):
+        guard = entries_of(data, "PreToolUse", 'hook_guard.py" --hook pre-tool')
+        usage = entries_of(data, "PreToolUse", 'usage_line.py" --hook pre-tool')
+        check(f"cld wiring {wt.name}: one B7 hook_guard and one usage_line entry, matcher *",
+              len(guard) == 1 and len(usage) == 1 and guard[0].get("matcher") == "*" and usage[0].get("matcher") == "*",
+              commands(data, "PreToolUse"))
+        loads = entries_of(data, "InstructionsLoaded", 'doctor.py" --rules-load-record')
+        sessions = entries_of(data, "SessionStart", 'doctor.py" --rules-load-record')
+        check(f"cld wiring {wt.name}: InstructionsLoaded and SessionStart record the rules load, no matcher",
+              len(loads) == 1 and len(sessions) == 1 and "matcher" not in loads[0] and "matcher" not in sessions[0]
+              and "rules_load.jsonl" in commands(data, "InstructionsLoaded")[0]
+              and "sessions.jsonl" in commands(data, "SessionStart")[0], data.get("hooks"))
+        status = data.get("statusLine") or {}
+        check(f"cld wiring {wt.name}: statusLine records the usage JSON", status.get("type") == "command"
+              and 'usage_line.py" record' in str(status.get("command")), status)
+    check("cld wiring: Director worktree has env DW_SESSION_ROLE=director, no permissions.deny (cld review P1-2), "
+          "no pause hook", "permissions" not in d and (d.get("env") or {}).get("DW_SESSION_ROLE") == "director"
+          and not entries_of(d, "PreToolUse", "pause_ctl.py"), d)
+    roles = (json.loads(cfg.read_text(encoding="utf-8")).get("runtime") or {}).get("roles") or {}
+    check("cld wiring: --director-no-edit --apply puts **/DIRECTOR/** into runtime.roles.director_may_write",
+          roles.get("director_may_write") == ["**/DIRECTOR/**"] and "CONFIG      " in out, roles)
+    check("cld wiring: every cld PreToolUse entry has onFailure block (cld review P2-2), Stop entries none",
+          all(h.get("onFailure") == "block" for e in d["hooks"]["PreToolUse"] for h in e["hooks"])
+          and not any("onFailure" in h for e in d["hooks"]["Stop"] for h in e["hooks"]), d["hooks"])
+    check("cld wiring: the other worktree has the pause hook and no Director marks",
+          len(entries_of(s, "PreToolUse", 'pause_ctl.py" hook pre-tool')) == 1
+          and "DW_SESSION_ROLE" not in (s.get("env") or {})
+          and "Edit" not in ((s.get("permissions") or {}).get("deny") or []), s)
+    after = {wt: local_bytes(wt) for wt in (repo, side)}
+    code, out, err = setup_run(tools, home, *base, *flags, "--apply")
+    check("cld wiring: a re-run is OK on both, same bytes (no hook added twice)", code == 0 and out.count("\nOK ") == 2
+          and "\nSET " not in out and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out + err)
+    code, out, err = setup_run(tools, home, *base)
+    check("cld wiring: report mode without the flags lists them as (not wanted) and writes nothing", code == 1
+          and "MISSING" in out and "stop_gate (not wanted)" in out and "statusLine (not wanted)" in out
+          and "director-no-edit (not wanted)" in out and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out)
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    check("cld wiring: dropping the flags restores the earlier settings on both worktrees", code == 0
+          and all(json.loads(local_bytes(wt)) == json.loads(before[wt]) for wt in (repo, side)), out + err)
+    check("cld wiring: dropping the flags restores the earlier bytes", all(local_bytes(wt) == before[wt] for wt in (repo, side)))
+
+    # user level: printed for a person, never written
+    code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--stop-gate", "--danger-guard",
+                               "--usage-line", "--user-snippet")
+    check("cld wiring: --user-snippet prints the entries and writes nothing", code == 0
+          and "USER_LEVEL: not written" in out and "stop_gate.py" in out and "statusLine" in out
+          and not any(home.rglob("*")) and local_bytes(repo) == before[repo], out + err)
+    code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--director-no-edit", "--apply")
+    check("cld wiring: --director-no-edit with no Director worktree stops", code != 0
+          and "needs --director-worktree" in out + err and local_bytes(repo) == before[repo], out + err)
+    cfg.rename(cfg.with_suffix(".off"))
+    code, out, err = setup_run(tools, home, "--repo", repo, "--stop-gate", "--apply")
+    cfg.with_suffix(".off").rename(cfg)
+    check("cld wiring: --stop-gate needs a config", code != 0 and "director_work.json" in out + err
+          and local_bytes(repo) == before[repo], out + err)
+
+    # stop_gate added before lang_check: the order is put right
+    o_repo, o_tools, o_cfg = cld_project(tmp, "cldorder")
+    setup_run(o_tools, home, "--repo", o_repo, "--config", o_cfg, "--only-this", "--stop-gate", "--apply")
+    code, out, err = setup_run(o_tools, home, "--repo", o_repo, "--config", o_cfg, "--only-this", "--stop-gate",
+                               "--lang-hook", "--apply")
+    stop = commands(settings(o_repo), "Stop")
+    check("cld wiring: lang added after stop_gate is moved before it", code == 0 and len(stop) == 2
+          and "lang_check.py" in stop[0] and "stop_gate.py" in stop[1], out + err)
+
+    # another tool's statusLine is kept
+    path = side / ".claude" / "settings.local.json"
+    mine = {"type": "command", "command": "echo mine"}
+    path.write_text(json.dumps(dict(settings(side), statusLine=mine), indent=2), encoding="utf-8")
+    code, out, err = setup_run(tools, home, "--repo", side, "--config", cfg, "--only-this", "--usage-line", "--apply")
+    check("cld wiring: a statusLine of another tool is not replaced (STATUSLINE problem, exit 1)", code == 1
+          and "STATUSLINE" in out and settings(side).get("statusLine") == mine
+          and len(entries_of(settings(side), "PreToolUse", 'usage_line.py" --hook pre-tool')) == 1, out + err)
+    code, out, err = setup_run(tools, home, "--repo", side, "--config", cfg, "--only-this", "--apply")
+    check("cld wiring: dropping --usage-line keeps the other statusLine", code == 0
+          and settings(side).get("statusLine") == mine, out + err)
+
+    # the classic hook_guard entry and the B7 entry live side by side
+    c_repo, c_tools, c_cfg = cld_project(tmp, "cldclassic")
+    args = ["--repo", c_repo, "--config", c_cfg, "--only-this", "--hooks"]
+    code, out, err = setup_run(c_tools, home, *args, "--danger-guard", "--apply")
+    pre = commands(settings(c_repo), "PreToolUse")
+    check("cld wiring: classic hook_guard and the B7 --hook pre-tool entry are both there", code == 0
+          and sum("hook_guard.py" in c and "--hook pre-tool" not in c for c in pre) == 1
+          and sum('hook_guard.py" --hook pre-tool' in c for c in pre) == 1, out + err + str(pre))
+    kept = local_bytes(c_repo)
+    code, out, err = setup_run(c_tools, home, *args, "--danger-guard", "--apply")
+    check("cld wiring: classic + B7 re-run is OK, same bytes", code == 0 and "\nSET " not in out
+          and local_bytes(c_repo) == kept, out + err)
+    classic_gone(c_repo)
+    code, out, err = setup_run(c_tools, home, *args, "--danger-guard", "--apply")
+    pre = commands(settings(c_repo), "PreToolUse")
+    check("cld wiring: the classic entry put back keeps the B7 entry", code == 0
+          and sum("hook_guard.py" in c and "--hook pre-tool" not in c for c in pre) == 1
+          and sum('hook_guard.py" --hook pre-tool' in c for c in pre) == 1, out + err + str(pre))
+    code, out, err = setup_run(c_tools, home, *args, "--apply")
+    pre = commands(settings(c_repo), "PreToolUse")
+    check("cld wiring: dropping --danger-guard keeps the classic entry", code == 0
+          and sum("hook_guard.py" in c for c in pre) == 1 and not any("--hook pre-tool" in c for c in pre), pre)
+
+    # the documented install line: hooks.py apply -- <setup flags>
+    h_repo, h_tools, h_cfg = cld_project(tmp, "cldhooks")
+    h_home = tmp / "cldhooks-home"
+    (h_home / ".claude").mkdir(parents=True)
+    hooks = [HERE / "hooks.py", "--home", h_home, "--managed", tmp / "cld-managed.json", "--claude-version", "2.1.320"]
+    code, out, err = run(hooks + ["apply", "--repo", h_repo, "--tools", h_tools, "--", "--runtime-guard", "--config",
+                                  str(h_cfg), "--lang-hook", "--stop-gate", "--danger-guard", "--usage-line",
+                                  "--rules-load-log"])
+    code2, out2, _ = run(hooks + ["check", "--repo", h_repo, "--tools", h_tools])
+    pre = commands(settings(h_repo), "PreToolUse")
+    check("cld wiring: hooks.py apply passes the cld flags to setup; apply and check PASS", code == 0 and code2 == 0
+          and "CLAUDE_HOOKS: PASS" in out and "CLAUDE_HOOKS: PASS" in out2
+          and sum('hook_guard.py" --hook pre-tool' in c for c in pre) == 1 and "stop_block=2" in out, out + err + out2)
+
+    # mutations: each blocking rule broken on purpose must be caught
+    mutations = (
+        ("danger rule", "hook_guard.py", [("    hit = danger_hit(rules, lines, written, cwd, home)\n", "    hit = None\n")],
+         ["--danger-guard"], "danger_block=0"),
+        ("DW6 director write", "hook_guard.py", [("    if is_director(call, roles):\n", "    if False:\n")],
+         ["--director-no-edit"], "director_write=0"),
+        ("N1 pause", "pause_ctl.py", [("    if not flag.exists():\n        return 0\n", "    if True:\n        return 0\n")],
+         ["--pause-hook", "PAUSE_FLAG"], "pause_on=0"),
+        ("N3 usage stop", "usage_line.py", [('if result["state"] in ("STOP", "OVER_EXEMPT") and heavy(', 'if False and heavy(')],
+         ["--usage-line"], "usage_stop=0"),
+        ("N13/N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}", fmt)\n',
+                                                 "    return 0\n")], ["--stop-gate"], "stop_block=0"),
+        ("stop_hook_active reminds only", "stop_gate.py", [('if call.get("stop_hook_active") is True or again',
+                                                            "if again")], ["--stop-gate"], "stop_again=2"),
+        ("setup: config glob not written (cld review P1-2)", "setup_project_settings.py",
+         [("    have.append(DIRECTOR_MAY_WRITE)\n", "    pass\n")], ["--director-no-edit"], "director_state=2"),
+        ("DW6 director_may_write ignored", "hook_guard.py",
+         [("        if not (allowed and globs_match(allowed, [], arg_path(word, cwd), home)):\n", "        if True:\n")],
+         ["--director-no-edit"], "director_state=2"),
+        ("setup: Director env", "setup_project_settings.py",
+         [('data.setdefault("env", {})[ROLE_ENV] = "director"', 'pass')], ["--director-no-edit"], "env.DW_SESSION_ROLE"),
+    )
+    for n, (label, name, swaps, extra, word) in enumerate(mutations):
+        m_repo, m_tools, m_cfg = cld_project(tmp, f"cldmut{n}")
+        if mutant_file(m_tools / name, swaps, m_tools / name) is None:
+            continue
+        extra = [str(m_repo / "PAUSE_FLAG") if x == "PAUSE_FLAG" else x for x in extra]
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", *extra, "--apply")
+        check(f"cld mutation caught: {label}", code == 1 and word in out, out + err)
+    # setup mutations that only show on a second run
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-order")
+    if mutant_file(m_tools / "setup_project_settings.py", [("    if not stop_order_ok(data):\n",
+                                                            "    if False:\n")], m_tools / "setup_project_settings.py"):
+        setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--stop-gate", "--apply")
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--stop-gate",
+                                   "--lang-hook", "--apply")
+        check("cld mutation caught: setup Stop order", code == 1 and "hooks.Stop order" in out, out + err)
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-remove")
+    if mutant_file(m_tools / "setup_project_settings.py", [("        elif name not in want:\n            remove_script(",
+                                                            "        elif False:\n            remove_script(")],
+                   m_tools / "setup_project_settings.py"):
+        setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--stop-gate", "--danger-guard",
+                  "--apply")
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--apply")
+        check("cld mutation caught: setup does not take dropped flags out", code == 1 and "(not wanted)" in out, out + err)
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-classic")
+    if mutant_file(m_tools / "setup_project_settings.py", [('return "hook_guard.py" in command and B7_HOOK not in command',
+                                                            'return "hook_guard.py" in command')],
+                   m_tools / "setup_project_settings.py"):
+        args = ["--repo", m_repo, "--config", m_cfg, "--only-this", "--hooks", "--danger-guard", "--apply"]
+        code1, out1, err1 = setup_run(m_tools, home, *args)
+        classic_gone(m_repo)
+        code2, out2, err2 = setup_run(m_tools, home, *args)
+        pre = commands(settings(m_repo), "PreToolUse")
+        ok = (code1 == 0 and code2 == 0
+              and sum("hook_guard.py" in c and "--hook pre-tool" not in c for c in pre) == 1
+              and sum('hook_guard.py" --hook pre-tool' in c for c in pre) == 1)
+        check("cld mutation caught: classic guard eats the B7 entry", not ok, out1 + out2 + str(pre))
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-olddeny")
+    if mutant_file(m_tools / "setup_project_settings.py",
+                   [('    if director or any(m.startswith("director-no-edit") for m in miss):\n        old_deny_out(data)\n',
+                     "    if False:\n        old_deny_out(data)\n")], m_tools / "setup_project_settings.py"):
+        old_settings(m_repo)
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this",
+                                   "--director-no-edit", "--apply")
+        check("cld mutation caught: setup keeps the old Edit/Write/NotebookEdit deny", code == 1
+              and "permissions.deny Edit/Write/NotebookEdit" in out, out + err)
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-onfailure")
+    if mutant_file(m_tools / "setup_project_settings.py", [('        hook["onFailure"] = "block"\n', "        pass\n")],
+                   m_tools / "setup_project_settings.py"):
+        m_home = tmp / "cldmut-onfailure-home"
+        (m_home / ".claude").mkdir(parents=True)
+        code, out, err = run([HERE / "hooks.py", "--home", m_home, "--managed", tmp / "cldmut-managed.json",
+                              "--claude-version", "2.1.320", "apply", "--repo", m_repo, "--tools", m_tools, "--beginner"])
+        check("cld mutation caught: cld PreToolUse entry without onFailure block (hooks.py check FAIL)", code == 1
+              and "danger_guard (matcher *, onFailure block" in out and "CLAUDE_HOOKS: FAIL" in out, out[-800:] + err)
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-status")
+    if mutant_file(m_tools / "setup_project_settings.py", [("    if status and (current is None or ours):\n",
+                                                            "    if status:\n")], m_tools / "setup_project_settings.py"):
+        path = m_repo / ".claude" / "settings.local.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"statusLine": mine}), encoding="utf-8")
+        setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--usage-line", "--apply")
+        check("cld mutation caught: setup replaces another statusLine", settings(m_repo).get("statusLine") != mine)
+
+
+
+def json_answer(out):
+    """The one JSON object a Claude Code hook printed, or None."""
+    try:
+        value = json.loads(out) if out.strip() else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def said(out, word):
+    """word (like usage_low=0) is one whole item of a setup test-run line: usage_low=0 does not match usage_low=0(json)."""
+    return re.search(rf"(?<![\w(]){re.escape(word)}(?=[\s);]|$)", out) is not None
+
+
+def test_cld_json(tmp):
+    """cld.3 (ruling 4): hook_json.py gives Claude Code its JSON answer for the base tools, which keep exit codes.
+    Stop block -> decision block, PreToolUse block -> permissionDecision deny, a reminder -> systemMessage (Stop) or
+    additionalContext (PreToolUse), a pass -> nothing; exit 0 for all of these. The setup test run sees the real
+    stop_gate and usage_line answer through it (block and allow); each mapping has a mutation that is caught."""
+    wrap = HERE / "hook_json.py"
+    fake = tmp / "fake_tool.py"
+    fake.write_text("import sys\nraw = sys.stdin.read()\nmode = sys.argv[1]\n"
+                    "if mode == 'block':\n    print('~ note before the block')\n"
+                    "    sys.stderr.write('FAKE: BLOCK got ' + raw + '\\n')\n    sys.exit(2)\n"
+                    "if mode == 'remind':\n    print('FAKE: REMIND look at this')\n    sys.exit(0)\n"
+                    "if mode == 'pass':\n    print('FAKE: PASS all fine')\n    sys.exit(0)\n"
+                    "if mode == 'json':\n    print('{\"decision\": \"block\", \"reason\": \"own\"}')\n    sys.exit(0)\n"
+                    "if mode == 'crash':\n    sys.stderr.write('Traceback: boom\\n')\n    sys.exit(1)\n", encoding="utf-8")
+    stdin = json.dumps({"session_id": "s1", "marker": "STDIN-SEEN"})
+
+    def wrapped(event, mode):
+        return run([wrap, "--event", event, fake, mode], stdin)
+
+    code, out, err = wrapped("Stop", "block")
+    value = json_answer(out) or {}
+    check("json: Stop block is exit 0 with decision block and the reason (stderr, stdin passed on, stdout notes)",
+          code == 0 and value.get("decision") == "block" and "FAKE: BLOCK got" in value.get("reason", "")
+          and "STDIN-SEEN" in value.get("reason", "") and "~ note before the block" in value.get("reason", ""),
+          (code, out, err))
+    code, out, err = wrapped("PreToolUse", "block")
+    value = json_answer(out) or {}
+    inner = value.get("hookSpecificOutput") or {}
+    check("json: PreToolUse block is exit 0 with hookSpecificOutput permissionDecision deny and its reason",
+          code == 0 and inner.get("hookEventName") == "PreToolUse" and inner.get("permissionDecision") == "deny"
+          and "FAKE: BLOCK" in inner.get("permissionDecisionReason", "") and "decision" not in value, (code, out, err))
+    code, out, err = wrapped("Stop", "remind")
+    value = json_answer(out) or {}
+    check("json: Stop reminder is systemMessage only (no decision, no additionalContext: the stop is not undone)",
+          code == 0 and value.get("systemMessage") == "FAKE: REMIND look at this" and "decision" not in value
+          and "hookSpecificOutput" not in value, (code, out))
+    code, out, err = wrapped("PreToolUse", "remind")
+    inner = (json_answer(out) or {}).get("hookSpecificOutput") or {}
+    check("json: PreToolUse reminder is additionalContext, no permissionDecision (the tool call goes on)",
+          code == 0 and inner.get("hookEventName") == "PreToolUse"
+          and inner.get("additionalContext") == "FAKE: REMIND look at this" and "permissionDecision" not in inner,
+          (code, out))
+    for event in ("Stop", "PreToolUse"):
+        code, out, err = wrapped(event, "pass")
+        check(f"json: {event} pass prints nothing, exit 0", code == 0 and out.strip() == "", (code, out))
+        code, out, err = wrapped(event, "crash")
+        check(f"json: {event} other exit code is passed on with the tool's stderr (not a block)",
+              code == 1 and "Traceback: boom" in err and not out.strip(), (code, out, err))
+        code, out, err = wrapped(event, "json")
+        check(f"json: {event} stdout that is already a JSON object is passed on as it is",
+              code == 0 and json_answer(out) == {"decision": "block", "reason": "own"}, (code, out))
+    code, out, err = run([wrap, "--event", "Notification", fake, "pass"], "{}")
+    check("json: an unknown event is a usage error (exit 1, not a block)", code == 1 and "usage" in err, (code, err))
+    code, out, err = run([wrap, "--event", "Stop", tmp / "no_such_tool.py"], "{}")
+    check("json: a tool that is not there is passed on as a non-blocking error", code not in (0, 2) and not out.strip(),
+          (code, out, err))
+
+    # the real base tools through the installed entries (the setup's own test run: allow and block)
+    repo, tools, cfg = cld_project(tmp, "cldjson")
+    home = tmp / "cldjson-home"
+    home.mkdir()
+    args = ["--repo", repo, "--config", cfg, "--only-this", "--lang-hook", "--stop-gate", "--usage-line"]
+    code, out, err = setup_run(tools, home, *args, "--apply")
+    check("json: stop_gate and usage_line answer in JSON through hook_json.py (block 2(json), allow 0 / 0(json))",
+          code == 0 and "HOOK_FAIL" not in out and all(said(out, w) for w in (
+              "stop_block=2(json)", "stop_again=0(json)", "usage_low=0", "usage_stop=2(json)")), out + err)
+    data = settings(repo)
+    stop, pre = commands(data, "Stop"), commands(data, "PreToolUse")
+    check("json: the Stop entry runs stop_gate through hook_json.py --event Stop",
+          any('hook_json.py" --event Stop "' in c and 'stop_gate.py" --hook stop' in c for c in stop), stop)
+    check("json: the PreToolUse entry runs usage_line through hook_json.py --event PreToolUse",
+          any('hook_json.py" --event PreToolUse "' in c and 'usage_line.py" --hook pre-tool' in c for c in pre), pre)
+    usage = tmp / "cldjson-usage.json"
+    command = next((c for c in pre if "usage_line.py" in c), "")
+    status = (data.get("statusLine") or {}).get("command", "")
+    heavy = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "python tools/selftest.py"}}
+    for pct, deny in ((90, True), (1, False)):
+        subprocess.run(shlex.split(status) + ["--usage-file", str(usage)], input=json.dumps({"rate_limits": {
+                       "five_hour": {"used_percentage": pct}, "seven_day": {"used_percentage": pct}}}),
+                       capture_output=True, text=True, encoding="utf-8")
+        done = subprocess.run(shlex.split(command) + ["--usage-file", str(usage)], input=json.dumps(heavy),
+                              capture_output=True, text=True, encoding="utf-8")
+        inner = (json_answer(done.stdout) or {}).get("hookSpecificOutput") or {}
+        if deny:
+            check("json: the installed usage_line entry at 90% denies a heavy call (permissionDecision deny, exit 0)",
+                  done.returncode == 0 and inner.get("permissionDecision") == "deny"
+                  and "USAGE_STOP" in inner.get("permissionDecisionReason", ""), done.stdout + done.stderr)
+        else:
+            check("json: the installed usage_line entry at 1% lets the call run (exit 0, nothing printed)",
+                  done.returncode == 0 and not done.stdout.strip(), done.stdout + done.stderr)
+    kept = local_bytes(repo)
+    code, out, err = setup_run(tools, home, *args, "--apply")
+    check("json: a re-run is OK, same bytes (the wrapped entries are not added twice)", code == 0
+          and "\nSET " not in out and local_bytes(repo) == kept, out + err)
+
+    # an entry written by 4.0.0+cld.2 (no wrapper) is put right by the next run
+    old = settings(repo)
+    prefix = f'"{(repo / "DIRECTOR" / "adapters" / "claude" / "hook_json.py").resolve().as_posix()}" --event '
+    for event in ("Stop", "PreToolUse"):
+        for e in old["hooks"][event]:
+            for h in e["hooks"]:
+                h["command"] = h["command"].replace(prefix + event + " ", "")
+    (repo / ".claude" / "settings.local.json").write_text(json.dumps(old, indent=2), encoding="utf-8")
+    code, out, err = setup_run(tools, home, *args)
+    check("json: a cld.2 entry without the wrapper shows as MISSING", code == 1 and "hooks.Stop stop_gate" in out
+          and "hooks.PreToolUse usage_line" in out, out + err)
+    code, out, err = setup_run(tools, home, *args, "--apply")
+    stop, pre = commands(settings(repo), "Stop"), commands(settings(repo), "PreToolUse")
+    check("json: --apply puts the wrapped entries in place of the cld.2 ones (one each)", code == 0
+          and sum("stop_gate.py" in c for c in stop) == 1 and sum("usage_line.py" in c for c in pre) == 1
+          and all("hook_json.py" in c for c in stop + pre if "stop_gate.py" in c or "usage_line.py" in c), out + err)
+
+    # without the wrapper in DIRECTOR/adapters/claude the setup stops and writes nothing
+    n_repo, n_tools, n_cfg = cld_project(tmp, "cldjson-nowrap", wrapper=False)
+    code, out, err = setup_run(n_tools, home, "--repo", n_repo, "--config", n_cfg, "--only-this", "--stop-gate",
+                               "--apply")
+    check("json: no hook_json.py next to the tools: setup stops and says how to get it, nothing written", code != 0
+          and "hook_json.py" in out + err and "hooks.py apply" in out + err
+          and not (n_repo / ".claude" / "settings.local.json").exists(), out + err)
+    # hooks.py apply copies the wrapper first, then the setup flags work
+    hooks = [HERE / "hooks.py", "--home", home, "--managed", tmp / "cldjson-managed.json", "--claude-version", "2.1.320"]
+    code, out, err = run(hooks + ["apply", "--repo", n_repo, "--tools", n_tools, "--", "--runtime-guard", "--config",
+                                  str(n_cfg), "--stop-gate", "--usage-line"])
+    copy = n_repo / "DIRECTOR" / "adapters" / "claude" / "hook_json.py"
+    check("json: hooks.py apply deploys hook_json.py (same SHA-256) and the wrapped entries pass their test run",
+          code == 0 and "CLAUDE_HOOKS: PASS" in out and copy.is_file()
+          and hashlib.sha256(copy.read_bytes()).digest() == hashlib.sha256(wrap.read_bytes()).digest()
+          and said(out, "stop_block=2(json)") and said(out, "usage_stop=2(json)"), out + err)
+    copy.write_text(copy.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    code, out, err = run(hooks + ["check", "--repo", n_repo, "--tools", n_tools])
+    check("json: hooks.py check sees a changed hook_json.py copy (STALE_COPY)", code != 0 and "STALE_COPY" in out
+          and "hook_json.py" in out, out + err)
+
+    # mutations of the wrapper: each mapping broken on purpose is caught by the setup's own test run
+    mutations = (
+        ("Stop block is not a block", [('value = {"decision": "block", "reason": reason}',
+                                        'value = {"systemMessage": reason}')], ["--stop-gate"], "stop_block=0(json)"),
+        ("PreToolUse deny turned into allow", [('"PreToolUse", "permissionDecision": "deny",', '"PreToolUse", "permissionDecision": "allow",')],
+         ["--usage-line"], "usage_stop=0(json)"),
+        ("Stop reminder turned into a block", [('value = {"systemMessage": notes}',
+                                                'value = {"decision": "block", "reason": notes}')],
+         ["--stop-gate"], "stop_again=2(json)"),
+        ("PASS lines not dropped (a pass speaks)", [("if line.strip() and not PASS.match(line)", "if line.strip()")],
+         ["--round-guard"], "round_allow=0(json)"),
+    )
+    for n, (label, swaps, extra, word) in enumerate(mutations):
+        m_repo, m_tools, m_cfg = cld_project(tmp, f"cldjsonmut{n}")
+        target = m_repo / "DIRECTOR" / "adapters" / "claude" / "hook_json.py"
+        if mutant_file(target, swaps, target) is None:
+            continue
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", *extra, "--apply")
+        check(f"cld mutation caught: hook_json {label}", code == 1 and "HOOK_FAIL" in out and said(out, word), out + err)
+
+
+def test_round_guard(tmp):
+    """cld.3 (ruling 3): --round-guard wires the base round_check.py --hook stop (no judging in cld) to the Stop event
+    through hook_json.py: project level only, a re-run adds nothing, dropping the flag restores the file, the config
+    key works, the setup's test run sees allow / block / remind; a real stop on a 4th round with no study is blocked
+    in JSON. Mutations: the base block taken out, the wrapper left out of the wiring."""
+    repo, tools, cfg = cld_project(tmp, "cldround")
+    home = tmp / "cldround-home"
+    home.mkdir()
+    base = ["--repo", repo, "--config", cfg, "--only-this", "--lang-hook"]
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    before = local_bytes(repo)
+    code, out, err = setup_run(tools, home, *base, "--round-guard", "--apply")
+    check("round: --round-guard SET and its test run answers right (allow 0, block 2(json), again 0(json))",
+          code == 0 and "\nSET " in out and "HOOK_FAIL" not in out and "cld=round_guard" in out
+          and all(said(out, w) for w in ("round_allow=0", "round_block=2(json)", "round_again=0(json)")), out + err)
+    stop = commands(settings(repo), "Stop")
+    check("round: Stop is lang_check, then round_check --hook stop through hook_json.py --event Stop", len(stop) == 2
+          and "lang_check.py" in stop[0] and 'hook_json.py" --event Stop "' in stop[1]
+          and 'round_check.py" --hook stop --config "' in stop[1] and "--across" not in stop[1], stop)
+    check("round: nothing at user level, no .claude/settings.json", not any(home.rglob("*"))
+          and not (repo / ".claude" / "settings.json").exists())
+    after = local_bytes(repo)
+    code, out, err = setup_run(tools, home, *base, "--round-guard", "--apply")
+    check("round: a re-run is OK, same bytes", code == 0 and "\nSET " not in out and local_bytes(repo) == after, out + err)
+
+    # a real stop: the installed command on the project's own RESUME_STATE (in the config folder, the root)
+    command = shlex.split(stop[1]) if len(stop) == 2 else []
+    state = cfg.parent / "RESUME_STATE.md"
+    for rounds, sets, active, want in ((2, 1, False, "pass"), (4, 2, False, "block"), (4, 2, True, "remind")):
+        state.write_text(f"FIX_ROUNDS:\n- hair: round={rounds} set={sets} study=NONE\n", encoding="utf-8")
+        done = subprocess.run(command or [PY, "-c", "raise SystemExit(9)"], input=json.dumps(
+            {"hook_event_name": "Stop", "stop_hook_active": active}), capture_output=True, text=True, encoding="utf-8")
+        value = json_answer(done.stdout) or {}
+        ok = done.returncode == 0 and {
+            "pass": not done.stdout.strip(),
+            "block": value.get("decision") == "block" and "ROUND_GUARD: BLOCK" in value.get("reason", "")
+            and "ROOT_CAUSE_STUDY.md" in value.get("reason", ""),
+            "remind": "decision" not in value and "ROUND_GUARD: REMIND" in value.get("systemMessage", "")}[want]
+        check(f"round: a real stop at round {rounds} (stop_hook_active {active}) -> {want}", ok,
+              done.stdout + done.stderr)
+    state.unlink()
+    done = subprocess.run(command or [PY, "-c", "raise SystemExit(9)"], input="{}", capture_output=True, text=True,
+                          encoding="utf-8")
+    value = json_answer(done.stdout) or {}
+    check("round: no RESUME_STATE is INVALID, shown to the user (systemMessage), not a block and not a PASS",
+          done.returncode == 0 and "ROUND_GUARD: INVALID" in value.get("systemMessage", "") and "decision" not in value,
+          done.stdout + done.stderr)
+
+    code, out, err = setup_run(tools, home, *base)
+    check("round: report mode without the flag lists it as (not wanted), writes nothing", code == 1
+          and "hooks.Stop round_guard (not wanted)" in out and local_bytes(repo) == after, out)
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    check("round: dropping the flag restores the earlier bytes", code == 0 and local_bytes(repo) == before, out + err)
+
+    # PATHs go to --across; the config key works without the flag
+    code, out, err = setup_run(tools, home, *base, "--round-guard", "old", "new", "--apply")
+    stop = commands(settings(repo), "Stop")
+    check("round: PATHs become --across in that order (relative to the config folder)", code == 0
+          and any(c.endswith('--across "old" "new"') and "round_check.py" in c for c in stop), out + err + str(stop))
+    setup_run(tools, home, *base, "--apply")
+    cfg.write_text(json.dumps(dict(CLD_CONFIG, round_guard=True), ensure_ascii=False), encoding="utf-8")
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    check("round: config round_guard: true installs it without the flag", code == 0
+          and len(entries_of(settings(repo), "Stop", 'round_check.py" --hook stop')) == 1, out + err)
+    cfg.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    check("round: config key gone -> the entry goes too, earlier bytes", code == 0 and local_bytes(repo) == before,
+          out + err)
+    code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--round-guard", "--user-snippet")
+    check("round: --user-snippet prints the round_check entry and writes nothing", code == 0
+          and "round_check.py" in out and "USER_LEVEL: not written" in out and local_bytes(repo) == before, out + err)
+    cfg.rename(cfg.with_suffix(".off"))
+    code, out, err = setup_run(tools, home, "--repo", repo, "--only-this", "--round-guard", "--apply")
+    cfg.with_suffix(".off").rename(cfg)
+    check("round: --round-guard needs a config", code != 0 and "--round-guard" in out + err
+          and "director_work.json" in out + err and local_bytes(repo) == before, out + err)
+
+    # mutations
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldround-mut-block")
+    if mutant_file(m_tools / "round_check.py", [('    return rt.hook_block(f"ROUND_GUARD: BLOCK',
+                                                 '    return (lambda *_: 0)(f"ROUND_GUARD: BLOCK')],
+                   m_tools / "round_check.py"):
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--round-guard",
+                                   "--apply")
+        check("cld mutation caught: round_check block taken out", code == 1 and "HOOK_FAIL" in out
+              and said(out, "round_block=0"), out + err)
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldround-mut-wrap")
+    if mutant_file(m_tools / "setup_project_settings.py", [('\n                                        event="Stop")\n',
+                                                            '\n                                        )\n')],
+                   m_tools / "setup_project_settings.py"):
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--round-guard",
+                                   "--apply")
+        check("cld mutation caught: round_guard wired without the JSON wrapper", code == 1 and "HOOK_FAIL" in out
+              and said(out, "round_block=2"), out + err)
+
+
+def hook_fail_expected(out):
+    """The words after "; expected " on the HOOK_FAIL line of a setup run ("" when there is no such line)."""
+    found = re.search(r"^HOOK_FAIL .*; expected (.*)\)$", out, re.M)
+    return found.group(1).split() if found else []
+
+
+def test_hook_fail_expected(tmp):
+    """cld.3 (cld ruling 6): a HOOK_FAIL line says what each test call should have answered, the way the setup judged
+    it: the cld checks want 0, 2(json) and 0(json), so the line names them and no longer says "expected 0". Mutation:
+    the old "expected 0" text brought back is caught."""
+    home = tmp / "cldfail-home"
+    home.mkdir()
+    swap_block = [('    return rt.hook_block(f"ROUND_GUARD: BLOCK', '    return (lambda *_: 0)(f"ROUND_GUARD: BLOCK')]
+    want = ["round_allow=0", "round_block=2(json)", "round_again=0(json)"]
+
+    def honest(out):
+        said_words = hook_fail_expected(out)
+        return all(w in said_words for w in want) and said_words != ["0"]
+
+    repo, tools, cfg = cld_project(tmp, "cldfail")
+    if mutant_file(tools / "round_check.py", swap_block, tools / "round_check.py"):
+        code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--only-this", "--round-guard",
+                                   "--apply")
+        check("hook fail: a broken round_check gives HOOK_FAIL whose expected part is the setup's own judgement "
+              "(round_allow=0 round_block=2(json) round_again=0(json), not 0)",
+              code == 1 and said(out, "round_block=0") and honest(out), out + err)
+    m_repo, m_tools, m_cfg = cld_project(tmp, "cldfail-mut")
+    if (mutant_file(m_tools / "round_check.py", swap_block, m_tools / "round_check.py")
+            and mutant_file(m_tools / "setup_project_settings.py",
+                            [("; expected {' '.join(w for w in expected if w)})\")", "; expected 0)\")")],
+                            m_tools / "setup_project_settings.py")):
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--round-guard",
+                                   "--apply")
+        check("cld mutation caught: HOOK_FAIL says expected 0 again", code == 1 and "HOOK_FAIL" in out
+              and hook_fail_expected(out) == ["0"] and not honest(out), out + err)
+
+
 def test_identity():
     """This checkout: VERSION = BASE_VERSION-cld.N, the CHANGELOG heads with it and says where it started."""
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     base = (ROOT / "BASE_VERSION").read_text(encoding="utf-8").strip()
     log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     first = next((l for l in log.splitlines() if l.startswith("## ")), "")
-    check("identity: VERSION is BASE_VERSION-cld.N", version.startswith(base + "-cld.") and version.split(".")[-1].isdigit(),
-          f"{version} {base}")
+    check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
+          and version.split(".")[-1].isdigit(), f"{version} {base}")
+    check("identity: VERSION is 4.0.0+cld.3", version == "4.0.0+cld.3", version)
     check("identity: the first CHANGELOG heading is VERSION", first.startswith(f"## {version} "), first)
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
     check("identity: the first section says where it started", "起點＝DW 2.6.0 原封" in section)
@@ -1014,7 +1738,7 @@ def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="selftest_claude_"))
     try:
         for test in (test_dispatcher, test_gate, test_general_walk, test_hooks, test_beginner_fast_path,
-                     test_base_sync):
+                     test_base_sync, test_cld_wiring, test_review_fixes, test_cld_json, test_round_guard, test_hook_fail_expected):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run

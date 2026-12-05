@@ -9,6 +9,7 @@ Per worktree it prints one of:
   SET          written and re-read OK (--apply)
   NOT_IGNORED  .claude/settings.local.json is not git-ignored there; left untouched -> exit 1
   BAD_JSON     existing file is not valid JSON; left untouched                     -> exit 1
+  GIT_ERROR    git check-ignore failed (git's own words follow); left untouched    -> exit 1
   GONE         worktree folder no longer exists (git worktree prune is the PO's call)
   FAIL         written but the re-read did not match                                -> exit 1
 
@@ -77,6 +78,55 @@ default 2048)]: after a resume or a compaction the four header lines and the ope
 Grep|mcp__.*) that runs inject_scan.py hook: a warning next to a tool result that holds planted instructions.
 Missing ones show MISSING (hooks.SessionStart resume_inject.py / hooks.PostToolUse inject_scan.py); each is test-run
 on a sample input and must exit 0.
+4.0.0 (P-LANG) opt-in:
+--lang-hook (config lang_hook: true; needs a director_work.json with a `language` block) adds two hooks to the
+project settings of each worktree, both running lang_check.py --config <that director_work.json>:
+  Stop              --hook stop     a reply in another language is blocked once ("rewrite it in <label>"); a second
+                                    time only a reminder (stop_hook_active, or lang_check's own state file)
+  UserPromptSubmit  --hook prompt   one reminder line in the context when the last reply drifted; never blocks
+Missing ones show MISSING (hooks.Stop lang_check.py / hooks.UserPromptSubmit lang_check.py); both are test-run on a
+sample input and must exit 0. User-level settings are never written: --lang-hook-user only prints the two entries and
+the user settings file to paste them into, for a person to do by hand.
+4.0.0 Claude Code variant (cld) opt-ins: the base's platform-neutral --hook modes (B7) wired to Claude Code events.
+These flags state the wanted set: an entry one of them wrote is taken out again by an --apply run without it (the old
+file is backed up first), and report mode shows it as "(not wanted)". Each is test-run on a sample input.
+  --stop-gate (config stop_gate_hook: true; needs --config)
+        Stop: stop_gate.py --hook stop --config CFG (N2, N13, N16, N17; blocks once, then reminds), placed after the
+        lang_check.py Stop entry; run through adapters/claude/hook_json.py (below)
+  --danger-guard (config danger_guard: true)
+        PreToolUse matcher *: hook_guard.py --hook pre-tool [--config CFG] (N7 D01-D06 and DW6 runtime.roles); the
+        classic hook_guard entry (--hooks, --guard-profile) is a separate entry and is not touched. adapters/claude/
+        hooks.py apply --beginner adds this flag itself (cld review P1-1: force push, reset --hard, rm -rf blocked)
+  --usage-line (config usage_line_hook: true; needs runtime.usage.file in CFG)
+        PreToolUse matcher *: usage_line.py --hook pre-tool --config CFG (N3) through hook_json.py, and statusLine:
+        usage_line.py record --config CFG (the status line JSON with rate_limits goes to the usage file). A statusLine
+        of another tool is never replaced: it shows "statusLine (another command is set; not replaced)"
+  --round-guard [PATH ...] (config round_guard: true, or the list of PATHs; needs --config)
+        Stop: round_check.py --hook stop --config CFG [--across PATH ...] (R-05: a 4th fix round with no root-cause
+        study blocks the stop once, then reminds; PATHs are relative to the config folder, default that folder)
+        through hook_json.py
+  --pause-hook FLAG (config pause_hook)
+        PreToolUse matcher *: pause_ctl.py hook pre-tool --flag FLAG (N1), on every worktree but the Director's
+  --rules-load-log [FILE] (config rules_load_hook: true; FILE default runtime.rules_load.log)
+        InstructionsLoaded: doctor.py --rules-load-record FILE (N11; records only); with runtime.rules_load.sessions_log
+        also SessionStart: doctor.py --rules-load-record SESSIONS_LOG
+  --director-no-edit (config director_no_edit: true; needs --config and --director-worktree, or --only-this for the
+        --repo one) the Director's worktree only: env DW_SESSION_ROLE = director and the --danger-guard entry
+        (DIRECTOR_WRITE_BLOCKED [DW6], also for shell writes); --apply also adds "**/DIRECTOR/**" to the config's
+        runtime.roles.director_may_write (config backed up first), so the Director still writes its own state files.
+        No permissions.deny is written (cld review P1-2: deny goes first and a tool-name deny takes the tool away, so
+        no allow rule can open DIRECTOR/ again); the bare Edit / Write / NotebookEdit deny of 4.0.0+cld.2 and earlier
+        is taken out
+  --user-snippet  print the entries of these flags for the user settings file; writes nothing (user level is never
+        written; the default is not to install there)
+4.0.0+cld.3: --stop-gate, --usage-line and --round-guard run the base tool through adapters/claude/hook_json.py (in
+DIRECTOR/adapters/claude/, where adapters/claude/hooks.py apply copies it), which turns the base exit codes into the
+JSON Claude Code reads: a Stop block is {"decision": "block"}, a PreToolUse block is hookSpecificOutput
+permissionDecision "deny", a reminder is systemMessage (Stop) or additionalContext (PreToolUse); exit 0 always.
+The judging stays in the base tools. The setup test run expects these blocks as "2(json)".
+Every cld PreToolUse entry (danger_guard, usage_line, pause_hook) has "onFailure": "block" (Claude Code >= 2.1.295):
+a hook that cannot start, times out or exits other than 0 / 2 blocks the call instead of letting it through. Stop,
+InstructionsLoaded and SessionStart entries get none (it has no effect there; https://code.claude.com/docs/en/hooks).
 """
 import argparse
 import datetime
@@ -102,6 +152,8 @@ AUDIT = GUARD.parent / "audit_log.py"
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 RESUME = GUARD.parent / "resume_inject.py"
 INJECT = GUARD.parent / "inject_scan.py"
+LANG = GUARD.parent / "lang_check.py"
+LANG_EVENTS = (("Stop", "stop"), ("UserPromptSubmit", "prompt"))
 INJECT_MATCHER = "Read|WebFetch|WebSearch|Bash|PowerShell|Grep|mcp__.*"
 HOOK = {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command":
         f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{GUARD.as_posix()}"'}]}
@@ -184,6 +236,322 @@ def scan_entry():
     """2.4.0 (L3): the PostToolUse entry that warns (never blocks) about instructions planted in what a tool read."""
     return {"matcher": INJECT_MATCHER, "hooks": [{"type": "command", "command":
             f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{INJECT.as_posix()}" hook'}]}
+
+
+def lang_entry(kind, config):
+    """4.0.0 (P-LANG): the Stop (kind stop) or UserPromptSubmit (kind prompt) entry running lang_check.py. These two
+    events take no matcher (official hooks reference), so the entry has none."""
+    return {"hooks": [{"type": "command", "command":
+            f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{LANG.as_posix()}" --hook {kind}'
+            f' --config "{pathlib.Path(config).resolve().as_posix()}"'}]}
+
+
+STOP_GATE = GUARD.parent / "stop_gate.py"
+ROUND = GUARD.parent / "round_check.py"
+HOOK_JSON = GUARD.parent.parent / "adapters" / "claude" / "hook_json.py"  # cld.3: base exit codes -> Claude Code JSON
+USAGE = GUARD.parent / "usage_line.py"
+DOCTOR = GUARD.parent / "doctor.py"
+PAUSE_CTL = GUARD.parent / "pause_ctl.py"
+B7_HOOK = "--hook pre-tool"  # hook_guard.py in this mode is the B7 runtime hook, not the classic guard entry
+ROLE_ENV = "DW_SESSION_ROLE"
+OLD_DIRECTOR_DENY = ("Edit", "Write", "NotebookEdit")  # cld.2 first fence; taken out again (cld review P1-2)
+DIRECTOR_MAY_WRITE = "**/DIRECTOR/**"  # --director-no-edit: the Director keeps writing its own state (docs/15)
+CLD_HOOKS = {  # cld 4.0.0: name -> (event, what marks the entry as ours in its command)
+    "stop_gate": ("Stop", 'stop_gate.py" --hook stop'),
+    "round_guard": ("Stop", 'round_check.py" --hook stop'),
+    "danger_guard": ("PreToolUse", 'hook_guard.py" --hook pre-tool'),
+    "usage_line": ("PreToolUse", 'usage_line.py" --hook pre-tool'),
+    "pause_hook": ("PreToolUse", 'pause_ctl.py" hook pre-tool'),
+    "rules_load": ("InstructionsLoaded", 'doctor.py" --rules-load-record'),
+    "sessions_load": ("SessionStart", 'doctor.py" --rules-load-record'),
+}
+STATUS_MARK = 'usage_line.py" record'
+
+
+def cld_entry(script, args, matcher=None, event=None):
+    """cld 4.0.0: one hook entry running a base tool; Stop, InstructionsLoaded and SessionStart get no matcher.
+    With event (cld.3) the tool runs through hook_json.py, which gives Claude Code the JSON answer for that event.
+    An entry with a matcher is a PreToolUse one: it gets "onFailure": "block" (cld review P2-2)."""
+    wrap = f'"{HOOK_JSON.as_posix()}" --event {event} ' if event else ""
+    hook = {"type": "command", "command": f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 {wrap}'
+                                          f'"{script.as_posix()}" {args}'}
+    if matcher:
+        hook["onFailure"] = "block"
+    return dict(({"matcher": matcher} if matcher else {}), hooks=[hook])
+
+
+def cld_wants(opts, director):
+    """{name: entry} and the statusLine wanted on one worktree (director: the Director's, under --director-no-edit)."""
+    cfg = f' --config "{opts["config"].as_posix()}"' if opts.get("config") else ""
+    want = {}
+    if opts.get("stop_gate"):
+        want["stop_gate"] = cld_entry(STOP_GATE, "--hook stop" + cfg, event="Stop")
+    if opts.get("round_guard") is not None:
+        across = "".join(f' "{p}"' for p in opts["round_guard"])
+        want["round_guard"] = cld_entry(ROUND, "--hook stop" + cfg + (" --across" + across if across else ""),
+                                        event="Stop")
+    if opts.get("danger_guard") or (director and opts.get("director_no_edit")):
+        want["danger_guard"] = cld_entry(GUARD, B7_HOOK + cfg, "*")
+    if opts.get("usage_line"):
+        want["usage_line"] = cld_entry(USAGE, "--hook pre-tool" + cfg, "*", event="PreToolUse")
+    if opts.get("pause_hook") and not director:
+        want["pause_hook"] = cld_entry(PAUSE_CTL, f'hook pre-tool --flag "{opts["pause_hook"].as_posix()}"', "*")
+    if opts.get("rules_log"):
+        want["rules_load"] = cld_entry(DOCTOR, f'--rules-load-record "{opts["rules_log"].as_posix()}"')
+    if opts.get("sessions_log"):
+        want["sessions_load"] = cld_entry(DOCTOR, f'--rules-load-record "{opts["sessions_log"].as_posix()}"')
+    status = ({"type": "command", "command": f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{USAGE.as_posix()}" '
+               f"record{cfg}"} if opts.get("usage_line") else None)
+    return want, status
+
+
+def has_cmd(entry, text):
+    return isinstance(entry, dict) and any(isinstance(h, dict) and text in str(h.get("command", ""))
+                                           for h in entry.get("hooks") or [])
+
+
+def stop_order_ok(data):
+    """lang_check before stop_gate in the Stop list (the order of the wiring draft)."""
+    entries = (data.get("hooks") or {}).get("Stop") or []
+    lang = [i for i, e in enumerate(entries) if has_cmd(e, "lang_check.py")]
+    gate = [i for i, e in enumerate(entries) if has_cmd(e, CLD_HOOKS["stop_gate"][1])]
+    return not lang or not gate or max(lang) < min(gate)
+
+
+def director_marked(data):
+    return (data.get("env") or {}).get(ROLE_ENV) == "director"
+
+
+def cld_missing(data, want, status, director):
+    """cld 4.0.0: what is not as wanted; an entry of ours that is not wanted shows "(not wanted)"."""
+    miss = []
+    for name, (event, mark) in CLD_HOOKS.items():
+        have = script_entries(data, event, mark)
+        if name in want and have != [want[name]]:
+            miss.append(f"hooks.{event} {name}")
+        elif name not in want and have:
+            miss.append(f"hooks.{event} {name} (not wanted)")
+    if "stop_gate" in want and not stop_order_ok(data):
+        miss.append("hooks.Stop order (lang_check before stop_gate)")
+    current = data.get("statusLine")
+    ours = isinstance(current, dict) and STATUS_MARK in str(current.get("command", ""))
+    if status and current != status:
+        miss.append("statusLine" if current is None or ours else "statusLine (another command is set; not replaced)")
+    elif not status and ours:
+        miss.append("statusLine (not wanted)")
+    deny = (data.get("permissions") or {}).get("deny") if isinstance(data.get("permissions"), dict) else None
+    deny = deny if isinstance(deny, list) else []
+    if director:
+        if not director_marked(data):
+            miss.append(f"env.{ROLE_ENV}")
+        if any(p in deny for p in OLD_DIRECTOR_DENY):
+            miss.append("permissions.deny " + "/".join(OLD_DIRECTOR_DENY) + " (old first fence; it also blocks the "
+                        "Director's own state files, taken out)")
+    elif director_marked(data):
+        miss.append("director-no-edit (not wanted)")
+    return miss
+
+
+def remove_script(data, event, mark):
+    """Take every hook running mark out of event; an entry left empty goes, and so does an empty list."""
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict) or not isinstance(hooks.get(event), list):
+        return
+    kept = []
+    for e in hooks[event]:
+        if has_cmd(e, mark):
+            rest = [h for h in e.get("hooks") or [] if not (isinstance(h, dict) and mark in str(h.get("command", "")))]
+            if rest:
+                kept.append(dict(e, hooks=rest))
+        else:
+            kept.append(e)
+    if kept:
+        hooks[event] = kept
+    else:
+        del hooks[event]
+    if not hooks:
+        del data["hooks"]
+
+
+def cld_install(data, want, status, director, miss):
+    """Write the cld 4.0.0 entries as wanted and take out the ones of ours that are not wanted."""
+    for name, (event, mark) in CLD_HOOKS.items():
+        if name in want and f"hooks.{event} {name}" in miss:
+            install_script(data, event, want[name], mark)
+        elif name not in want:
+            remove_script(data, event, mark)
+    if not stop_order_ok(data):
+        entries = data["hooks"]["Stop"]
+        gate = [e for e in entries if has_cmd(e, CLD_HOOKS["stop_gate"][1])]
+        rest = [e for e in entries if e not in gate]
+        last = max(i for i, e in enumerate(rest) if has_cmd(e, "lang_check.py"))
+        data["hooks"]["Stop"] = rest[:last + 1] + gate + rest[last + 1:]
+    current = data.get("statusLine")
+    ours = isinstance(current, dict) and STATUS_MARK in str(current.get("command", ""))
+    if status and (current is None or ours):
+        data["statusLine"] = status
+    elif not status and ours:
+        del data["statusLine"]
+    if director:
+        data.setdefault("env", {})[ROLE_ENV] = "director"
+    elif director_marked(data):
+        del data["env"][ROLE_ENV]
+        if not data["env"]:
+            del data["env"]
+    if director or any(m.startswith("director-no-edit") for m in miss):
+        old_deny_out(data)
+
+
+def old_deny_out(data):
+    """Take the bare Edit / Write / NotebookEdit deny of cld.2 out (cld review P1-2): deny goes before allow and a
+    tool-name deny takes the tool away, so it also blocked the Director's own state files."""
+    perms = data.get("permissions")
+    if isinstance(perms, dict) and isinstance(perms.get("deny"), list):
+        perms["deny"] = [p for p in perms["deny"] if p not in OLD_DIRECTOR_DENY]
+        if not perms["deny"]:
+            del perms["deny"]
+        if not perms:
+            del data["permissions"]
+
+
+def director_glob_missing(cfg):
+    """True when the config's runtime.roles.director_may_write lacks DIRECTOR_MAY_WRITE."""
+    runtime = cfg.get("runtime") if isinstance(cfg.get("runtime"), dict) else {}
+    roles = runtime.get("roles") if isinstance(runtime.get("roles"), dict) else {}
+    have = roles.get("director_may_write")
+    return not (isinstance(have, list) and DIRECTOR_MAY_WRITE in have)
+
+
+def add_director_glob(cfg_path, backup, stamp):
+    """--director-no-edit --apply: add DIRECTOR_MAY_WRITE to runtime.roles.director_may_write (the config is copied to
+    the backup folder first). Returns the line to print."""
+    data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    runtime = data.setdefault("runtime", {})
+    roles = runtime.setdefault("roles", {}) if isinstance(runtime, dict) else None
+    have = roles.setdefault("director_may_write", []) if isinstance(roles, dict) else None
+    if not isinstance(have, list):
+        sys.exit(f"{cfg_path}: runtime.roles.director_may_write is not a list; add {DIRECTOR_MAY_WRITE!r} by hand")
+    have.append(DIRECTOR_MAY_WRITE)
+    backup.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cfg_path, backup / f"{stamp}.{cfg_path.name}")
+    load_tool("_common").write_json_atomic(cfg_path, data)
+    return f"CONFIG      {cfg_path} runtime.roles.director_may_write + {DIRECTOR_MAY_WRITE} (old file backed up)"
+
+
+def cld_works(want, status, director):
+    """Run each wanted cld entry on sample input, both allow and block (never on the real logs, usage file or stop
+    state): (ok, detail, expected), expected the same name=value words with the answer each check wants."""
+    def run(command, call, env_role=None, swap=None, add=(), before=None, cut=None):
+        if before:
+            before()
+        argv = shlex.split(command)
+        if swap:
+            argv[argv.index(swap[0]) + 1] = swap[1]
+        env = {k: v for k, v in os.environ.items() if k != ROLE_ENV}
+        if env_role:
+            env[ROLE_ENV] = env_role
+        if cut and cut in argv:
+            argv = argv[:argv.index(cut)]
+        try:
+            done = subprocess.run(argv + list(add), input=json.dumps(call), capture_output=True, text=True,
+                                  encoding="utf-8", timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+            return type(error).__name__
+        try:  # cld.3: an answer through hook_json.py is exit 0 with JSON: "2(json)" blocks, "0(json)" does not
+            value = json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            return done.returncode
+        inner = value.get("hookSpecificOutput") if isinstance(value.get("hookSpecificOutput"), dict) else {}
+        return "2(json)" if value.get("decision") == "block" or inner.get("permissionDecision") == "deny" else "0(json)"
+    allow = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git status"}}
+    results, wanted, ok = [], [], True
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        checks = []
+        if "stop_gate" in want:
+            # a copy of the config whose stop state, TODO and wake files are in the temp folder
+            command = shlex.split(want["stop_gate"]["hooks"][0]["command"])
+            try:
+                data = json.loads(pathlib.Path(command[command.index("--config") + 1]).read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError, IndexError):
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            runtime = data.get("runtime") if isinstance(data.get("runtime"), dict) else {}
+            gate = dict(runtime.get("stop_gate") or {}, state_dir="state", todo_file="TODO.md", todo_json=None,
+                        wake_file="TODO.md", dispatch_log=None, done_needs_output=True, done_claim=None)
+            (tmp / "stop.json").write_text(json.dumps(dict(data, runtime=dict(runtime, stop_gate=gate))), encoding="utf-8")
+            stop = {"hook_event_name": "Stop", "session_id": "dw-setup-test", "stop_hook_active": False,
+                    "last_assistant_message": "All done."}
+            swap = {"swap": ("--config", str(tmp / "stop.json"))}
+            checks.append(("stop_block", want["stop_gate"], stop, swap, "2(json)"))
+            checks.append(("stop_again", want["stop_gate"], dict(stop, stop_hook_active=True,
+                           last_assistant_message="Finished."), swap, "0(json)"))
+        if "round_guard" in want:
+            # a copy of the config in two temp folders: one RESUME_STATE at round 2, one at round 4 with no study
+            command = shlex.split(want["round_guard"]["hooks"][0]["command"])
+            try:
+                text = pathlib.Path(command[command.index("--config") + 1]).read_text(encoding="utf-8-sig")
+            except (OSError, IndexError):
+                text = "{}"
+            for sub, rounds, sets in (("round_ok", 2, 1), ("round_bad", 4, 2)):
+                (tmp / sub).mkdir()
+                (tmp / sub / "director_work.json").write_text(text, encoding="utf-8")
+                (tmp / sub / "RESUME_STATE.md").write_text(f"FIX_ROUNDS:\n- setup-test: round={rounds} set={sets} "
+                                                           "study=NONE\n", encoding="utf-8")
+            call = {"hook_event_name": "Stop", "session_id": "dw-setup-test", "stop_hook_active": False}
+            for name, sub, extra, expect in (("round_allow", "round_ok", {}, 0),
+                                             ("round_block", "round_bad", {}, "2(json)"),
+                                             ("round_again", "round_bad", {"stop_hook_active": True}, "0(json)")):
+                checks.append((name, want["round_guard"], dict(call, **extra),
+                               {"swap": ("--config", str(tmp / sub / "director_work.json")), "cut": "--across"},
+                               expect))
+        if "danger_guard" in want:
+            checks.append(("danger_allow", want["danger_guard"], allow, {}, 0))
+            checks.append(("danger_block", want["danger_guard"], dict(allow, tool_input={"command": "git reset --hard"}),
+                           {}, 2))
+            if director:
+                checks.append(("director_write", want["danger_guard"], {"hook_event_name": "PreToolUse",
+                               "tool_name": "Write", "tool_input": {"file_path": str(tmp / "product" / "app.py"),
+                                                                    "content": "x"}}, {"env_role": "director"}, 2))
+                checks.append(("director_state", want["danger_guard"], {"hook_event_name": "PreToolUse",
+                               "tool_name": "Write", "tool_input": {"file_path": str(tmp / "DIRECTOR" /
+                                                                                     "RESUME_STATE.md"),
+                                                                    "content": "x"}}, {"env_role": "director"}, 0))
+        if "usage_line" in want and status:
+            heavy = dict(allow, tool_input={"command": "python tools/selftest.py"})
+            usage = tmp / "usage-hook.json"
+            def record(pct):
+                return lambda: run(status["command"], {"rate_limits": {"five_hour": {"used_percentage": pct},
+                                   "seven_day": {"used_percentage": pct}}}, add=("--usage-file", str(usage)))
+            checks.append(("usage_low", want["usage_line"], heavy, {"add": ("--usage-file", str(usage)),
+                           "before": record(1)}, 0))
+            checks.append(("usage_stop", want["usage_line"], heavy, {"add": ("--usage-file", str(usage)),
+                           "before": record(90)}, "2(json)"))
+        if "pause_hook" in want:
+            flag = tmp / "PAUSE"
+            checks.append(("pause_off", want["pause_hook"], allow, {"swap": ("--flag", str(flag))}, 0))
+            checks.append(("pause_on", want["pause_hook"], dict(allow, tool_input={"command": "echo x"}),
+                           {"swap": ("--flag", str(tmp / "PAUSE_ON"))}, 2))
+            (tmp / "PAUSE_ON").write_text("setup test\n", encoding="utf-8")
+        for name in ("rules_load", "sessions_load"):
+            if name in want:
+                checks.append((name, want[name], {"session_id": "dw-setup-test", "file_path": "CLAUDE.md"},
+                               {"swap": ("--rules-load-record", str(tmp / f"{name}.jsonl"))}, 0))
+        if status:
+            checks.append(("status_line", {"hooks": [status]}, {"rate_limits": {"five_hour": {"used_percentage": 1}}},
+                           {"add": ("--usage-file", str(tmp / "usage.json"))}, 0))
+        for name, entry, call, how, expect in checks:
+            got = run(entry["hooks"][0]["command"], call, **how)
+            if got == 0 and name in ("rules_load", "sessions_load") and not (tmp / f"{name}.jsonl").is_file():
+                got = "no-record"
+            if got == 0 and name == "status_line" and not (tmp / "usage.json").is_file():
+                got = "no-usage-file"
+            results.append(f"{name}={got}")
+            wanted.append(f"{name}={expect}")
+            ok = ok and got == expect
+    return ok, " ".join(results), " ".join(wanted)
 
 
 def load_audit_log():
@@ -287,6 +655,13 @@ def git(args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
 
 
+def git_said(done):
+    """4.0.0 B9e: a failed git call in git's own words (exit code and the end of stderr), for the error message."""
+    code = done.returncode
+    code = f"{code} (0x{code & 0xFFFFFFFF:08X})" if code < 0 or code >= 0x80000000 else str(code)
+    return f"exit {code}: {' '.join((done.stderr or '').split())[-300:] or 'no output'}"
+
+
 def find_config(repo, explicit):
     if explicit:
         return pathlib.Path(explicit)
@@ -306,14 +681,29 @@ def worktrees(repo):
             yield pathlib.Path(line[len("worktree "):].strip())
 
 
+def classic_guard(command):
+    """A classic hook_guard command (not the cld 4.0.0 --hook pre-tool entry, which has its own flag)."""
+    return "hook_guard.py" in command and B7_HOOK not in command
+
+
 def guard_entries(data):
+    """Every PreToolUse entry that runs hook_guard.py, the --hook pre-tool one included (the base contract: the base
+    doctor.py takes these and tells the pre-tool entry apart itself with is_pre_tool)."""
     entries = (data.get("hooks") or {}).get("PreToolUse") or []
     return [e for e in entries if isinstance(e, dict) and any(
         isinstance(h, dict) and "hook_guard.py" in str(h.get("command", "")) for h in e.get("hooks") or [])]
 
 
+def classic_guard_entries(data):
+    """cld: only the classic hook_guard entries (profile and mode), not the --hook pre-tool entry, which this setup
+    installs and checks with its own flag."""
+    entries = (data.get("hooks") or {}).get("PreToolUse") or []
+    return [e for e in entries if isinstance(e, dict) and any(
+        isinstance(h, dict) and classic_guard(str(h.get("command", ""))) for h in e.get("hooks") or [])]
+
+
 def has_hook(data):
-    return bool(guard_entries(data))
+    return bool(classic_guard_entries(data))
 
 
 def protect_arg(command):
@@ -461,9 +851,9 @@ def install_hook(data, want):
     entries = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
     at, kept = None, []
     for e in entries:
-        if isinstance(e, dict) and e in guard_entries(data):
+        if isinstance(e, dict) and e in classic_guard_entries(data):
             at = len(kept) if at is None else at
-            rest = [h for h in e.get("hooks") or [] if not (isinstance(h, dict) and "hook_guard.py" in str(h.get("command", "")))]
+            rest = [h for h in e.get("hooks") or [] if not (isinstance(h, dict) and classic_guard(str(h.get("command", ""))))]
             if rest:
                 kept.append(dict(e, hooks=rest))
         else:
@@ -477,7 +867,11 @@ def extra_works(extra):
     results, ok = [], True
     samples = {"SessionStart": {"hook_event_name": "SessionStart", "source": "resume"},
                "PostToolUse": {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": "x"},
-                               "tool_response": "plain text"}}
+                               "tool_response": "plain text"},
+               "Stop": {"hook_event_name": "Stop", "session_id": "dw-setup-test", "stop_hook_active": True,
+                        "last_assistant_message": "OK"},
+               "UserPromptSubmit": {"hook_event_name": "UserPromptSubmit", "session_id": "dw-setup-test",
+                                    "prompt": "test"}}
     for event, entry, script in extra:
         try:
             done = subprocess.run(shlex.split(entry["hooks"][0]["command"]), input=json.dumps(samples[event]),
@@ -490,22 +884,29 @@ def extra_works(extra):
     return ok, " ".join(results)
 
 
-def tested(wt, label, want, extra=()):
-    """Print the OK / SET line; with a hook, run it first (H04). Returns 1 when the hook does not work."""
-    if want is None and not extra:
+def tested(wt, label, want, extra=(), cld=None):
+    """Print the OK / SET line; with a hook, run it first (H04). Returns 1 when the hook does not work. cld: the
+    (ok, detail, expected) of cld_works. A HOOK_FAIL line says what each test call should have answered, the way
+    it was judged (cld.3: the cld checks want 0, 2, 0(json) or 2(json), not always 0)."""
+    if want is None and not extra and cld is None:
         print(f"{label:11} {wt}")
         return 0
+    expected = []
     if want is None:
-        ok, detail = extra_works(extra)
-        print(f"{label:11} {wt} (hook test: {detail})" if ok else f"HOOK_FAIL   {wt} (hook test: {detail}; expected 0)")
-        return 0 if ok else 1
-    command = want["hooks"][0]["command"]
-    ok, detail = hook_works(command, protect_arg(command))
-    if extra:
-        more_ok, more = extra_works(extra)
-        ok, detail = ok and more_ok, f"{detail} {more}"
+        ok, detail = extra_works(extra) if extra else (True, "")
+    else:
+        command = want["hooks"][0]["command"]
+        ok, detail = hook_works(command, protect_arg(command))
+        expected.append(f"allow=0 block={FLAGGED.get(mode_arg(command), 2)}")
+        if extra:
+            more_ok, more = extra_works(extra)
+            ok, detail = ok and more_ok, f"{detail} {more}"
+    expected += [f"{script.split('.')[0]}=0" for _, _, script in extra]
+    if cld is not None:
+        ok, detail = ok and cld[0], f"{detail} {cld[1]}".strip()
+        expected.append(cld[2])
     print(f"{label:11} {wt} (hook test: {detail})" if ok else
-          f"HOOK_FAIL   {wt} (hook test: {detail}; expected allow=0 block={FLAGGED.get(mode_arg(command), 2)})")
+          f"HOOK_FAIL   {wt} (hook test: {detail}; expected {' '.join(w for w in expected if w)})")
     return 0 if ok else 1
 
 
@@ -523,15 +924,67 @@ def wanted_missing(data, window, plugins_off, hooks=False, want=None, perms=None
     miss += [f"enabledPlugins.{p}" for p in plugins_off if ep.get(p) is not False]
     if hooks and not has_hook(data):
         miss.append("hooks.PreToolUse")
-    elif hooks and want is not None and not any(hook_entry_matches(e, want, exact=False) for e in guard_entries(data)):
+    elif hooks and want is not None and not any(hook_entry_matches(e, want, exact=False) for e in classic_guard_entries(data)):
         miss.append("hooks.PreToolUse matcher")
-    elif hooks and want is not None and not any(hook_entry_matches(e, want) for e in guard_entries(data)):
+    elif hooks and want is not None and not any(hook_entry_matches(e, want) for e in classic_guard_entries(data)):
         miss.append("hooks.PreToolUse command")
     if audit:
         miss += [f"hooks.{event}" for event in POST_EVENTS if post_entry(audit) not in audit_entries(data, event)]
     if perms:
         miss += permission_problems(data, perms, ours)
     return miss
+
+
+def cld_options(a, cfg, cfg_path, repo, director_wt):
+    """cld 4.0.0: the wanted opt-ins from the flags and director_work.json; exits on what cannot work."""
+    opts = {"stop_gate": a.stop_gate or cfg.get("stop_gate_hook") is True,
+            "danger_guard": a.danger_guard or cfg.get("danger_guard") is True,
+            "usage_line": a.usage_line or cfg.get("usage_line_hook") is True,
+            "director_no_edit": a.director_no_edit or cfg.get("director_no_edit") is True,
+            "config": pathlib.Path(cfg_path).resolve() if cfg_path else None}
+    pause = a.pause_hook or cfg.get("pause_hook")
+    opts["pause_hook"] = pathlib.Path(pause).resolve() if pause else None
+    rules = a.rules_load_log if a.rules_load_log is not None else ("" if cfg.get("rules_load_hook") is True else None)
+    guard = cfg.get("round_guard")
+    if a.round_guard is not None:
+        opts["round_guard"] = list(a.round_guard)
+    elif guard is True or (isinstance(guard, list) and all(isinstance(p, str) for p in guard)):
+        opts["round_guard"] = [] if guard is True else list(guard)
+    else:
+        opts["round_guard"] = None
+    need_cfg = [f for f, on in (("--stop-gate", opts["stop_gate"]), ("--usage-line", opts["usage_line"]),
+                                ("--round-guard", opts["round_guard"] is not None)) if on]
+    if need_cfg and not cfg_path:
+        sys.exit(f"{', '.join(need_cfg)} need a director_work.json (--config FILE)")
+    if need_cfg and not HOOK_JSON.is_file():
+        sys.exit(f"{', '.join(need_cfg)} need {HOOK_JSON.as_posix()} (the Claude Code JSON wrapper): run "
+                 "adapters/claude/hooks.py apply, which copies it there, or copy adapters/claude/hook_json.py by hand")
+    runtime = base = None
+    if cfg_path and (opts["usage_line"] or rules is not None):
+        try:
+            runtime, base = load_tool("_runtime").load_runtime(cfg_path)
+        except ValueError as error:
+            sys.exit(str(error))
+    if opts["usage_line"] and not runtime["usage"].get("file"):
+        sys.exit("--usage-line needs runtime.usage.file in the config: the file the status line writes and the hook reads")
+    if rules is not None:
+        log = rules or (runtime or {}).get("rules_load", {}).get("log")
+        if not log:
+            sys.exit("--rules-load-log needs FILE or runtime.rules_load.log in the config")
+        rt = load_tool("_runtime")
+        opts["rules_log"] = (pathlib.Path(rules).resolve() if rules else rt.at(base, log).resolve())
+        slog = (runtime or {}).get("rules_load", {}).get("sessions_log")
+        opts["sessions_log"] = rt.at(base, slog).resolve() if slog else None
+    opts["director"] = director_wt or (repo.resolve() if a.only_this and opts["director_no_edit"] else None)
+    if opts["director_no_edit"] and opts["director"] is None:
+        sys.exit("--director-no-edit needs --director-worktree (config director_worktree) or --only-this")
+    if opts["director_no_edit"] and not cfg_path:
+        sys.exit(f"--director-no-edit needs a director_work.json (--config FILE): its runtime.roles.director_may_write "
+                 f"gets {DIRECTOR_MAY_WRITE} and the DW6 hook reads it")
+    opts["names"] = [n for n in ("stop_gate", "danger_guard", "usage_line", "pause_hook", "director_no_edit")
+                     if opts.get(n)] + (["rules_load"] if opts.get("rules_log") else []) + (
+                     ["round_guard"] if opts["round_guard"] is not None else [])
+    return opts
 
 
 def main():
@@ -575,14 +1028,38 @@ def main():
                     "resume_max_bytes)")
     ap.add_argument("--inject-scan", action="store_true", help="2.4.0: PostToolUse hook that warns (never blocks) when "
                     "what a tool read holds planted instructions (inject_scan.py; config: inject_scan)")
+    ap.add_argument("--lang-hook", action="store_true", help="4.0.0: Stop and UserPromptSubmit hooks running "
+                    "lang_check.py (a reply in another language: blocked once, then reminded); project settings only; "
+                    "needs a director_work.json with a language block (config: lang_hook)")
+    ap.add_argument("--lang-hook-user", action="store_true", help="4.0.0: print the two lang_check entries and the "
+                    "user settings file to paste them into; writes nothing")
+    ap.add_argument("--stop-gate", action="store_true", help="cld 4.0.0: Stop hook stop_gate.py --hook stop (N2 N13 N16 "
+                    "N17), after lang_check; needs --config (config: stop_gate_hook)")
+    ap.add_argument("--danger-guard", action="store_true", help="cld 4.0.0: PreToolUse * hook_guard.py --hook pre-tool "
+                    "(N7 D01-D06, DW6 roles) (config: danger_guard)")
+    ap.add_argument("--usage-line", action="store_true", help="cld 4.0.0: PreToolUse * usage_line.py --hook pre-tool "
+                    "(N3) and a statusLine that records the usage JSON; needs runtime.usage.file (config: usage_line_hook)")
+    ap.add_argument("--round-guard", nargs="*", metavar="PATH", help="cld 4.0.0+cld.3 R-05: Stop hook round_check.py "
+                    "--hook stop [--across PATH ...] (a 4th fix round with no root-cause study blocks the stop once); "
+                    "PATHs relative to the config folder, default that folder; needs --config (config: round_guard)")
+    ap.add_argument("--pause-hook", metavar="FLAG", help="cld 4.0.0: PreToolUse * pause_ctl.py hook pre-tool --flag "
+                    "FLAG (N1), not on the Director's worktree (config: pause_hook)")
+    ap.add_argument("--rules-load-log", nargs="?", const="", metavar="FILE", help="cld 4.0.0: InstructionsLoaded "
+                    "doctor.py --rules-load-record FILE (N11; default runtime.rules_load.log; config: rules_load_hook)")
+    ap.add_argument("--director-no-edit", action="store_true", help="cld 4.0.0 DW6: the Director's worktree gets "
+                    "env DW_SESSION_ROLE=director and the --danger-guard entry, and --apply adds **/DIRECTOR/** to "
+                    "the config's runtime.roles.director_may_write (no permissions.deny); needs --config and "
+                    "--director-worktree or --only-this (config: director_no_edit)")
+    ap.add_argument("--user-snippet", action="store_true", help="cld 4.0.0: print the entries of the cld flags for the "
+                    "user settings file; writes nothing")
     ap.add_argument("--only-this", action="store_true", help="only the worktree given by --repo, not all worktrees")
     ap.add_argument("--skip", action="append", default=[], help="skip worktrees whose path contains this text (repeatable)")
     ap.add_argument("--apply", action="store_true", help="write; without it nothing is written")
     a = ap.parse_args()
 
     top = git(["rev-parse", "--show-toplevel"], a.repo or os.getcwd())
-    if top.returncode != 0:
-        sys.exit("not inside a git repo; pass --repo <path>")
+    if top.returncode != 0 or not top.stdout.strip():
+        sys.exit(f"not inside a git repo; pass --repo <path> (git rev-parse --show-toplevel {git_said(top)})")
     repo = pathlib.Path(top.stdout.strip())
 
     cfg_path = find_config(repo, a.config)
@@ -605,7 +1082,10 @@ def main():
     director_wt = a.director_worktree or cfg.get("director_worktree")
     director_wt = pathlib.Path(director_wt).resolve() if director_wt else None
     runtime = a.runtime_guard or cfg.get("runtime_guard") is True
-    common = pathlib.Path(git(["rev-parse", "--git-common-dir"], repo).stdout.strip())
+    found = git(["rev-parse", "--git-common-dir"], repo)
+    if found.returncode != 0 or not found.stdout.strip():  # 4.0.0 B9e: Path("") would put the backup and log in the worktree
+        sys.exit(f"git rev-parse --git-common-dir failed in {repo}: {git_said(found)}")
+    common = pathlib.Path(found.stdout.strip())
     common = (common if common.is_absolute() else repo / common).resolve()
     profile = a.guard_profile or cfg.get("guard_profile") or ("worker" if runtime else None)
     if profile is not None and profile not in PROFILES:
@@ -648,7 +1128,34 @@ def main():
         sys.exit("--resume-max-bytes needs --resume-inject FILE")
     resume_cap = None if resume_cap == 2048 else resume_cap
     scan = a.inject_scan or cfg.get("inject_scan") is True
-    hooks = a.hooks or cfg.get("hooks") is True or protect is not None or profile is not None or bool(audit) or loop
+    lang = a.lang_hook or cfg.get("lang_hook") is True
+    if lang or a.lang_hook_user:
+        if not cfg_path:
+            sys.exit("--lang-hook needs a director_work.json with a language block (--config FILE)")
+        lang_settings, lang_problems = load_tool("lang_check").settings_from(cfg)
+        if lang_problems or lang_settings is None:
+            sys.exit(f"{cfg_path}: " + ("; ".join(lang_problems) or "no language block; add one "
+                                        "(director_work.example.json shows it)"))
+    if a.lang_hook_user:  # user-level settings are never written by this tool
+        user_file = pathlib.Path.home() / ".claude" / "settings.json"
+        snippet = {"hooks": {event: [lang_entry(kind, cfg_path)] for event, kind in LANG_EVENTS}}
+        print(f"LANG_HOOK_USER: not written; to use it in every project, merge this into {user_file.as_posix()} "
+              "by hand (keep the hooks already there):")
+        print(json.dumps(snippet, indent=2))
+        return 0
+    cld = cld_options(a, cfg, cfg_path, repo, director_wt)
+    if a.user_snippet:  # cld 4.0.0: user-level settings are never written by this tool
+        want, status = cld_wants(cld, False)
+        snippet = {"hooks": {}}
+        for name, entry in want.items():
+            snippet["hooks"].setdefault(CLD_HOOKS[name][0], []).append(entry)
+        if status:
+            snippet["statusLine"] = status
+        print("USER_LEVEL: not written; the default is not to install there. To use these in every project, merge "
+              "this into ~/.claude/settings.json by hand (keep what is there):")
+        print(json.dumps(snippet, indent=2))
+        return 0
+    hooks =a.hooks or cfg.get("hooks") is True or protect is not None or profile is not None or bool(audit) or loop
 
     if a.backup_dir or cfg.get("backup_dir"):
         backup = pathlib.Path(a.backup_dir or cfg["backup_dir"])
@@ -660,12 +1167,20 @@ def main():
           f"{f' guard_profile={profile}' if profile else ''}"
           f"{f' session_map={smap.as_posix()} ({chr(44).join(map_profiles)})' if smap else ''}{f' pause_flag={pause.as_posix()}' if pause else ''}"
           f"{f' audit_log={audit}' if audit else ''}{f' guard_mode={mode}' if mode else ''}{' guard_review=on' if review else ''}{' runtime_guard=on' if runtime else ''}"
-          f"{' loop_guard=on' if loop else ''}{f' resume_inject={resume}' if resume else ''}{' inject_scan=on' if scan else ''} "
+          f"{' loop_guard=on' if loop else ''}{f' resume_inject={resume}' if resume else ''}{' inject_scan=on' if scan else ''}{' lang_hook=on' if lang else ''}"
+          f"{' cld=' + ','.join(cld['names']) if cld['names'] else ''} "
           f"mode={'APPLY' if a.apply else 'REPORT'}")
+    if cld["names"]:
+        print("USER_LEVEL: not installed (default; --user-snippet prints the entries to add to ~/.claude/settings.json "
+              "by hand)")
     home = pathlib.Path.home().resolve()
     targets = [repo] if a.only_this else list(worktrees(repo))
     problems = 0
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    glob_miss = bool(cld["director_no_edit"]) and director_glob_missing(cfg)
+    if glob_miss and a.apply:
+        print(add_director_glob(pathlib.Path(cfg_path), backup, stamp))
+        glob_miss = False
     for wt in targets:
         if any(s and s in wt.as_posix() for s in skip):
             print(f"SKIP        {wt}")
@@ -686,7 +1201,12 @@ def main():
             print(f"BAD_JSON    {wt} ({e}) left untouched")
             problems += 1
             continue
-        if git(["check-ignore", "-q", REL.as_posix()], wt).returncode != 0:
+        ignored = git(["check-ignore", "-q", REL.as_posix()], wt)
+        if ignored.returncode not in (0, 1):  # 4.0.0 B9e: 1 is "not ignored"; anything else is git failing, in its words
+            print(f"GIT_ERROR   {wt} left untouched: git check-ignore {git_said(ignored)}")
+            problems += 1
+            continue
+        if ignored.returncode == 1:
             print(f"NOT_IGNORED {wt} left untouched (bootstrap_repo.py --repo <this worktree> adds "  # 3.0.0 D6
                   f".claude/settings.local.json to {load_tool('_common').exclude_file(wt)}, the exclude file every "
                   "worktree shares; .gitignore changes the repo and needs the PO)")
@@ -694,7 +1214,7 @@ def main():
             continue
         is_director = bool(director_wt and wt.resolve() == director_wt)
         wt_profile = ("director" if is_director else profile) if profile else None
-        installed = [hook_command(e) for e in guard_entries(data)]
+        installed = [hook_command(e) for e in classic_guard_entries(data)]
         installed = installed[0] if installed and installed[0] else None
         wt_audit = pathlib.Path(audit.replace("{worktree}", wt.name)).resolve() if audit else None
         kept_audit = audit_arg(installed) if installed else None
@@ -709,6 +1229,8 @@ def main():
             extra.append(("SessionStart", resume_entry(state if state.is_absolute() else wt / state, resume_cap), "resume_inject.py"))
         if scan:
             extra.append(("PostToolUse", scan_entry(), "inject_scan.py"))
+        if lang:
+            extra += [(event, lang_entry(kind, cfg_path), "lang_check.py") for event, kind in LANG_EVENTS]
         want = None
         if protect is not None or wt_profile:
             wt_protect = None if is_director else protect
@@ -729,8 +1251,14 @@ def main():
                  if wt_profile else None)
         ours = rule_permissions(rules) if rules else None
         miss = wanted_missing(data, window, plugins_off, hooks, want, perms, wt_audit, runtime, ours, extra)
+        cld_dir = bool(cld["director_no_edit"] and cld["director"] and wt.resolve() == cld["director"])
+        cld_want, cld_status = cld_wants(cld, bool(cld["director"] and wt.resolve() == cld["director"]))
+        miss += cld_missing(data, cld_want, cld_status, cld_dir)
+        if cld_dir and glob_miss:
+            miss.append(f"config runtime.roles.director_may_write {DIRECTOR_MAY_WRITE}")
+        cld_test = cld_works(cld_want, cld_status, cld_dir) if cld_want or cld_status else None
         if not miss:
-            problems += tested(wt, "OK", want if hooks else None, extra)
+            problems += tested(wt, "OK", want if hooks else None, extra, cld_test)
             continue
         if not a.apply:
             print(f"MISSING     {wt} ({', '.join(miss)})")
@@ -756,15 +1284,21 @@ def main():
                 install_script(data, event, entry, script)
         if perms and any(m.startswith("permissions.") for m in miss):
             install_permissions(data, perms, ours)
+        cld_install(data, cld_want, cld_status, cld_dir, miss)
         path.parent.mkdir(exist_ok=True)
         load_tool("_common").write_json_atomic(path, data)  # 3.0.0 G1: fsync, unique temp name, temp removed on failure
-        again = wanted_missing(json.loads(path.read_text(encoding="utf-8")), window, plugins_off, hooks, want, perms, wt_audit,
-                               runtime, ours, extra)
+        reread = json.loads(path.read_text(encoding="utf-8"))
+        again = wanted_missing(reread, window, plugins_off, hooks, want, perms, wt_audit, runtime, ours, extra)
+        again += [m for m in cld_missing(reread, cld_want, cld_status, cld_dir) if "another command" not in m]
         if again:
             print(f"FAIL        {wt} (still missing: {', '.join(again)})")
             problems += 1
         else:
-            problems += tested(wt, "SET", want if hooks else None, extra)
+            problems += tested(wt, "SET", want if hooks else None, extra, cld_test)
+            if any("another command" in m for m in miss):
+                print(f"STATUSLINE  {wt} another statusLine command is set; not replaced: add `usage_line.py record "
+                      "--config CFG` to it by hand")
+                problems += 1
     print("RESULT", "OK" if not problems else f"{problems} worktree(s) need attention")
     return 1 if problems else 0
 

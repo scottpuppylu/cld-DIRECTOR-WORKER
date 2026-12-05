@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (3.0.0-cld.1, R6 / PLAN 6.3): the spec gate as a PreToolUse hook, in general AND beginner mode.
+"""Claude Code adapter (4.0.0+cld.3; since 3.0.0-cld.1, R6 / PLAN 6.3): the spec gate as a PreToolUse hook, in
+general AND beginner mode.
 
   "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "onFailure": "block", "command":
       "<PY> -I -X utf8 <D>/adapters/claude/spec_gate_hook.py --tools <D>/tools --brief <D>/BRIEF.md --director <D>"}]}]

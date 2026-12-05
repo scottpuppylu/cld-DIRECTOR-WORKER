@@ -1,6 +1,112 @@
 # CHANGELOG（clddw：DIRECTOR-WORK 的 Claude Code 版）
 
-這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`-cld.N`），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
+這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
+
+## 4.0.0+cld.3 — 2026-12-05
+
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 4.0.0+cld.2，基板一樣是 4.0.0（凍結 commit 05401d3，2026-12-05 再合重新凍結的 8fc76ba：B8e～B8g，之後再合 564826f：B9a～B9c，再合 8505dd2：B9d，再合 80942a9：B9e），基板檔一個都沒改，只加 Claude Code 的接法。版號用 `+cld.N` 寫法（基板 4.0.0 B8a）。
+
+### 獨立審查的修正（版號不變）
+
+- P1-1 小白模式也擋危險指令：`hooks.py apply --beginner` 自己加 `--danger-guard`（D01～D06），`hooks.py check` 在小白模式缺這一筆就 FAIL。安裝第 3 行（一般模式）也加上 `--danger-guard`。以前小白模式核准規格後，`git push --force`、`git reset --hard` 沒有東西擋。
+- P1-2 總監能寫自己的狀態檔：`--director-no-edit` 不再寫 `permissions.deny` 的 `Edit`、`Write`、`NotebookEdit`。官方（https://code.claude.com/docs/en/permissions ）：deny 最先查，只寫工具名的 deny 把工具整個拿掉，allow 不能開例外，所以總監連 `DIRECTOR/RESUME_STATE.md` 都寫不了。現在只靠 `hook_guard.py --hook pre-tool`（DW6），並把 `**/DIRECTOR/**` 寫進設定檔的 `runtime.roles.director_may_write`；這個旗標因此要給 `--config`。試跑多兩項：總監寫 `DIRECTOR/RESUME_STATE.md` 放行、寫產品碼擋下。
+- P2-1 根目錄 `README.md` 系列表改成目前版號（基板 `4.0.0`、cld `4.0.0+cld.3`、dsh `4.0.0+ds.9`、cdx `4.0.0+cdx.14`、agy `4.0.0+agy.8`），位元組數不變。
+- P2-2 `setup_project_settings.py` 寫的 PreToolUse 項目（`--danger-guard`、`--usage-line`、`--pause-hook`）都加 `"onFailure": "block"`，`hooks.py check` 會查；Stop 不加（官方：對 Stop 沒作用，https://code.claude.com/docs/en/hooks ）。所以 `hook_json.py` 在 PreToolUse 遇到工具檔不存在（exit 1）時會擋。
+- P2-4 小白模式的安裝時機三處寫成同一句（根 README、`adapters/claude/README.md`、`BASE_SYNC.json`）：在快速路徑第 2、3 點之間跑第 1、2、4 行。
+- P2-5 根目錄新增 `VARIANT_SYNC.md`，`base_sync_check.py --sync --latest ../dw-base --strict` 不再是 INVALID。
+- P2-6 轉接層檔頭的版號從 `3.0.0-cld.1` 改成 `4.0.0+cld.3`（`hooks.py`、`spec_gate_hook.py`、`post_tool_hook.py`、`adapters/claude/base_sync_check.py`、CI 檔）。
+- 已知缺口（基板的事，cld 沒改基板同步的檔案）：基板 4.0.0 `pause_ctl.py` 的停止有一行指令能繞過，等基板修。再合 564826f 後已由基板 B9a 修好（暫停時一行裡每一段都要是 `pause_ctl.py status|procs|stop` 才放行），cld 沒另外改。
+
+### 新增
+
+- `adapters/claude/hook_json.py`（cld 裁定 4）：把基板工具在 hook 模式的答案改寫成 Claude Code 要的 JSON，自己不做判斷。擋下（基板 exit 2）：Stop 變成 `{"decision": "block", "reason": ...}`，PreToolUse 變成 `hookSpecificOutput.permissionDecision: "deny"` 加理由；兩種都是 exit 0。提醒（exit 0 有文字）：Stop 變成 `systemMessage`（給使用者看，不會把停下來的動作改成擋），PreToolUse 變成 `hookSpecificOutput.additionalContext`（Claude 看得到，工具照跑）。放行就不印東西。其他結束碼和工具找不到時照原樣傳回（PreToolUse 項目有 `onFailure: block`，所以會擋，見上面 P2-2）。出處：https://code.claude.com/docs/en/hooks 。
+- `tools/setup_project_settings.py` 新旗標 `--round-guard [PATH ...]`（cld 裁定 3，R-05）：把基板 `round_check.py --hook stop` 接到 Stop（經過 `hook_json.py`，排在 `lang_check`、`stop_gate` 後面）。修圖輪數超過、又沒有根因研究時擋停；判斷全在基板的 `round_check.py`。PATH 會變成 `--across`；不給 PATH 時讀設定檔的 `round_guard`（`true` 或路徑清單）。規矩和其他旗標一樣：只寫專案層級、重跑不重複加、拿掉旗標再 `--apply` 就還原。
+- `selftest_claude.py` 新增 `test_cld_json`、`test_round_guard`：擋下和放行兩種都測（Stop 和 PreToolUse），還有提醒、重跑、舊設定遷移，以及 mutation（拿掉擋下、改成放行、提醒變成擋、PASS 行沒濾掉、接線沒經過 `hook_json.py`）。
+- `selftest_claude.py` 新增 `test_hook_fail_expected`（cld 裁定 6）：試跑失敗時 HOOK_FAIL 那行的「expected」要寫出每項該得的答案；mutation 把舊的「expected 0」放回去會被抓到。
+
+### 行為改變
+
+- `--stop-gate`、`--usage-line` 的 hook 命令改成經過 `hook_json.py`。擋下時 Claude Code 收到的是 JSON 而不是 exit 2；提醒會被看到。判斷和文字都沒變。
+- 設定時的試跑結果，JSON 的擋下記成 `2(json)`、JSON 的放行或提醒記成 `0(json)`。
+- 修正（cld 裁定 6）：試跑失敗的 HOOK_FAIL 行，「expected」後面改成照實際判斷列出每項該得的答案（例如 `round_allow=0 round_block=2(json) round_again=0(json)`），不再一律寫「expected 0」；有一般 hook_guard 時照舊先列 `allow=0 block=N`。判斷本身沒變。
+- 修正：`setup_project_settings.py`（變體覆寫）的 `guard_entries`、`guard_hook`、`hook_command` 回到基板的意思（所有跑 `hook_guard.py` 的項目，含 `--hook pre-tool`）。cld.2 把 pre-tool 項目濾掉，基板 4.0.0 的 `doctor.py` 因此看不到它（基板測試 `test_doctor_pre_tool_400` 在 cld 失敗 3 項）。cld 自己只要一般 hook_guard 的地方改用新的 `classic_guard_entries`，行為不變。
+- `README.md`（變體覆寫）縮短 382 B（LF 計）：細節（一般模式第幾步、`CLAUDE_HOOKS: PASS`、覆寫理由的位置）只留在 `adapters/claude/README.md`。小白鏈（算進 AGENTS.md 匯入）因此留下 1,034 B，過基板 4.0.0 B8d「至少留 1,024 B」的測試；上限和測試都沒改。
+- 再合基板 8fc76ba 後，基板的版號規則行（`X.Y.Z+<標籤>.N`，多「舊 `-` 版號仍有效」）讓小白鏈只剩 1,008 B。`README.md` 的「安裝」順序改寫成「快速路徑第 2、3 點之間」（意思不變，`adapters/claude/README.md` 同一句一起改），再省 4 B 標點；小白鏈剩 1,038 B。
+
+### 遷移
+
+- 審查修正：重跑一次 `hooks.py apply`（一般模式第 3 行現在帶 `--danger-guard`；小白模式照舊 `--beginner`），再跑 `hooks.py check`。總監的 worktree 用 `--director-no-edit` 時要給 `--config`：舊的 `Edit`、`Write`、`NotebookEdit` deny 會先備份再拿掉，設定檔補上 `**/DIRECTOR/**`。
+- `--director-no-edit` 現在一定要給 `--config`，會改寫 `director_work.json`（先備份）。真實 Claude Code session 裡 PreToolUse 的 `onFailure: block` 會不會擋、settings 的 `env`（`DW_SESSION_ROLE`）會不會傳進 hook，仍是 NOT_VERIFIED（沒有實測）。
+- 再合基板 564826f（B9a～B9c）：cld 這邊不用另外做；基板的遷移照 `CHANGELOG-upstream.md` 做。
+- 再合基板 8505dd2（B9d：`worker_clone.sh import`、`run_worker.sh` 的暫存與錯誤訊息）：cld 這邊不用另外做。
+- 再合基板 80942a9（B9e：git 失敗不再被當答案、`pause_ctl stop` 不用可能被重用的 PID）：cld 這邊不用另外做。cld 覆寫的 `setup_project_settings.py` 已帶入 B9e 的三處修正，`check-ignore` 失敗時會印 `GIT_ERROR` 並 exit 1。
+- 先跑 `hooks.py apply` 一次，把 `hook_json.py` 部署到 `<D>/adapters/claude/`。沒有這個檔時，用到 `--stop-gate`／`--usage-line`／`--round-guard` 的設定會停下來並說明原因。
+- cld.2 裝的 Stop／PreToolUse 項目會被判成 MISSING，重跑 `--apply` 就換成新的命令（舊的會先備份）。
+- 要用 `--round-guard`，就在 `hooks.py apply` 的 `--` 後面加上這個旗標，再跑 `hooks.py check`。
+
+### 跟上游的紀錄（基板 4.0.0）
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| `round_check.py --hook stop`（R-05） | 沿用 | Stop 照接（`--round-guard`），判斷不在 cld 另寫一份 |
+| `round_check.py --hook-format json`、`_runtime.py` 的 `hook_block` JSON 形式 | 不做 | 統一改由 `hook_json.py` 包裝：提醒也看得到，PreToolUse 也用官方的 `permissionDecision` |
+| `stop_gate.py`、`usage_line.py` 的 `--hook` 模式 | 沿用 | 程式不改，只把輸出包成 JSON |
+| 基板 B8e～B8g（重新凍結 8fc76ba） | 沿用 | 基板檔逐位元組相同；README 版號規則跟著改成 `X.Y.Z+<標籤>.N`，`CHANGELOG-upstream.md` 換成新基板的原文 |
+| 基板 B9a～B9c（重新凍結 564826f） | 沿用 | 基板檔逐位元組相同；cld 覆寫的四個檔都不是 B9 改的檔；README 只把凍結 SHA 改成 `564826f`（系列表版號本來就相同，cld 列照舊不加「R6 有 hook 擋」，必讀量不變），`CHANGELOG-upstream.md` 換成新基板的原文 |
+| 基板 B9d（重新凍結 8505dd2） | 沿用 | 只改 `worker_clone.sh`、`run_worker.sh`、`selftest.py` 和 CHANGELOG，cld 都沒覆寫這些程式，逐位元組和基板相同；README 只把凍結 SHA 改成 `8505dd2`（同長度，必讀量不變），`CHANGELOG-upstream.md` 換成新基板的原文 |
+| 基板 B9e（重新凍結 80942a9） | 沿用 | 14 處 git 失敗不再被當答案、`pause_ctl stop` 不用可能被重用的 PID；cld 覆寫的 `setup_project_settings.py` 三處修正（`git_said`、`rev-parse` 失敗就停、`check-ignore` 的 `GIT_ERROR`）自動合入，改動和基板相同；其他檔逐位元組和基板相同；README 只把凍結 SHA 改成 `80942a9`（同長度，必讀量不變），`CHANGELOG-upstream.md` 換成新基板的原文 |
+
+對齊初衷：
+1. 幫到誰：用 Claude Code 的總監和 PO。擋下時 Claude 會看到明確的理由；提醒不再只寫在 Claude 看不到的地方；修圖輪數超過又沒研究時，由工具擋停，不靠 AI 記得（R-05）。依據：cld 裁定 3、4，SPEC_VARIANTS_400 §1 第 3 點。
+2. Desktop：hook 寫在專案的 `.claude/settings.local.json`，桌面版和命令列版讀同一份。JSON 的格式照官方文件，但沒有在 Desktop 實測，寫在 `adapters/claude/README.md` 的 NOT_VERIFIED。
+3. 服務的初衷：硬線靠工具，不靠文字；只加一層格式轉換，基板的判斷只有一份。
+
+## 4.0.0+cld.2 — 2026-12-05
+
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版把變體對齊到基板 4.0.0（分支 v4-base，最後凍結 commit 05401d3），基板檔逐位元組照抄，只加 Claude Code 的接線。版號接續 3.0.0-cld.1，不歸 1；改用基板 4.0.0 B8a 的 `+cld.N` 寫法（`-cld.2` 沒有發過）。
+
+這一版的旗標是：`--stop-gate`、`--danger-guard`、`--usage-line`、`--pause-hook`、`--rules-load-log`、`--director-no-edit`、`--user-snippet`。commit 3b77b85 的標題寫成 `--status-line`、又漏了 `--pause-hook`，以這裡為準（歷史不改）。
+
+### 新增
+
+- `tools/setup_project_settings.py`（登記成轉接覆寫）新旗標，把基板 4.0.0 的 `--hook` 模式接到 Claude Code：`--stop-gate`（Stop：`stop_gate.py --hook stop`，N2／N13／N16／N17，排在 `lang_check` 後面）、`--danger-guard`（PreToolUse `*`：`hook_guard.py --hook pre-tool`，N7 D01～D06＋DW6）、`--usage-line`（PreToolUse `*`：`usage_line.py --hook pre-tool`，statusLine：`usage_line.py record`，N3、R-13）、`--pause-hook FLAG`（N1，總監的 worktree 不裝）、`--rules-load-log`（InstructionsLoaded：`doctor.py --rules-load-record`，N11）、`--director-no-edit`（總監 worktree：deny `Edit`／`Write`／`NotebookEdit`＋`DW_SESSION_ROLE=director`＋`--danger-guard`，DW6）、`--user-snippet`（只印使用者層級的項目，不寫）。全部只寫專案層級；每個旗標寫完用放行和擋下兩種樣本試跑。
+- `adapters/claude/README.md`「4.0.0」節：SPEC_VARIANTS §1 第 3 點每一項怎麼接，官方文件查到的事實（附網址）和 NOT_VERIFIED。
+- `selftest_claude.py` 的 `test_cld_wiring`：設定結構、只寫專案層級、重跑不重複、拿掉旗標還原、每條擋下規則的 mutation。
+
+### 行為改變
+
+- 這些旗標都是要用才加；不加時 `setup_project_settings.py` 的行為和基板一樣。
+- 加了旗標之後，拿掉旗標再 `--apply` 會把它寫過的項目拿掉（先備份）。
+
+### 遷移
+
+- 照基板 4.0.0 CHANGELOG 的「遷移」做；要用新 hook 的話，把 `hooks.py apply` 的 `--` 後面改成 `adapters/claude/README.md`「4.0.0」節那一行，再跑 `hooks.py check`。
+
+### 延後
+
+- `--round-guard`（R-05）：這一版還沒接，gate 時跑 `round_check.py --across`。已在 4.0.0+cld.3 接上（基板 4.0.0 的 `round_check.py --hook stop`）。
+
+### 跟上游的紀錄（基板 4.0.0）
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| `lang_check.py --hook stop／prompt`（P-LANG、DW1） | 沿用 | Stop、UserPromptSubmit 照接（`--lang-hook`） |
+| `stop_gate.py --hook stop`（N2、N13、N16、N17） | 沿用 | Stop 照接（`--stop-gate`），排在 lang_check 後面 |
+| `hook_guard.py --hook pre-tool`（N7、DW6，B7） | 沿用 | PreToolUse `*` 照接（`--danger-guard`、`--director-no-edit`） |
+| `usage_line.py`（N3）、`reset_time.py`（R-13） | 沿用 | 用量來源是 statusLine 寫的檔（`--usage-line`） |
+| `pause_ctl.py hook pre-tool`（N1） | 沿用 | PreToolUse `*` 照接（`--pause-hook`） |
+| `doctor.py --rules-load-record／--rules-load`（N11） | 沿用 | InstructionsLoaded 照接（`--rules-load-log`） |
+| `round_check.py --across`（R-05） | 沿用 | gate 時跑；`--round-guard` 在 4.0.0+cld.3 接上 |
+| `templates/CLAUDE_PROJECT_SECTION.md` 的 `@AGENTS.md`（N10） | 沿用 | 不覆寫，和基板一樣 |
+| `memory_size_check.py` 算 `@` 匯入（N10） | 沿用 | 必讀量照它量 |
+| `resume_inject.py` 的 `LANG:` 行、`dispatch_check.py` 的 `LANG_MISSING` | 沿用 | 新 session 和子代理拿到語言的方法 |
+| `dwlock.py`、`run_groups.py --parallel`（N18） | 沿用 | 只有 PERF 排隊 |
+| `tools/setup_project_settings.py` | 沿用＋改寫 | 登記成轉接覆寫：加上面這些 Claude Code 旗標；基板旗標的行為不變 |
+
+對齊初衷：
+1. 幫到誰：用 Claude Code 的總監和 PO。基板 4.0.0 的規則（回覆語言、沒理由不准停、喚醒鏈、用量停止線、危險指令、總監不改檔、規則載入紀錄）在 Claude Code 上由 hook 即時擋，不靠 AI 記得。依據：SPEC_VARIANTS_400 §1 第 3 點、SPEC_CLD_DSH_400 §2。
+2. Desktop：hook 寫在專案的 `.claude/settings.local.json`，桌面版和命令列版讀同一份；子代理會不會觸發 InstructionsLoaded、Stop／PreToolUse 的提醒 Claude 看不看得到，沒有在 Desktop 實測，寫 NOT_VERIFIED（`adapters/claude/README.md`）。
+3. 服務的初衷：中斷不丟進度（喚醒鏈）、省額度（用量停止線）、PO 不用盯細節（總監不改檔）；硬線靠工具，不靠文字。
 
 ## 3.0.0-cld.1 — 2026-11-28
 

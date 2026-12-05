@@ -12,19 +12,21 @@
 
 ## 安裝
 
-`<R>` 是本規則包，看到 `CLAUDE_HOOKS: PASS` 才算裝好。一般模式第 3 步跑第 1～3 行；小白模式在快速路徑第 2 點之後、問需求之前，同一輪跑第 1、2、4 行：
+`<R>` 是本規則包，看到 `CLAUDE_HOOKS: PASS` 才算裝好。一般模式第 3 步跑第 1～3 行；小白模式在快速路徑第 2、3 點之間跑第 1、2、4 行：
 
 ```text
 python -I -X utf8 <R>/tools/install.py install --to <專案>/DIRECTOR/tools --execute
 python -I -X utf8 <R>/tools/bootstrap_repo.py --repo <專案>
-python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <專案>/DIRECTOR/tools -- --runtime-guard
+python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <專案>/DIRECTOR/tools -- --runtime-guard --danger-guard
 python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <專案>/DIRECTOR/tools --beginner
 ```
+
+第 4 行（`--beginner`）自己會加 `--danger-guard`：核准規格後，`git push --force`、`git reset --hard`、`rm -rf` 這類 D01～D06 危險指令照樣擋。
 
 ## 需要的版本
 
 - Claude Code ≥2.1.295：hook 項目的 `"onFailure": "block"` 從這一版起才有作用。更舊的版本 hook 壞掉時呼叫會照常執行。
-- `hooks.py apply` 寫的每個 hook 項目都有 `"onFailure": "block"`；`hooks.py check` 會查。
+- `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
 
 ## R6 規格閘門：是護欄，不是安全邊界
@@ -73,7 +75,62 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 ## 順序：一般模式和小白模式
 
 - 一般模式：第 3 步照上面「安裝」跑第 1～3 行，看到 `CLAUDE_HOOKS: PASS` 才開始談需求。
-- 小白模式：快速路徑第 2 點之後、問第一個需求問題之前，同一輪跑第 1、2、4 行（`--beginner`）。閘門從談需求的第一句就在，規格沒核准前寫產品碼會被擋（`selftest_claude.py` 的 `test_beginner_fast_path` 用部署好的 hook 驗）。
+- 小白模式：在快速路徑第 2、3 點之間（問第一個需求問題之前，同一輪）跑第 1、2、4 行（`--beginner`，會一起裝 `--danger-guard`）。閘門從談需求的第一句就在，規格沒核准前寫產品碼會被擋（`selftest_claude.py` 的 `test_beginner_fast_path` 用部署好的 hook 驗）。
+
+## 4.0.0：把基板的 `--hook` 模式接到 Claude Code
+
+基板 4.0.0 的規則（P-LANG、R-13、N1～N18、DW6）是共用的文字和工具；這一節只寫 Claude Code 怎麼接。全部由 `tools/setup_project_settings.py` 的旗標寫進每個 worktree 的 `.claude/settings.local.json`（專案層級，已被 git 忽略），每個旗標寫完都用「放行」和「擋下」兩種樣本試跑一次。
+
+要用時，把上面「安裝」第 3 行 `--` 後面改成：
+
+```text
+--runtime-guard --config <CFG> --lang-hook --stop-gate --danger-guard --usage-line --rules-load-log [--round-guard [PATH ...]] [--pause-hook <旗標檔>] [--director-no-edit --director-worktree <總監 worktree>]
+```
+
+`<CFG>` 是 `DIRECTOR/director_work.json`。拿掉某個旗標再跑一次 `--apply`，它寫過的項目會被拿掉（先備份），檔案回到原樣；重跑不會重複加。
+
+`--stop-gate`、`--usage-line`、`--round-guard` 的命令經過 `adapters/claude/hook_json.py`（4.0.0+cld.3）：它跑基板工具，再把答案改成 Claude Code 要的 JSON，自己不判斷。`hooks.py apply` 會把它複製到 `<D>/adapters/claude/`；沒有這個檔時，用到這三個旗標的設定會停下來說明原因。
+
+| 基板工具的答案 | Stop | PreToolUse |
+|---|---|---|
+| 擋下（exit 2） | `{"decision": "block", "reason": 理由}` | `hookSpecificOutput.permissionDecision: "deny"`＋`permissionDecisionReason` |
+| 提醒（exit 0 有文字） | `systemMessage`（給使用者看，停下來的動作不會被改成擋） | `hookSpecificOutput.additionalContext`（Claude 看得到，工具照跑） |
+| 放行 | 不印東西 | 不印東西 |
+
+都用 exit 0。其他結束碼、工具檔不存在：`hook_json.py` 照原樣傳回（工具檔不存在是 exit 1）；PreToolUse 的項目有 `"onFailure": "block"`，所以這時會擋，Stop 的項目不擋。設定時的試跑結果，JSON 的擋下記成 `2(json)`，JSON 的放行或提醒記成 `0(json)`。
+
+| 旗標 | 寫進設定的東西 |
+|---|---|
+| `--lang-hook` | Stop：`lang_check.py --hook stop`；UserPromptSubmit：`lang_check.py --hook prompt` |
+| `--stop-gate` | Stop：`hook_json.py --event Stop` 包 `stop_gate.py --hook stop`，排在 lang_check 後面 |
+| `--danger-guard` | PreToolUse（matcher `*`）：`hook_guard.py --hook pre-tool`。舊的 hook_guard 項目（`--hooks`、`--guard-profile`）是另一筆，不動。`hooks.py apply --beginner` 自動加這個旗標 |
+| `--usage-line` | PreToolUse（matcher `*`）：`hook_json.py --event PreToolUse` 包 `usage_line.py --hook pre-tool`；statusLine：`usage_line.py record`。已經有別的 statusLine 就不換掉，印 `STATUSLINE` |
+| `--pause-hook FLAG` | PreToolUse（matcher `*`）：`pause_ctl.py hook pre-tool --flag FLAG`，總監的 worktree 不裝 |
+| `--rules-load-log [FILE]` | InstructionsLoaded：`doctor.py --rules-load-record FILE`；有 `runtime.rules_load.sessions_log` 時，SessionStart 也記一筆 |
+| `--director-no-edit` | 要給 `--config`。只在總監的 worktree：`env.DW_SESSION_ROLE=director`，再加 `--danger-guard` 那一筆；設定檔的 `runtime.roles.director_may_write` 沒有 `**/DIRECTOR/**` 就補上。不寫 `permissions.deny`，舊版寫的 `Edit`、`Write`、`NotebookEdit` 會拿掉 |
+| `--round-guard [PATH ...]` | Stop：`hook_json.py --event Stop` 包 `round_check.py --hook stop`（PATH 變成 `--across`），排在 stop_gate 後面；不給旗標時讀設定檔的 `round_guard`（`true` 或路徑清單） |
+| `--user-snippet` | 只印出要貼到使用者層級的項目，什麼都不寫 |
+
+### 每一項怎麼接（SPEC_VARIANTS §1 第 3 點）
+
+- **專案層級和使用者層級**：擋下類的 hook 只寫專案層級。安裝時用 `--user-snippet` 問使用者要不要也裝到使用者層級（`~/.claude/settings.json`）；預設不裝，要裝由使用者自己貼。設定的優先順序（官方）：managed ＞ 命令列 `--settings` ＞ `settings.local.json` ＞ `settings.json` ＞ 使用者層級；deny 規則不管寫在哪一層都會擋。
+- **P-LANG**：Stop 接 `lang_check --hook stop`，回覆語言不對擋一次、要求重寫；輸入的 `stop_hook_active` 是 true 或同一則已擋過，就只提醒。UserPromptSubmit 接 `--hook prompt`，只提醒（官方：這個事件的 stdout 會加進 Claude 看得到的內容）。新 session：規則檔 `@AGENTS.md` 帶語言規則；恢復或壓縮後由 SessionStart 的 `resume_inject.py`（`--resume-inject`）把 `LANG:` 行放在第一行。子代理：不會繼承對話裡的語言要求，所以派工提示詞的第一行一定寫 `LANG: <language.user>`（`docs/05`），`dispatch_check.py --log` 沒寫會警告。
+- **R-13 重置時間**：從狀態列的 JSON 讀。`--usage-line` 讓 statusLine 跑 `usage_line.py record`，把 `rate_limits.five_hour／seven_day` 的 `used_percentage` 和 `resets_at`（Unix 秒）原樣存到 `runtime.usage.file`。官方說這些欄位只有 Pro／Max／Ultra 訂閱才有，而且要等 session 第一次回應之後；讀不到就是 `USAGE_UNKNOWN`、`RESET_AT: UNKNOWN`，改成每 30 分鐘輪詢（`reset_time.py`）。狀態列會顯示 `USAGE_RECORDED …` 這一行。
+- **N10 共同規則檔**：專案 `CLAUDE.md` 貼基板的 `templates/CLAUDE_PROJECT_SECTION.md`（cld 沒有覆寫，和基板一樣 444 B），裡面用 `@AGENTS.md` 匯入共用規則；匯入路徑以 `CLAUDE.md` 所在位置為準，不用 symlink。必讀量把 AGENTS.md 算進去（`memory_size_check.py --chain ... --rules-file`）。
+- **DW6 總監不改檔**：只用 hook，不用 `permissions.deny`。官方（https://code.claude.com/docs/en/permissions ）：deny 最先查、先符合的規則生效，allow 不能從 deny 裡開例外；只寫工具名的 deny 會把工具整個拿掉。所以 4.0.0+cld.3 以前寫的 `Edit`、`Write`、`NotebookEdit` deny 會讓總監連 `DIRECTOR/RESUME_STATE.md` 這類狀態檔都寫不了，而總監要寫這些檔才能交接。現在由 `hook_guard.py --hook pre-tool` 判斷：總監 session（`DW_SESSION_ROLE=director` 或 `runtime.roles.director_sessions`）寫 `runtime.roles.director_may_write` 以外的路徑（寫入工具、寫入指令、`>`）和 `git commit／add／merge` 都擋 `DIRECTOR_WRITE_BLOCKED [DW6]`；`--director-no-edit` 會把 `**/DIRECTOR/**` 寫進這份清單。代價：hook 是護欄，不像 deny 那樣把工具拿掉；hook 啟動不了時靠 `"onFailure": "block"` 擋。gate 時 `gate_check` 也查總監身分的寫入。
+- **N1 整樹停止**：`--pause-hook FLAG`，旗標檔存在時 PreToolUse 擋所有寫入和執行；總監的 worktree 不裝，總監才能下令恢復。已知缺口：基板 4.0.0 的 `pause_ctl.py` 有一行指令能繞過停止（在基板修，cld 不改基板同步的檔案）。
+- **N3 用量停止線**：`--usage-line`。PreToolUse 讀用量檔：≥80% 每次呼叫都提醒收尾，≥85% 擋新的重工作（`runtime.usage.heavy_patterns`，預設是不帶 `--group` 的 `selftest.py`）。擋下時回 `permissionDecision: deny`，提醒用 `additionalContext`（`hook_json.py`）。
+- **N7 危險指令**：`--danger-guard`，`runtime.danger` 的 D01～D06。
+- **N13 回報完成要附實際輸出**、**N16 沒理由不准停**、**N17 喚醒鏈**、**N2 派工後要排檢查**：都在 `stop_gate.py --hook stop` 裡（`--stop-gate`），不另接。第一次擋（經 `hook_json.py` 回 `decision: block` 和理由，Claude 看得到），之後只提醒（`systemMessage`）。喚醒時間用 `stop_gate.py wake --from-usage --write` 從用量檔的 `resets_at` 算。cld 自己不排喚醒：本平台可用的排程方式有 `/loop`、Cron 類工具和桌面版／雲端的排程工作，選哪個由使用者決定；`stop_gate` 只查喚醒紀錄檔有沒有未來的 `WAKE_AT`。
+- **基板給的接點（B7）和 N11**：呼叫工具前 → `hook_guard.py --hook pre-tool`；回覆結束 → `stop_gate.py --hook stop`；規則載入 → InstructionsLoaded 接 `doctor.py --rules-load-record FILE`（只記錄，這個事件本來就不能擋）。檢查用 `doctor.py --rules-load`：每個 session／子代理都要有載入紀錄。
+- **N18**：不接 hook。照基板的 PERF／FUNC 分類，只有量效能的測試要排隊（`dwlock.py`、`run_groups.py --parallel`）。
+- **R-05＋DW6 輪數（`--round-guard`）**：4.0.0+cld.3 接上。Stop 接基板的 `round_check.py --hook stop`（經 `hook_json.py`），判斷只在基板，轉接層不另寫一套：第 4 輪起沒有 ROOT_CAUSE_STUDY.md 就擋停（`decision: block` 和理由），同一則已擋過或 `stop_hook_active` 時只提醒；找不到 RESUME_STATE 之類的設定問題只提醒（INVALID），不擋。gate 時照樣跑 `guard_check`／`round_check.py --across`。
+
+### 官方文件查到的和還沒證實的
+
+- 查到（2026-12）：InstructionsLoaded 的欄位是 `file_path`、`memory_type`、`load_reason`（另有 `globs`、`trigger_file_path`、`parent_file_path`），exit code 不管用，不能擋（https://code.claude.com/docs/en/hooks#instructionsloaded）。statusLine 在 session 開始、每則新回覆、`/compact` 之後、權限模式改變、`refreshInterval` 到時、和 `resets_at` 到時都會重跑，300 ms 內的變化合成一次（https://code.claude.com/docs/en/statusline#when-the-status-line-updates）。deny 在 `bypassPermissions` 也擋（https://code.claude.com/docs/en/permission-modes ）。同一事件符合條件的 hook 會同時跑（https://code.claude.com/docs/en/hooks ），所以 Stop 陣列的 lang → stop_gate 只是寫的順序，兩支各自判斷、各自擋。
+- 查到（2026-12-05，cld.3，https://code.claude.com/docs/en/hooks ）：PreToolUse 要擋，用 exit 0 加 `hookSpecificOutput` 的 `permissionDecision: "deny"` 和 `permissionDecisionReason`（理由給 Claude 看）；PreToolUse 最上層的 `decision`／`reason` 已不建議用（`approve`／`block` 對應到 `allow`／`deny`）。Stop 要擋，用 `decision: "block"` 加 `reason`。`systemMessage` 是給使用者看的提醒。Stop 的 `additionalContext` 會讓對話繼續，所以提醒不用它。官方建議印 JSON 時用 exit 0。
+- 還沒證實（NOT_VERIFIED）：子代理載入規則檔時 InstructionsLoaded 會不會觸發；`settings.json` 的 `env` 有沒有傳到 hook 程序（官方 https://code.claude.com/docs/en/env-vars 說 `env` 會套到 session 和它啟動的子程序；沒開真的 session 實測，所以 DW6 另有 `director_sessions` 可用）；Stop 和 PreToolUse 在 exit 0 時印的提醒 Claude 看不看得到（文件只說 UserPromptSubmit、SessionStart 這類事件的 stdout 會給 Claude，Stop／PreToolUse 沒提）；兩支 Stop hook 同時擋時，Claude 收到一個還是兩個理由。這些沒有開真的 session 實測。
 
 ## 和基板同步
 
