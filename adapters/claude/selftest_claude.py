@@ -2614,7 +2614,7 @@ def test_ki_166_session_delete_cld(tmp):
     blocks it, before and after the brief: a delete_session-type MCP tool and a delete command with a path in
     <CLAUDE_CONFIG_DIR or ~/.claude>/projects. The exit (archive) and GATE_RULES example_allow keep running after
     LOCK."""
-    repo, hook, gate = prelock_gate(tmp, "ki166")
+    repo, hook, gate = prelock_gate(tmp, "ki166_cld")  # regress_all shares tmp with base test_ki_166 (tmp/ki166)
     config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
     rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
     entry = rules["session_delete"]
