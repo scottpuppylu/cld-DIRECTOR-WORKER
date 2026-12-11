@@ -1268,6 +1268,14 @@
       "expect": "official permission modes docs: a PreToolUse hook block holds in every mode; the DW6 (director only dispatches) hooks decide the same for permission_mode default, plan, acceptEdits, auto, dontAsk and bypassPermissions, onFailure block; a guard that skips DW6 under bypassPermissions is caught",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_066_must_read_margin_crlf_2k",
+      "ki": "KI-066",
+      "added": "5.0.0",
+      "expect": "Director ruling (KI-066): the beginner must-read chain of start prompt point 1 plus the DW section of templates/CLAUDE_PROJECT_SECTION.md and its import, every file in CRLF, keeps >= 2,048 B free under memory_size_check.py's 24,576 B limit",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }

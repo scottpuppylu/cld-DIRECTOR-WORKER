@@ -2487,6 +2487,37 @@ def test_ki_118_dw6_bypass_permissions(tmp):
         deployed.write_bytes(saved)
 
 
+BEGINNER_CHAIN = ("README.md", "BOOTSTRAP.md", "docs/01_roles_authority.md", "docs/03_communication.md",
+                  "docs/06_resume_lossless.md", "docs/08_safety_rules.md", "docs/12a_before_brief.md")
+
+
+def test_ki_066_must_read_margin_crlf_2k(tmp):
+    """5.0.0 KI-066 (OMISSIONS C15, WO-410-34 cld part): the beginner must-read chain had 1,032 B free when measured
+    with CRLF line ends (a Windows checkout with core.autocrlf), below the Director's 2 KB ruling. Expected values:
+    the ruling (free >= 2,048 B under memory_size_check.py's default 24,576 B limit, every file converted to CRLF);
+    the chain is the one the start prompt point 1 names (README, BOOTSTRAP, docs/01, 03, 06, 08, 12a in beginner
+    mode) plus the DW section of templates/CLAUDE_PROJECT_SECTION.md and what it imports."""
+    root = HERE.parent.parent
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    prompt = readme.split("1. 依序讀", 1)[-1].split("\n2.", 1)[0]
+    named = [rel for rel in BEGINNER_CHAIN if pathlib.PurePosixPath(rel).stem.split("_")[0] in prompt
+             or pathlib.PurePosixPath(rel).name in prompt]
+    check("ki066: the measured files are the ones start prompt point 1 names", len(named) == len(BEGINNER_CHAIN),
+          sorted(set(BEGINNER_CHAIN) - set(named)))
+    crlf = tmp / "ki066-crlf"
+    rules = ["templates/CLAUDE_PROJECT_SECTION.md", "templates/AGENTS.md"]
+    for rel in (*BEGINNER_CHAIN, *rules):
+        body = (root / rel).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        (crlf / rel).parent.mkdir(parents=True, exist_ok=True)
+        (crlf / rel).write_bytes(body)
+    code, out, err = run([TOOLS / "memory_size_check.py", "--chain", *BEGINNER_CHAIN, "--rules-file", rules[0]], cwd=crlf)
+    found = re.search(r"CHAIN: (\w+) files=(\d+) bytes=(\d+) \(limit (\d+)\)", out)
+    free = int(found.group(4)) - int(found.group(3)) if found else -1
+    check("ki066: the chain in CRLF passes with the rule file and its import", code == 0 and found
+          and found.group(1) == "PASS" and found.group(2) == str(len(BEGINNER_CHAIN) + 2), out[-400:] + err)
+    check("ki066: at least 2,048 B free in CRLF (Director ruling, 2 KB)", free >= 2048, f"free={free}")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     keep = "--keep" in sys.argv[1:]
@@ -2499,7 +2530,8 @@ def main():
                      test_chat_approval, test_ki_018_approval_without_origin_kind, test_ki_019_artifact_tools_prelock,
                      test_ki_020_readonly_git_prelock, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply,
                      test_ki_114_after_lock_scope, test_ki_115_readme_overrides, test_ki_116_known_limits,
-                     test_ki_117_not_verified_items, test_ki_118_dw6_bypass_permissions):
+                     test_ki_117_not_verified_items, test_ki_118_dw6_bypass_permissions,
+                     test_ki_066_must_read_margin_crlf_2k):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run
