@@ -2726,8 +2726,8 @@ def cld_hooks_project(tmp, name, *setup_args):
     return repo, tools, hooks
 
 
-def test_ki_cld_p2_3_other_repo_write(tmp):
-    """5.0.0 cld review P2-3 (KI number pending): before the brief, the gate blocked a Write into ANY git checkout, so a
+def test_ki_200_other_repo_write(tmp):
+    """5.0.0 cld review P2-3 (KI-200): before the brief, the gate blocked a Write into ANY git checkout, so a
     file of another repo beside the project (a notes repo, a clone of a library to read) waited for a brief that does
     not cover it. Now only this project's checkouts wait: the checkout holding DIRECTOR or the cwd (nested repos too),
     its other worktrees, and any .git folder. Expected: the brief governs one project (docs/12)."""
@@ -2748,8 +2748,8 @@ def test_ki_cld_p2_3_other_repo_write(tmp):
               f"{code} {err[-300:]}")
 
 
-def test_ki_cld_p2_7_other_python(tmp):
-    """5.0.0 cld review P2-7 (KI number pending): hooks.py compared hook commands byte for byte, so a check run by
+def test_ki_201_other_python(tmp):
+    """5.0.0 cld review P2-7 (KI-201): hooks.py compared hook commands byte for byte, so a check run by
     another Python (py -3.9, a venv) read every hook as MISSING and apply rewrote them all to that Python. Now the
     same command run by another Python that still exists counts as the same (setup_project_settings.same_command,
     KI-105); a Python that is gone is still MISSING."""
@@ -2779,8 +2779,8 @@ def test_ki_cld_p2_7_other_python(tmp):
           out[-600:])
 
 
-def test_ki_cld_p2_8_unreadable_post_hook(tmp):
-    """5.0.0 cld review P2-8 (KI number pending): a post hook naming audit_log.py that shlex could not read (a Windows
+def test_ki_202_unreadable_post_hook(tmp):
+    """5.0.0 cld review P2-8 (KI-202): a post hook naming audit_log.py that shlex could not read (a Windows
     path ending in a backslash before the closing quote, an unclosed quote) was read as empty and replaced by the
     dispatcher: the user's hook and its log were lost. Now Windows quoting is read too, and a command that still
     cannot be read is CONFLICT: apply leaves that settings file as it is."""
@@ -2816,8 +2816,8 @@ def test_ki_cld_p2_8_unreadable_post_hook(tmp):
           and "--poll-state-dir" in post[0] and "p28 poll state" in post[0], out[-600:] + str(post))
 
 
-def test_ki_cld_p2_9_new_worktree_hooks(tmp):
-    """5.0.0 cld review P2-9 (KI number pending; KI-094 only moved the default worktree folder): hooks.py apply wrote
+def test_ki_203_new_worktree_hooks(tmp):
+    """5.0.0 cld review P2-9 (KI-203; KI-094 only moved the default worktree folder): hooks.py apply wrote
     .claude/settings.local.json into the worktrees that existed then, so a worktree opened later (worktree.py open,
     Claude Code's own, plain git) had no spec gate. Now apply writes git's post-checkout hook, which runs apply for
     each new worktree; a project's own post-checkout is kept (WARN)."""
@@ -2842,11 +2842,12 @@ def test_ki_cld_p2_9_new_worktree_hooks(tmp):
           in out and hook.read_text(encoding="utf-8") == "#!/bin/sh\necho project hook\n", out[-600:])
 
 
-def test_ki_cld_live_shell_probe(tmp):
-    """5.0.0 cld review `--live` (KI number pending): check tested each hook by its words (shlex) with a swapped
+def test_ki_204_live_shell_probe(tmp):
+    """5.0.0 cld review `--live` (KI-204): check tested each hook by its words (shlex) with a swapped
     brief, never the installed string through the shell Claude Code uses, so a hook that only breaks in that shell
     passed. check --live runs the installed PreToolUse / UserPromptSubmit commands through that shell with Claude
-    Code's own input. Case: a project path with `$` (the shell expands it inside the double quotes hooks.py writes)."""
+    Code's own input. Case: a project path with `$` in the quoting written before KI-205 (every word in double quotes,
+    so the shell expands it): the words test passes, --live does not."""
     repo, tools, hooks = cld_hooks_project(tmp, "live_cld")
     code, out, err = run(hooks + ["check", "--live", "--repo", repo, "--tools", tools, "--only-this"])
     shell = "LIVE " in out
@@ -2858,13 +2859,81 @@ def test_ki_cld_live_shell_probe(tmp):
     odd = tmp / "live$dw"
     odd.mkdir()
     repo2, tools2, hooks2 = cld_hooks_project(odd, "live_cld2")
+    old_quoting(repo2 / ".claude" / "settings.local.json")
     code, out, _ = run(hooks2 + ["check", "--repo", repo2, "--tools", tools2, "--only-this"])
     check("live: the words test passes the `$` project", code == 0 and "CLAUDE_HOOKS: PASS" in out, out[-600:])
     code, out, _ = run(hooks2 + ["check", "--live", "--repo", repo2, "--tools", tools2, "--only-this"])
     check("live: --live catches the hook the shell breaks (LIVE_FAIL)", code == 1 and "LIVE_FAIL" in out, out[-800:])
 
 
-def test_ki_cld_ki020_stash_reflog(tmp):
+def old_quoting(path):
+    """Rewrite a settings.local.json in the quoting written before KI-205: every quoted word in double quotes."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for entries in (data.get("hooks") or {}).values():
+        for e in entries:
+            for h in e.get("hooks") or []:
+                h["command"] = re.sub(r"'([^']*)'", r'"\1"', h["command"])
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def hook_counts(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {event: len(commands(data, event)) for event in data.get("hooks") or {}}
+
+
+def test_ki_205_quoted_paths(tmp):
+    """5.0.0 KI-205: hooks.py and setup_project_settings.py wrote every path of a hook command in double quotes, and
+    the hook shell (sh; Git Bash on Windows) expands $ and ` inside them, so a project under a folder named `a$b` ran
+    its hooks with the wrong path. A word holding $, ` or a backslash is now written in single quotes ('\'' for an
+    apostrophe); same_command compares without the quoting, so the old form is no MISSING and apply rewrites it.
+    Expected values: POSIX shell quoting (sh: single quotes keep every character; double quotes expand $ and `)."""
+    for label, folder in (("dollar", "k205$dw"), ("space", "k205 sp"), ("apostrophe", "k205'ap"),
+                          ("apostrophe+dollar", "k205'q$x")):
+        base = tmp / folder  # no folder is another one with $x expanded to nothing: the old quoting then ran the
+        base.mkdir()  # hooks of that other project and --live passed by accident (seen in the red run)
+        repo, tools, hooks = cld_hooks_project(base, "k205_cld")
+        path = repo / ".claude" / "settings.local.json"
+        code, out, err = run(hooks + ["check", "--live", "--repo", repo, "--tools", tools, "--only-this"])
+        if "LIVE " not in out and "LIVE_FAIL" not in out:
+            check(f"ki205 {label}: no hook shell here, --live WARNs",
+                  code in (0, 1) and "WARN" in out and "--live" in out, out[-600:])
+            continue
+        check(f"ki205 {label}: check --live passes", code == 0 and "LIVE " in out and "LIVE_FAIL" not in out
+              and "CLAUDE_HOOKS: PASS" in out, out[-900:] + err[-300:])
+        if "$" not in folder:
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        every = [c for event in data.get("hooks") or {} for c in commands(data, event)]
+        check(f"ki205 {label}: no word with $ is left in double quotes", every and not any(
+            re.search(r'"[^"]*\$[^"]*"', c) for c in every) and any("$" in c and "'" in c for c in every), every[:3])
+        if label != "dollar":
+            continue
+        import importlib.util as tools_mod
+        spec = tools_mod.spec_from_file_location("setup_ki205", tools / "setup_project_settings.py")
+        setup = tools_mod.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        new = next(c for c in every if "$" in c)
+        old = re.sub(r"'([^']*)'", r'"\1"', new)
+        check("ki205: same_command reads the old and the new quoting as one command",
+              setup.same_command(old, new) and setup.same_command(new, old)
+              and not setup.same_command(old, new.replace("utf8 ", "utf8 --x ", 1)), (old, new))
+        counts = hook_counts(path)
+        for how, extra in (("apply", []), ("apply with setup options", ["--", "--runtime-guard"])):
+            old_quoting(path)
+            code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
+            check(f"ki205 old quoting ({how}): check is no MISSING and says apply rewrites it", code == 0
+                  and "MISSING" not in out and "old quoting" in out, out[-700:])
+            code, out, _ = run(hooks + ["check", "--live", "--repo", repo, "--tools", tools, "--only-this"])
+            check(f"ki205 old quoting ({how}): --live shows it is broken", code == 1 and "LIVE_FAIL" in out, out[-700:])
+            code, out, err = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this", *extra])
+            check(f"ki205 old quoting ({how}): apply rewrites it, no hook twice", code == 0 and "SET " in out
+                  and hook_counts(path) == counts and "old quoting" not in out, out[-700:] + err[-300:])
+            code, out, _ = run(hooks + ["check", "--live", "--repo", repo, "--tools", tools, "--only-this"])
+            check(f"ki205 old quoting ({how}): after apply --live passes", code == 0 and "LIVE " in out
+                  and "LIVE_FAIL" not in out, out[-700:])
+
+
+def test_ki_020_stash_reflog(tmp):
     """5.0.0 KI-020 follow-up (Director order): `stash@{0}`, `HEAD@{1}` split at the braces (hook_guard reads { } as
     a group), so `git show stash@{0}` waited for the brief. The gate now reads a reflog name as one word, in bash and
     PowerShell; a brace holding anything else ($, a space, a comma, a range) still splits, so it still errs on
@@ -2903,10 +2972,10 @@ def main():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_ki_166_session_delete_cld,
                      test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed,
-                     test_ki_cld_p2_3_other_repo_write, test_ki_cld_p2_7_other_python,
-                     test_ki_cld_p2_8_unreadable_post_hook,
-                     test_ki_cld_p2_9_new_worktree_hooks, test_ki_cld_live_shell_probe,
-                     test_ki_cld_ki020_stash_reflog):
+                     test_ki_200_other_repo_write, test_ki_201_other_python,
+                     test_ki_202_unreadable_post_hook,
+                     test_ki_203_new_worktree_hooks, test_ki_204_live_shell_probe,
+                     test_ki_020_stash_reflog, test_ki_205_quoted_paths):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run

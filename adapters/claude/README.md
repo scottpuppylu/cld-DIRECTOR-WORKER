@@ -96,14 +96,15 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 | 項目 | 現在 | 為什麼 | 碰到時怎麼辦 |
 |---|---|---|---|
 | `SendMessage` 派工 | 照舊放行 | 它是對已經在跑的工作者說話；要擋就得先定「哪些訊息算派工」，否則一般回報也會被擋 | 開新工作者（`Agent`、`start_session`）照舊等規格；要管已在跑的工作者，看它自己的 session 有沒有裝閘門 |
-| P2-3 別的 repo 擋、repo 外放 | 已修（5.0.0） | 規格只管這個專案；別的 repo 的檔不是這個專案的產品碼，擋了是誤擋。這個專案的 checkout（放 `DIRECTOR/` 的、cwd 所在的、巢狀 repo）、同 repo 的其他 worktree、任何 `.git` 資料夾照舊等規格 | 寫別的 repo 直接寫；要寫這個專案的產品碼先核准規格。由 `test_ki_cld_p2_3_other_repo_write` 驗 |
+| P2-3 別的 repo 擋、repo 外放 | 已修（5.0.0，KI-200） | 規格只管這個專案；別的 repo 的檔不是這個專案的產品碼，擋了是誤擋。這個專案的 checkout（放 `DIRECTOR/` 的、cwd 所在的、巢狀 repo）、同 repo 的其他 worktree、任何 `.git` 資料夾照舊等規格 | 寫別的 repo 直接寫；要寫這個專案的產品碼先核准規格。由 `test_ki_200_other_repo_write` 驗 |
 | P2-5 `\\?\` 長路徑前綴 | 已修 | 閘門先用基板的 `hook_guard.plain` 拿掉前綴和串流名稱，再比對；指不到磁碟或網路分享的裝置路徑擋下 | — |
-| P2-7 命令綁 `sys.executable` | 已修（5.0.0） | 比對改用基板的 `same_command`（KI-105）：只差 Python、那支 Python 還在就算同一個，check 不再報 MISSING，apply 不再全部改寫 | 那支 Python 被刪了才報 MISSING：用現在的 Python 再跑一次 `hooks.py apply`。由 `test_ki_cld_p2_7_other_python` 驗 |
-| P2-8 shlex 讀不懂的使用者 hook | 已修（5.0.0） | 先照 POSIX、再照 Windows 規則讀（反斜線結尾的路徑讀得懂）；還是讀不懂就報 CONFLICT、不動那個設定檔，不再當成空的換掉 | 照 CONFLICT 那行說的改好引號，或自己搬到 dispatcher，再跑 `hooks.py apply`。由 `test_ki_cld_p2_8_unreadable_post_hook` 驗 |
-| P2-9 新開的 worktree 沒有 hook | 已修（5.0.0） | KI-094 只改了 worktree 的預設位置。現在 `hooks.py apply` 寫 git 的 `post-checkout` hook，新 worktree 一開好就自動跑 `hooks.py apply` | 專案自己有 `post-checkout` 或設了 `core.hooksPath` 時印 WARN：開完 worktree 再跑一次 `hooks.py apply`。由 `test_ki_cld_p2_9_new_worktree_hooks` 驗 |
+| P2-7 命令綁 `sys.executable` | 已修（5.0.0，KI-201） | 比對改用基板的 `same_command`（KI-105）：只差 Python、那支 Python 還在就算同一個，check 不再報 MISSING，apply 不再全部改寫 | 那支 Python 被刪了才報 MISSING：用現在的 Python 再跑一次 `hooks.py apply`。由 `test_ki_201_other_python` 驗 |
+| P2-8 shlex 讀不懂的使用者 hook | 已修（5.0.0，KI-202） | 先照 POSIX、再照 Windows 規則讀（反斜線結尾的路徑讀得懂）；還是讀不懂就報 CONFLICT、不動那個設定檔，不再當成空的換掉 | 照 CONFLICT 那行說的改好引號，或自己搬到 dispatcher，再跑 `hooks.py apply`。由 `test_ki_202_unreadable_post_hook` 驗 |
+| P2-9 新開的 worktree 沒有 hook | 已修（5.0.0，KI-203） | KI-094 只改了 worktree 的預設位置。現在 `hooks.py apply` 寫 git 的 `post-checkout` hook，新 worktree 一開好就自動跑 `hooks.py apply` | 專案自己有 `post-checkout` 或設了 `core.hooksPath` 時印 WARN：開完 worktree 再跑一次 `hooks.py apply`。由 `test_ki_203_new_worktree_hooks` 驗 |
 | P2-11 inject matcher 比對方式 | 已修 | 官方：matcher 含字母、數字、`_`、`-`、逗號、豎線、空格以外的字就當 JavaScript 正規表示式，不錨定（https://code.claude.com/docs/en/hooks ）；`post_tool_hook.py` 改用 `search`，和 Claude Code 一樣 | 使用者自訂的 inject matcher 仍會被 `hooks.py apply` 換回 cld 的 |
 | P2-13 base_sync 沒釘基板 commit | 已修（KI-098） | `BASE_SYNC.json` 記 `base_commit`，`base_sync_check` 比那個 commit 的內容 | — |
-| `--live` 探測 | 已修（5.0.0，不用 `claude -p`） | `hooks.py check --live` 把裝好的命令原封不動交給 Claude Code 跑 hook 用的 shell，送 Claude Code 自己的 JSON，看擋不擋；不開 Claude Code session（不登入、不花額度，這條線不准用 `claude -p`） | `LIVE_FAIL` 就照那行修命令再 apply；Claude Code 真的會叫 hook 的證據仍是真實 session（`docs/11_claude_desktop.md`，2026-11-04 bypassPermissions 的 worker 照樣被擋 `git push`、`git clean -fd`）。由 `test_ki_cld_live_shell_probe` 驗 |
+| `--live` 探測 | 已修（5.0.0，KI-204，不用 `claude -p`） | `hooks.py check --live` 把裝好的命令原封不動交給 Claude Code 跑 hook 用的 shell，送 Claude Code 自己的 JSON，看擋不擋；不開 Claude Code session（不登入、不花額度，這條線不准用 `claude -p`） | `LIVE_FAIL` 就照那行修命令再 apply；Claude Code 真的會叫 hook 的證據仍是真實 session（`docs/11_claude_desktop.md`，2026-11-04 bypassPermissions 的 worker 照樣被擋 `git push`、`git clean -fd`）。由 `test_ki_204_live_shell_probe` 驗 |
+| 路徑有 `$` 的 hook 命令 | 已修（5.0.0，KI-205） | 以前每個路徑都用雙引號包，hook 用的 shell（sh；Windows 是 Git Bash）在雙引號裡照樣展開 `$` 和反引號，資料夾叫 `a$b` 的專案會跑錯路徑，甚至跑到別的專案的 hook。現在含 `$`、反引號、反斜線的字改用單引號包（裡面的單引號寫成 `'''`），其他字照舊雙引號；比對時先拿掉引號，舊寫法不算 MISSING | check 的 OK 那行寫「old quoting」時跑一次 `hooks.py apply`，會換成新寫法、不會重複寫入；`check --live` 會看出舊寫法壞掉。由 `test_ki_205_quoted_paths` 驗 |
 
 ## `hooks.py check` 的結果
 

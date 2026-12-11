@@ -439,6 +439,7 @@ def apply_user_snippet(want, status, target, stamp):
         if backup.read_bytes() != raw:
             return False, f"CLD_USER_SNIPPET: FAILED backup {backup.as_posix()} does not read back the same; not written"
     marks = [CLD_HOOKS[name][1] for name in want]
+    data = plain_settings(data)  # 5.0.0 KI-205
     before = json.loads(json.dumps(data))
     for name, entry in want.items():
         install_script(data, CLD_HOOKS[name][0], entry, CLD_HOOKS[name][1])
@@ -449,8 +450,8 @@ def apply_user_snippet(want, status, target, stamp):
     elif status:
         kept_status = " statusLine=kept (another command is set)"
     try:
-        load_tool("_common").write_json_atomic(target, data)
-        again = json.loads(target.read_text(encoding="utf-8"))
+        load_tool("_common").write_json_atomic(target, shell_settings(data))
+        again = plain_settings(json.loads(target.read_text(encoding="utf-8")))
     except (OSError, ValueError) as error:
         return False, (f"CLD_USER_SNIPPET: FAILED writing {target.as_posix()} ({error}); the old file is "
                        f"{backup.as_posix() if backup else 'not there'}")
@@ -759,7 +760,7 @@ def merge_user_lang_hook(cfg_path, apply):
     except (OSError, ValueError) as error:
         print(f"LANG_HOOK_USER: BAD_JSON {user_file.as_posix()} ({error}) left untouched")
         return 1
-    merged, changed = json.loads(json.dumps(data)), []
+    merged, changed = plain_settings(data), []  # 5.0.0 KI-205: plain_settings copies
     hooks = merged.setdefault("hooks", {})
     for event, kind in LANG_EVENTS:
         want = lang_entry(kind, cfg_path)
@@ -781,7 +782,8 @@ def merge_user_lang_hook(cfg_path, apply):
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         common.write_bytes_atomic(user_file.with_name(f"settings.json.bak-dw-{stamp}"), raw)
     user_file.parent.mkdir(parents=True, exist_ok=True)
-    common.write_bytes_atomic(user_file, (json.dumps(merged, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    common.write_bytes_atomic(user_file, (json.dumps(shell_settings(merged), indent=2, ensure_ascii=False) + "\n")
+                              .encode("utf-8"))
     print(f"LANG_HOOK_USER: MERGED {', '.join(changed)} into {user_file.as_posix()}")
     return 0
 
@@ -899,12 +901,96 @@ def hook_command(entry):
 
 
 PY_HEAD = re.compile(r'^"([^"]+)"( -I -X utf8 "[^"]+".*)$', re.S)
+Q_WORD = re.compile(r"""("[^"]*")|((?:'[^']*'|\\')+)|([^\s"'\\]+)""")
+Q_SPECIAL = re.compile(r"[$`\\]")  # what a POSIX shell (Git Bash on Windows too) still reads inside double quotes
+
+
+def quoted_words(command):
+    """5.0.0 (KI-205): [(start, end, kind, value)] of a hook command written the way this file and hooks.py write
+    them: words split by spaces, each "double quoted" (kind d), 'single quoted' with '\\'' for an apostrophe (s) or
+    bare (b); None for any other form (a user's own command is then left exactly as it is)."""
+    text, out, pos = str(command), [], 0
+    while pos < len(text):
+        if text[pos] == " ":
+            pos += 1
+            continue
+        m = Q_WORD.match(text, pos)
+        if not m or (m.end() < len(text) and text[m.end()] != " "):
+            return None
+        if m.group(1) is not None:
+            kind, value = "d", m.group(1)[1:-1]
+        elif m.group(2) is not None:
+            kind, value = "s", re.sub(r"'([^']*)'|\\'", lambda x: "'" if x.group(1) is None else x.group(1), m.group(2))
+        else:
+            kind, value = "b", m.group(3)
+        out.append((m.start(), m.end(), kind, value))
+        pos = m.end()
+    return out
+
+
+def requote(command, pick):
+    """command with each word replaced by pick(kind, value, text); only a command of ours (`<python> -I -X utf8 ...`
+    in the form quoted_words reads), anything else comes back as it is."""
+    words = quoted_words(command) if isinstance(command, str) else None
+    if not words or len(words) < 4 or [w[3] for w in words[1:4]] != ["-I", "-X", "utf8"] \
+            or any(w[2] != "b" for w in words[1:4]):
+        return command
+    out, last = [], 0
+    for start, end, kind, value in words:
+        out += [command[last:start], pick(kind, value, command[start:end])]
+        last = end
+    return "".join(out) + command[last:]
+
+
+def shell_command(command):
+    """5.0.0 (KI-205): the command as it is written into a settings file. A double-quoted word holding $, ` or a
+    backslash gets single quotes (an apostrophe in it becomes '\\''), because the shell Claude Code runs hooks with
+    (sh; Git Bash on Windows) expands $ and ` inside double quotes and reads \\" as a quote: a project under a folder
+    named `a$b` ran the hook with the wrong path. Every other word keeps its double quotes (the form the base tools
+    and their tests read, so a plain path is written exactly as before)."""
+    return requote(command, lambda kind, value, text: "'" + value.replace("'", "'\\''") + "'"
+                   if kind == "d" and Q_SPECIAL.search(value) else text)
+
+
+def plain_command(command):
+    """5.0.0 (KI-205): the inverse of shell_command, the form this file and hooks.py compare and parse (every quoted
+    word in double quotes); a single-quoted word holding a double quote stays as it is."""
+    return requote(command, lambda kind, value, text: f'"{value}"' if kind == "s" and '"' not in value else text)
+
+
+def map_commands(data, fn):
+    """A copy of a settings object with fn applied to every hook command and the statusLine command."""
+    out = json.loads(json.dumps(data))
+    hooks = out.get("hooks") if isinstance(out, dict) else None
+    for entries in (hooks.values() if isinstance(hooks, dict) else []):
+        for e in entries if isinstance(entries, list) else []:
+            for h in (e.get("hooks") if isinstance(e, dict) and isinstance(e.get("hooks"), list) else []):
+                if isinstance(h, dict) and isinstance(h.get("command"), str):
+                    h["command"] = fn(h["command"])
+    status = out.get("statusLine") if isinstance(out, dict) else None
+    if isinstance(status, dict) and isinstance(status.get("command"), str):
+        status["command"] = fn(status["command"])
+    return out
+
+
+def plain_settings(data):
+    """KI-205: a settings object as read, in the form the checks of this file compare (old and new quoting alike)."""
+    return map_commands(data, plain_command)
+
+
+def shell_settings(data):
+    """KI-205: a settings object in the form written to disk (see shell_command)."""
+    return map_commands(data, shell_command)
 
 
 def same_command(installed, wanted):
     """5.0.0 (KI-105): the same hook command, except the Python that runs it. A check run by another Python (py -3.9,
     a venv) read every installed hook as MISSING; the rest (script path, arguments) must still match word for word,
-    and the installed Python must still be a python file (a Python that is gone stays MISSING)."""
+    and the installed Python must still be a python file (a Python that is gone stays MISSING). 5.0.0 (KI-205): both
+    are compared without their quoting (plain_command), so the old double-quoted form and the single-quoted one of a
+    path with $ are the same command."""
+    installed = plain_command(installed) if isinstance(installed, str) else installed
+    wanted = plain_command(wanted) if isinstance(wanted, str) else wanted
     if installed == wanted:
         return True
     have, want = PY_HEAD.match(str(installed or "")), PY_HEAD.match(str(wanted or ""))
@@ -1376,6 +1462,7 @@ def main():
             data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
             if not isinstance(data, dict):
                 raise ValueError("top level is not an object")
+            data = plain_settings(data)  # 5.0.0 KI-205: compare old and new quoting alike
         except ValueError as e:
             print(f"BAD_JSON    {wt} ({e}) left untouched")
             problems += 1
@@ -1469,8 +1556,9 @@ def main():
             install_permissions(data, perms, ours)
         cld_install(data, cld_want, cld_status, cld_dir, miss)
         path.parent.mkdir(exist_ok=True)
-        load_tool("_common").write_json_atomic(path, data)  # 3.0.0 G1: fsync, unique temp name, temp removed on failure
-        reread = json.loads(path.read_text(encoding="utf-8"))
+        # 3.0.0 G1: fsync, unique temp name, temp removed on failure; 5.0.0 KI-205: the quoting the hook shell reads
+        load_tool("_common").write_json_atomic(path, shell_settings(data))
+        reread = plain_settings(json.loads(path.read_text(encoding="utf-8")))
         again = wanted_missing(reread, window, plugins_off, hooks, want, perms, wt_audit, runtime, ours, extra)
         again += [m for m in cld_missing(reread, cld_want, cld_status, cld_dir) if "another command" not in m]
         if again:

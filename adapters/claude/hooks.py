@@ -46,7 +46,7 @@ instead. Every cld PreToolUse entry of setup_project_settings.py that is there (
 must have matcher * and onFailure block (cld review P2-2); Stop entries get no onFailure (no effect there).
 setup_project_settings.py in report mode then shows MISSING hooks.PostToolUse (it wants the classic entry): that is
 expected after the collapse; this check is the one that counts for the Claude adapter.
-5.0.0 (cld review P2-8): a post hook command that names audit_log.py, inject_scan.py, poll_hint.py or the dispatcher
+5.0.0 (KI-202, P2-8): a post hook command that names audit_log.py, inject_scan.py, poll_hint.py or the dispatcher
 but cannot be read (shlex, POSIX and then Windows rules) or is not a form this file knows is CONFLICT: apply leaves
 that settings file as it is instead of replacing the hook (it was lost before).
 
@@ -61,7 +61,13 @@ check, once (P1-6), because a hook that answers right in a test may still never 
     STALE_GUARD_CHECK); the project's own (no mark) prints KEPT;
   - the post-checkout hook of step 4: missing or pointing at other tools is a FAIL (NO_WT_HOOK / STALE_WT_HOOK); the
     project's own hook or core.hooksPath is a WARN.
-check --live (5.0.0, cld review P1-6 / `--live`): the tests above run each hook's words directly (shlex) and give the
+Quoting (5.0.0, KI-205): a word of a hook command that holds $, ` or a backslash is written in single quotes
+('\\'' for an apostrophe), every other word in double quotes as before (setup_project_settings.shell_command): the
+hook shell (sh; Git Bash on Windows) expands $ and ` inside double quotes, so a project under a folder named `a$b` ran
+its hooks with the wrong path. check compares without the quoting (plain_command), so the old form is no MISSING
+(its OK line says "old quoting"); apply rewrites it in the new form.
+
+check --live (5.0.0, KI-204, P1-6 / `--live`): the tests above run each hook's words directly (shlex) and give the
 spec gate a missing brief. --live also runs every INSTALLED PreToolUse / UserPromptSubmit command of each worktree
 the way Claude Code does: as one string through the shell Claude Code uses for hooks (sh on POSIX, Git Bash on
 Windows), from the worktree, with CLAUDE_PROJECT_DIR set and Claude Code's own JSON on stdin; nothing is swapped. It
@@ -466,7 +472,7 @@ def worktree_hook_text(args):
     line += ["--", *args["passthrough"]] if args.get("passthrough") else []
     return "\n".join([
         "#!/bin/sh",
-        f"{WT_MARK}: written by adapters/claude/hooks.py apply (5.0.0, cld review P2-9).",
+        f"{WT_MARK}: written by adapters/claude/hooks.py apply (5.0.0, KI-203, cld review P2-9).",
         "# git runs it after `git worktree add` (the old HEAD is all zeros): the new worktree gets the Claude Code hooks",
         "# the others have. It never fails the checkout. To stop it, delete this file (hooks.py check then says so).",
         WT_ARGS + json.dumps(args, ensure_ascii=False, sort_keys=True),
@@ -578,7 +584,7 @@ def live(wt, data, shell, danger_mark=None):
 
 
 def same(installed, wanted, setup):
-    """5.0.0 (cld review P2-7): the installed hook command is the wanted one, or differs only in the Python that runs
+    """5.0.0 (KI-201, P2-7): the installed hook command is the wanted one, or differs only in the Python that runs
     it while that Python still exists (setup_project_settings.same_command, base KI-105). Before, a check run by
     another Python (py -3.9, a venv) read every hook as MISSING and apply rewrote them all to that Python."""
     match = getattr(setup, "same_command", None)
@@ -715,6 +721,8 @@ def run(a, passthrough):
     for line in kept:
         print(line)
     trees = [found.root] if a.only_this else list(setup.worktrees(found.root))
+    plain = getattr(setup, "plain_settings", lambda d: d)  # 5.0.0 KI-205: old and new quoting compare alike
+    shellify = getattr(setup, "shell_settings", lambda d: d)  # ... and the file gets the form the hook shell reads
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     count = 0
     for wt in trees:
@@ -723,33 +731,37 @@ def run(a, passthrough):
             continue
         path = wt / REL
         try:
-            data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
-            if not isinstance(data, dict):
+            disk = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+            if not isinstance(disk, dict):
                 raise ValueError("top level is not an object")
         except ValueError as error:
             print(f"BAD_JSON    {wt} ({error}) left untouched")
             count += 1
             continue
+        data = plain(disk)
         if setup.git(["check-ignore", "-q", REL.as_posix()], wt).returncode != 0:
             print(f"NOT_IGNORED {wt} left untouched (bootstrap_repo.py --repo <this worktree> ignores it)")
             count += 1
             continue
         miss = problems(data, adapter, gate_cmd, a.beginner, setup, approval_cmd)
         label = "OK"
-        if miss and a.action == "apply" and miss != [m for m in miss if m.startswith("hook_guard")]:
+        fixable = miss and a.action == "apply" and miss != [m for m in miss if m.startswith("hook_guard")]
+        requote = path.exists() and shellify(data) != disk  # KI-205: written in the old quoting
+        if fixable or a.action == "apply" and requote:
             if path.exists():
                 backup = found.common_dir / "director-settings-backup"
                 backup.mkdir(parents=True, exist_ok=True)
                 tag = hashlib.sha1(str(wt.resolve()).encode("utf-8")).hexdigest()[:8]
                 shutil.copy2(path, backup / f"{wt.name}-{tag}-{stamp}.claude-hooks.settings.local.json")
-            problem = fix(data, adapter, gate_cmd, approval_cmd)
+            problem = fix(data, adapter, gate_cmd, approval_cmd) if fixable else None
             if problem:
                 print(f"CONFLICT    {wt} ({problem}) left untouched")
                 count += 1
                 continue
             path.parent.mkdir(exist_ok=True)
-            common.write_json_atomic(path, data)
-            data = json.loads(path.read_text(encoding="utf-8"))
+            common.write_json_atomic(path, shellify(data))
+            disk = json.loads(path.read_text(encoding="utf-8"))
+            data, requote = plain(disk), False
             miss, label = problems(data, adapter, gate_cmd, a.beginner, setup, approval_cmd), "SET"
         if miss:
             print(f"MISSING     {wt} ({', '.join(miss)})")
@@ -765,7 +777,7 @@ def run(a, passthrough):
         post_cmd = wanted_post(data, adapter)[0]
         if post_cmd:
             tests.append(post_works(installed(data, "PostToolUse", ours, post_cmd), wt))
-        detail = "; ".join(d for _, d in tests)
+        detail = "; ".join(d for _, d in tests) + ("; old quoting, apply rewrites it (KI-205)" if requote else "")
         if all(ok for ok, _ in tests):
             print(f"{label:<11} {wt} ({detail})")
         else:
@@ -777,7 +789,7 @@ def run(a, passthrough):
             if shell is None:
                 warns.append(f"WARN        --live {wt}: {how}, so the hooks were not run the way Claude Code runs them")
                 continue
-            ok, detail = live(wt, data, shell, (getattr(setup, "CLD_HOOKS", {}).get("danger_guard") or (0, None))[1])
+            ok, detail = live(wt, disk, shell, (getattr(setup, "CLD_HOOKS", {}).get("danger_guard") or (0, None))[1])
             print(f"{'LIVE' if ok else 'LIVE_FAIL':<11} {wt} ({how}: {detail})")
             count += 0 if ok else 1
     for line in fails + warns:

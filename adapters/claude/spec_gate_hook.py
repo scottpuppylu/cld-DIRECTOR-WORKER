@@ -628,7 +628,7 @@ def write_reasons(tool, given, cwd, a, rules, common, guard):
 
 
 def this_project(target, repo, director, cwd, common):
-    """5.0.0 (cld review P2-3): True when a file of a git checkout belongs to the project this brief is about: inside
+    """5.0.0 (KI-200, P2-3): True when a file of a git checkout belongs to the project this brief is about: inside
     the checkout that holds DIRECTOR or the call's cwd (a nested repo or submodule there too), in another worktree of
     that repository (same common git folder), or inside any .git folder (config and hooks run programs). A file of
     another repo beside it (a notes repo, a second clone of something else) is not this project's product code: the
