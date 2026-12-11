@@ -133,7 +133,8 @@ def answer(out):
     return {}
 
 
-def chat_approve(brief, tools, words="核准規格", entry=None, event="UserPromptSubmit", hook=None, snapshot_dir=None):
+def chat_approve(brief, tools, words="核准規格", entry=None, event="UserPromptSubmit", hook=None, snapshot_dir=None,
+                 before=()):
     """cld.4: the user types words in the chat. The session transcript (under CLAUDE_CONFIG_DIR/projects) gets the line
     Claude Code writes for a typed prompt (origin human), or entry instead (None-valued keys dropped; forgery tests),
     then approval_hook.py runs as Claude Code runs it. (code, stdout, stderr, transcript)."""
@@ -147,6 +148,8 @@ def chat_approve(brief, tools, words="核准規格", entry=None, event="UserProm
     if entry is not None:
         line = {k: v for k, v in dict(line, **entry).items() if v is not None}
     with transcript.open("a", encoding="utf-8") as handle:
+        for earlier in before:  # 5.0.0 KI-018: other lines of the same session, written first
+            handle.write(json.dumps(dict(earlier, sessionId=session), ensure_ascii=False) + "\n")
         handle.write(json.dumps(line, ensure_ascii=False) + "\n")
     cmd = [hook or HERE / "approval_hook.py", "--tools", tools, "--brief", brief, "--director", pathlib.Path(brief).parent]
     if snapshot_dir:
@@ -1831,13 +1834,16 @@ def test_chat_approval(tmp):
                                "message": {"role": "assistant", "content": [{"type": "text", "text": "核准規格"}]}}),
         ("a message from another session", {"origin": {"kind": "peer"}, "isMeta": True, "promptSource": "system"}),
         ("a scheduled task", {"origin": {"kind": "task-notification"}, "isMeta": True}),
-        ("a line with no origin (sdk / old Claude Code)", {"origin": None}),
+        ("a line with no origin where the host writes origin (KI-018: strict)",
+         {"origin": None, "promptSource": None}),
         ("a compact summary", {"isCompactSummary": True}),
         ("a sidechain (subagent) line", {"isSidechain": True}),
         ("a line the user typed an hour ago", {"timestamp": old}),
     )
+    typed_before = {"type": "user", "uuid": "b0", "timestamp": old, "origin": {"kind": "human"},
+                    "message": {"role": "user", "content": "先看一下"}}
     for label, entry in not_user:
-        code, out, err, _ = chat_approve(brief, tools, entry=entry)
+        code, out, err, _ = chat_approve(brief, tools, entry=entry, before=[typed_before])
         g_code, _, g_err = gate()
         check(f"chat: {label} does not approve", "PENDING" in out and g_code == 2 and "CHAT_APPROVAL_REJECTED" in g_err
               and not snapshot(), f"{out} {g_code} {g_err[-200:]}")
@@ -1866,7 +1872,7 @@ def test_chat_approval(tmp):
     mut = tmp / "chat-mutants"
     for n, (label, swaps, entry) in enumerate((
             ("origin human not checked", [('origin.get("kind") != "human"', 'False'),
-                                          ("if b'\"human\"' not in raw or (", "if (")],
+                                          ("strict = b'\"human\"' in raw", "strict = True")],
              {"origin": {"kind": "peer"}, "isMeta": None}),
             ("tool results not refused", [('            return None\n        if block.get("type") == "text"',
                                            '            continue\n        if block.get("type") == "text"')],
@@ -1996,6 +2002,201 @@ FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py"
                     "hooks.py", "hook_json.py")
 
 
+def test_ki_018_approval_without_origin_kind(tmp):
+    """5.0.0 KI-018 (ZERO_MANUAL_INVENTORY C1): a Claude Code build that writes no `origin` on transcript lines left the
+    user no way to approve (CHAT_APPROVAL_REJECTED every time). Expected values come from the inventory's rule: when no
+    user line of the session transcript carries `origin` at all, the UserPromptSubmit pending record is enough if the
+    transcript line is a plain user message (not meta, sidechain, compact summary or tool result) of the same
+    session, within 180 s, with the same words, not used before; the gate says `CHAT_APPROVAL: DEGRADED
+    reason=no_origin_kind` and the record keeps verified_mode degraded. A transcript where the host does write
+    origin keeps the strict rule (a line without it is refused)."""
+    repo, tools = project(tmp, "ki018")
+    director = repo / "DIRECTOR"
+    brief = director / "BRIEF.md"
+    folder = director / "brief-history"
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    sha = hashlib.sha256(SPEC_OK.encode("utf-8")).hexdigest()
+    record = folder / f"1-{sha}.approval.json"
+    hook = [HERE / "spec_gate_hook.py", "--tools", tools, "--brief", brief, "--director", director]
+
+    def gate(cmd=None):
+        body = {"tool_name": "Write", "tool_input": {"file_path": str(repo / "src" / "a.py")}, "cwd": str(repo)}
+        return run(cmd or hook, json.dumps(body))
+
+    def reset():
+        for path in list(folder.glob("*")) if folder.is_dir() else []:
+            path.unlink()
+
+    def snapshot():
+        return (folder / f"1-{sha}.md").is_file()
+
+    no_origin = {"origin": None, "promptSource": None}
+    old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(
+        timespec="milliseconds").replace("+00:00", "Z")
+    typed_before = {"type": "user", "uuid": "b1", "timestamp": old, "origin": {"kind": "human"},
+                    "message": {"role": "user", "content": "先看一下"}}
+    plain_before = {"type": "user", "uuid": "b2", "timestamp": old, "message": {"role": "user", "content": "先看一下"}}
+    code, out, err, _ = chat_approve(brief, tools, entry=no_origin, before=[plain_before])
+    g_code, g_out, g_err = gate()
+    data = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
+    check("ki018: no origin anywhere in the transcript: 核准規格 typed by the user approves (degraded)",
+          "PENDING" in out and g_code == 0 and snapshot() and data.get("verified") is True,
+          f"{out} {g_code} {g_err[-300:]}")
+    check("ki018: ... the gate says CHAT_APPROVAL: DEGRADED reason=no_origin_kind",
+          "CHAT_APPROVAL: DEGRADED reason=no_origin_kind" in g_out, g_out[-300:])
+    check("ki018: ... and the record keeps verified_mode degraded", data.get("verified_mode") == "degraded", data)
+    code, out, err = run([tools / "spec_gate.py", "check", "--brief", brief])
+    check("ki018: ... spec_gate.py check PASS on that snapshot", code == 0 and "PASS" in out, out + err)
+    reset()
+    refused = (
+        ("the host writes origin on other lines (strict rule stays)", dict(no_origin), [typed_before]),
+        ("a meta line (peer message, task notification) without origin", dict(no_origin, isMeta=True), []),
+        ("a tool result without origin", dict(no_origin, toolUseResult={"stdout": "核准規格"}, message={
+            "role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "核准規格"}]}), []),
+        ("Claude's own text without origin", dict(no_origin, type="assistant", message={
+            "role": "assistant", "content": [{"type": "text", "text": "核准規格"}]}), []),
+        ("a sidechain line without origin", dict(no_origin, isSidechain=True), []),
+        ("a compact summary without origin", dict(no_origin, isCompactSummary=True), []),
+        ("a line from another session without origin", dict(no_origin, sessionId="s-other"), []),
+        ("a line with no session id without origin", dict(no_origin, sessionId=None), []),
+        ("a line typed an hour ago without origin", dict(no_origin, timestamp=old), []))
+    for label, entry, before in refused:
+        code, out, err, _ = chat_approve(brief, tools, entry=entry, before=before)
+        g_code, _, g_err = gate()
+        check(f"ki018: {label} does not approve", "PENDING" in out and g_code == 2
+              and "CHAT_APPROVAL_REJECTED" in g_err and not snapshot(), f"{out} {g_code} {g_err[-200:]}")
+        reset()
+    # mutations: each degraded-mode check is needed (the mutant lets the bad case through)
+    for n, (label, swaps, entry, before) in enumerate((
+            ("degrade although the host writes origin", [("if degraded and not has_origin:", "if degraded:")],
+             dict(no_origin), [typed_before]),
+            ("degrade without the same session", [("if degraded and entry.get(\"sessionId\") != record.get(\"session_id\"):",
+                                                    "if False:")],
+             dict(no_origin, sessionId=None), []))):
+        target = tmp / f"ki018-mutant{n}"
+        path = mutant_file(HERE / "approval_hook.py", swaps, target / "approval_hook.py")
+        if not path:
+            continue
+        for name in ("spec_gate_hook.py", "GATE_RULES.json"):
+            shutil.copy2(HERE / name, target / name)
+        chat_approve(brief, tools, entry=entry, before=before)
+        code, _, err = gate([target / "spec_gate_hook.py", *hook[1:]])
+        check(f"ki018 mutant killed: {label}", code == 0, f"{code} {err[-200:]}")
+        reset()
+
+
+def prelock_gate(tmp, name):
+    """A project whose brief is not approved yet, and a function that runs one call through spec_gate_hook.py."""
+    repo, tools = project(tmp, name)
+    director = repo / "DIRECTOR"
+    hook = [HERE / "spec_gate_hook.py", "--tools", tools, "--brief", director / "BRIEF.md", "--director", director]
+
+    def gate(tool, given=None, cmd=None):
+        body = {"tool_name": tool, "tool_input": given or {}, "cwd": str(repo)}
+        return run(cmd or hook, json.dumps(body))
+    return repo, hook, gate
+
+
+def test_ki_019_artifact_tools_prelock(tmp):
+    """5.0.0 KI-019 (ZERO_MANUAL_INVENTORY C2): before LOCK the gate blocked the PO page tools (publish_version,
+    edit_version, pin_artifact, db_write: block words or no read word) and the sidebar pin, so the director asked the
+    user to pin or publish by hand. Expected values from the inventory: the PO page is the channel to the user, not
+    a product write, so these run before the brief; deleting an artifact, a sidebar group or starting a worker still
+    waits. free_tools keeps the built-in Artifact names and adds ArtifactCheck (the agent tool lists of this host
+    name all four)."""
+    repo, hook, gate = prelock_gate(tmp, "ki019")
+    rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
+    for tool in ("mcp__claude-artifacts__publish_version", "mcp__claude-artifacts__edit_version",
+                 "mcp__claude-artifacts__publish_files", "mcp__claude-artifacts__pin_artifact",
+                 "mcp__claude-artifacts__unpin_artifact", "mcp__claude-artifacts__db_write",
+                 "mcp__claude-artifacts__guide", "mcp__claude-artifacts__get_artifact",
+                 "mcp__claude-artifacts__read_artifact", "mcp__claude-artifacts__list_files",
+                 "mcp__ccd_sidebar__set_pinned", "Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"):
+        code, out, err = gate(tool)
+        check(f"ki019: {tool} runs before the brief", code == 0 and "Traceback" not in err, f"{code} {err[-200:]}")
+    for tool in ("mcp__claude-artifacts__delete_artifact", "mcp__claude-artifacts__delete_asset",
+                 "mcp__ccd_sidebar__delete_group", "mcp__ccd_session__start_session", "mcp__files__write_file",
+                 "mcp__claude-artifacts__publish_version_and_delete"):
+        code, out, err = gate(tool)
+        check(f"ki019: {tool} still waits for the brief", code == 2 and "BLOCKED" in err, f"{code} {err[-200:]}")
+    allow = rules["mcp"]["allow_tools"]
+    check("ki019: no allow_tools name deletes, dispatches or runs code",
+          not [t for t in allow if re.search(r"delete|trash|start_session|execute|run_", t)], allow)
+    # mutation: without the allow_tools entries the PO page tools wait again (the entries are what lets them run)
+    target = tmp / "ki019-mutant"
+    target.mkdir()
+    for name in ("spec_gate_hook.py", "approval_hook.py"):
+        shutil.copy2(HERE / name, target / name)
+    cut = dict(rules, mcp=dict(rules["mcp"], allow_tools=[t for t in allow if "claude-artifacts" not in t]))
+    (target / "GATE_RULES.json").write_text(json.dumps(cut, ensure_ascii=False), encoding="utf-8")
+    code, _, _ = gate("mcp__claude-artifacts__publish_version", cmd=[target / "spec_gate_hook.py", *hook[1:]])
+    check("ki019 mutant killed: without the allow_tools entries publish_version waits", code == 2, code)
+
+
+GIT_READS = (  # 5.0.0 KI-020: read forms that run before the brief (expected values: git's own documentation)
+    "git rev-list --count HEAD", "git cat-file -p HEAD", "git ls-tree -r --name-only HEAD", "git shortlog -sn",
+    "git show-ref --heads", "git for-each-ref --format='%(refname)' refs/heads", "git merge-base HEAD main",
+    "git name-rev HEAD", "git grep -n TODO", "git count-objects -v", "git cherry -v main", "git version",
+    "git --version", "git range-diff main...HEAD", "git verify-commit HEAD",
+    "git tag", "git tag -l 'v*'", "git tag --list", "git tag -n5 -l", "git tag --contains HEAD",
+    "git tag --sort=-creatordate", "git tag -v v1.0",
+    "git remote", "git remote -v", "git remote show origin", "git remote get-url origin",
+    "git config --get user.name", "git config --list", "git config -l --show-origin", "git config user.name",
+    "git config --get-regexp alias", "git config get user.name", "git config list", "git config -f x.cfg --list",
+    "git stash list", "git stash show -p 'stash@{0}'", "git worktree list --porcelain",
+    "git reflog", "git reflog show main", "git reflog -n 5", "git reflog exists HEAD",
+    "git notes", "git notes list", "git notes show HEAD", "git notes --ref review list",
+    "git symbolic-ref HEAD", "git symbolic-ref --short HEAD",
+    "git -C sub tag -l", "git --no-pager config --get core.autocrlf")
+GIT_WRITES = (  # write forms of the same commands still wait
+    "git tag v1.0", "git tag -a v1 -m x", "git tag -d v1", "git tag -f v1", "git tag -s v1", "git tag -am x v1",
+    "git remote add o https://example.invalid/x.git", "git remote remove origin", "git remote set-url origin x",
+    "git remote rename origin o", "git remote prune origin", "git remote update",
+    "git config user.name x", "git config --add core.x y", "git config --unset user.name", "git config set user.name x",
+    "git config unset user.name", "git config --edit", "git config -e", "git config --replace-all a.b c",
+    "git config alias.mk 'switch -c'", "git config --remove-section alias",
+    "git stash", "git stash push", "git stash pop", "git stash drop", "git stash apply", "git stash clear",
+    "git stash branch feat", "git worktree add ../w", "git worktree remove ../w", "git worktree prune",
+    "git reflog expire --all", "git reflog delete HEAD@{1}", "git reflog drop main",
+    "git notes add -m x", "git notes remove HEAD", "git notes --ref review add -m x",
+    "git symbolic-ref HEAD refs/heads/x", "git symbolic-ref -d HEAD", "git grep -Ovim x", "git ls-remote origin",
+    "git rev-list --all > out.txt", "git -c core.pager=x tag -l")
+
+
+def test_ki_020_readonly_git_prelock(tmp):
+    """5.0.0 KI-020 (OMISSIONS C02): before LOCK only ten git commands ran (GATE_RULES.json shell.git), so a director
+    could not even list tags, remotes or the config while planning. Read-only git now runs by meaning: commands that
+    only read are on shell.git; tag, remote, config, stash, worktree, reflog, notes and symbolic-ref run in their read
+    forms only (shell.git_forms: allowed first word, options that write, how many names). Every write form, output to
+    a file and `git -c` still wait. Expected values: git's documentation of each command's read and write forms."""
+    repo, hook, gate = prelock_gate(tmp, "ki020")
+    for command in GIT_READS:
+        code, out, err = gate("Bash", {"command": command})
+        check(f"ki020: `{command}` runs before the brief", code == 0 and "Traceback" not in err, f"{code} {err[-200:]}")
+    for command in GIT_WRITES:
+        code, out, err = gate("Bash", {"command": command})
+        check(f"ki020: `{command}` still waits", code == 2 and "BLOCKED" in err, f"{code} {err[-200:]}")
+    code, _, err = gate("Bash", {"command": "git tag v1.0"})
+    check("ki020: the block names the write form", "git tag" in err, err[-300:])
+    rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
+    forms = rules["shell"].get("git_forms") or {}
+    check("ki020: git_forms says why (purpose, why_not_remind, legal exit) with 3 or more allowed examples",
+          all(forms.get(k) for k in ("purpose", "why_not_remind", "exit"))
+          and len(forms.get("example_allow") or []) >= 3, sorted(forms))
+    for command in forms.get("example_allow") or []:
+        code, _, err = gate("Bash", {"command": command})
+        check(f"ki020: example_allow `{command}` runs", code == 0, f"{code} {err[-200:]}")
+    # mutation: dropping the read-form check lets `git tag v1.0` through (the forms are what keep writes out)
+    target = tmp / "ki020-mutant"
+    path = mutant_file(HERE / "spec_gate_hook.py", [("reason = form_reason(sub, args, form)", "reason = None")],
+                       target / "spec_gate_hook.py")
+    if path:
+        for name in ("approval_hook.py", "GATE_RULES.json"):
+            shutil.copy2(HERE / name, target / name)
+        code, _, _ = gate("Bash", {"command": "git tag v1.0"}, cmd=[path, *hook[1:]])
+        check("ki020 mutant killed: without the read-form check `git tag v1.0` runs", code == 0, code)
+
+
 def test_ki_012_cld_guard_check_no_manual(tmp):
     """5.0.0 KI-012 (registered in tools/REGRESSIONS.json, layer cld): guard_check needs no manual step and no local
     claude CLI: hooks.py apply puts it in place and it takes the test options through to hooks.py check. The checks are
@@ -2110,7 +2311,8 @@ def main():
     try:
         for test in (test_dispatcher, test_gate, test_general_walk, test_hooks, test_beginner_fast_path,
                      test_base_sync, test_cld_wiring, test_review_fixes, test_cld_json, test_round_guard, test_hook_fail_expected,
-                     test_chat_approval, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply):
+                     test_chat_approval, test_ki_018_approval_without_origin_kind, test_ki_019_artifact_tools_prelock,
+                     test_ki_020_readonly_git_prelock, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run

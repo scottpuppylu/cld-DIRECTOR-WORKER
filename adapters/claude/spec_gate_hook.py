@@ -323,11 +323,17 @@ def git_reason(rest, rules, cwd=None, common=None):
     sub, args = rest[i].lower(), rest[i + 1:]
     if sub in ("add", "commit") and common is not None and rules.get("git_commit_allow"):
         return commit_reason(sub, args, base, rules, common)
-    if sub not in shell["git"]:
+    form = (shell.get("git_forms") or {}).get(sub) if sub not in ("about", "purpose", "why_not_remind", "exit",
+                                                                     "example_allow") else None
+    if sub not in shell["git"] and not isinstance(form, dict):
         return f"git {sub} is not on the read-only list"
     bad = first_hit(args, shell["git_blocked_options"])
     if bad:
         return f"git {sub} {bad.split('=', 1)[0]}"
+    if isinstance(form, dict):
+        reason = form_reason(sub, args, form)
+        if reason:
+            return reason
     if sub == "branch":
         listing = any(a in ("-l", "--list") for a in args)
         j = 0
@@ -341,6 +347,35 @@ def git_reason(rest, rules, cwd=None, common=None):
             if not args[j].startswith("-") and not listing:
                 return "git branch <name> makes a branch"
             j += 1
+    return None
+
+
+def form_reason(sub, args, form):
+    """5.0.0 KI-020: why a git command that can both read and write is in a write form (GATE_RULES shell.git_forms),
+    or None for a read form. Names are the words that are not options, without the values of form["values"]."""
+    bad = first_hit(args, form.get("blocked") or [])
+    if bad:
+        return f"git {sub} {bad.split('=', 1)[0]} writes"
+    names, j, values = [], 0, form.get("values") or []
+    while j < len(args):
+        word = args[j]
+        if word == "--":
+            names += args[j + 1:]
+            break
+        if word.startswith("-") and len(word) > 1:
+            j += 2 if word in values else 1
+            continue
+        names.append(word)
+        j += 1
+    first = names[0].lower() if names else ""
+    read = first_hit(args, form.get("read_options") or []) or (names and first in (form.get("read_first") or []))
+    if first and first in (form.get("blocked_first") or []):
+        return f"git {sub} {first} writes"
+    if "first" in form and first not in form["first"]:
+        allowed = ", ".join(f or "(none)" for f in form["first"])
+        return f"git {sub} {first or '(no name)'}: before the brief only {allowed}"
+    if "max_names" in form and len(names) > form["max_names"] and not read:
+        return f"git {sub} {' '.join(names[:2])}: a write form (a read needs {', '.join(form.get('read_options') or [])})"
     return None
 
 
@@ -572,6 +607,9 @@ def gate(call, argv):
         approval = load(HERE / "approval_hook.py", "dw_cld_approval")  # cld.4: only the user's chat line approves
         ok, more = approval.settle(spec, common, a.brief, folder, status)
         if ok:
+            for line in more:  # 5.0.0 KI-018: say so when the approval took the degraded path
+                if line.startswith("CHAT_APPROVAL: DEGRADED"):
+                    print(line)
             return 0
         status, lines = "FAIL", [*lines, *more]
     return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*lines[:6],

@@ -35,7 +35,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 - Claude Code ≥2.1.295：hook 項目的 `"onFailure": "block"` 從這一版起才有作用。更舊的版本 hook 壞掉時呼叫會照常執行。
 - `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
-- 對話裡核准規格（4.0.1+cld.4）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息要有 `origin.kind: "human"`。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。沒有這個欄位的版本，核准一律對不上（`CHAT_APPROVAL_REJECTED`），不會誤放。
+- 對話裡核准規格（4.0.1+cld.4）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息要有 `origin.kind: "human"`。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面第 2 步），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
 
 ## R6 規格閘門：是護欄，不是安全邊界
 
@@ -47,6 +47,8 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 - 不寫檔、不開工人的內建工具（`GATE_RULES.json` 的 `free_tools`）。
 - shell：整行每個指令都在唯讀清單上，而且沒有輸出到檔案。`bash -c`、`sh -c`、`cmd /c`、`powershell -Command`、`pwsh -c`、`eval`、`env` 這類包裝會拆開，裡面的每個指令照同一份清單檢查，包裝裡的字串也照同一套查輸出到檔案（`>`、`>>`、`tee`、`Out-File`、`Set-Content`…）；導到 `/dev/null`、`$null` 和 `2>&1` 不算，此外包裝字串裡只要還有 `>` 就擋（`bash -c 'echo "a > b"'` 也會擋，寧可多擋）。拆不開的整行擋下。清單上的指令，會寫檔或執行別的程式的選項照名字擋（`find -exec`、`rg --pre`、`rg --hostname-bin`、`date -s`、`git log --output`…）：`--長選項` 的任何前綴也算（`--snap`＝`--snapshot`，argparse 和 git 都吃前綴），單字母選項黏著值或和別的字母併在一起也算（`-ofile`、`-us`）。`cd` 之後，同一行的相對路徑 DW 工具和 `git add`／`commit` 一律等規格（hook 不追 `cd` 到哪裡）。
 - MCP：工具名是讀的字（search、fetch、read、get、list…），而且沒有寫的字。
+- PO 頁和側欄置頂（5.0.0，KI-019）：PO 頁是和使用者溝通的管道，不是產品寫入，所以 `mcp__claude-artifacts__` 的 `publish_version`、`edit_version`、`publish_files`、`pin_artifact`、`unpin_artifact`、`db_write`、`guide` 和 `mcp__ccd_sidebar__set_pinned` 照全名放行（`mcp.allow_tools`），代理自己發布、更新、置頂，不用請使用者動手。`delete_artifact`、側欄的刪除、開工人照舊等規格。內建的 `Artifact`、`ArtifactComments`、`ArtifactData`、`ArtifactCheck` 在 `free_tools`。
+- 唯讀 git（5.0.0，KI-020）：只讀的指令（`status`、`log`、`diff`、`show`、`rev-list`、`cat-file`、`ls-tree`、`grep`、`shortlog`、`for-each-ref`、`merge-base`…）直接放行；`tag`、`remote`、`config`、`stash`、`worktree`、`reflog`、`notes`、`symbolic-ref` 只放行讀的寫法（`git tag -l`、`git remote -v`、`git config --get`、`git stash list`、`git worktree list`、`git reflog`、`git notes list`、`git symbolic-ref HEAD`），寫的寫法照舊等規格（`GATE_RULES.json` 的 `shell.git_forms`，裡面寫了目的、為什麼不只提醒、放行的例子和合法出口）。`git -c`、輸出到檔案和 `--output` 照舊擋。
 - 寫：只有 `DIRECTOR/` 的狀態檔和 BOOTSTRAP 第 3 步列的檔（`director_allow`：`DIRECTOR_OPERATING_RULES.md`、`ACTIVE_WORKSTREAMS.md`、`RISK_REGISTER.md`、`director_work.json` 等，照全名比對，不用萬用字元）、checkout 最上層的 `CLAUDE.md`、`CLAUDE.local.md` 和 `.gitignore`（照全名比對），以及不在任何 git checkout 裡的檔。
 - 一般模式建置要跑的（BOOTSTRAP 第 3、4、7、11 步）：`bootstrap_repo.py`（`--add` 只能是 `CLAUDE.local.md`）、`setup_project_settings.py` 的報告模式（`--apply` 等規格）、`git check-ignore`，和第 4.3 步的本機 commit：`git add -- CLAUDE.md`、`git [-c user.name=… -c user.email=…] commit -m 訊息 [-q] [--] CLAUDE.md`（`git_commit_allow`）。commit 一定要寫檔名，只能是最上層的 `CLAUDE.md`；有檔名時 git 只 commit 那個檔，暫存區裡別的改動不會被帶進去。其他 `git -c` 設定和 commit 選項一律等規格。
 
@@ -56,6 +58,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 
 1. `approval_hook.py`（UserPromptSubmit，Claude Code 把使用者送出的那句話交給它）：那句話是核准句、初衷卡內容檢查通過、版次相符，就在快照資料夾寫一筆待確認紀錄 `<版次>-<sha256>.approval.json`（原話和它的 sha256、時間、session、對話紀錄路徑、初衷卡的 sha256 和版次），印 `CLD_SPEC_APPROVAL: PENDING`。它不寫快照，也不擋使用者的訊息。初衷卡還不能核准時印 `CLD_SPEC_APPROVAL: NOT_RECORDED` 和原因，代理補好後再請使用者打一次。
 2. 規格閘門在下一個要等規格的動作核對：紀錄指的對話紀錄要在 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/` 底下，裡面要有一則使用者打的訊息（`type: user`、`origin.kind: human`，不是 meta、不是子代理、不是壓縮摘要、不含工具結果），文字和原話一樣，時間差 180 秒內，而且沒被別的紀錄用過。核對通過，閘門才寫快照（`spec_gate.check approve`）並把紀錄標成已核對。
+   降級核對（5.0.0，KI-018）：Claude Code 不寫 `origin` 的版本（整份對話紀錄裡沒有一則使用者訊息有這個欄位），改認 UserPromptSubmit 寫的待確認紀錄（只有使用者送出的訊息才會觸發這個 hook）：對話紀錄裡那一則仍要是 `type: user`、不是 meta、不是子代理、不是壓縮摘要、不含工具結果，而且一定要和紀錄同一個 session id（缺 session id 也不算）、180 秒內、文字相同、沒被用過。通過時閘門印 `CHAT_APPROVAL: DEGRADED reason=no_origin_kind`，紀錄寫 `verified_mode: degraded`（嚴格核對是 `origin`）。由 `test_ki_018_approval_without_origin_kind` 驗。
 
 別的 session 傳來的訊息、排程工作、工具輸出、檔案內容、代理自己的回覆都沒有 `origin.kind: human`，所以不算核准；`selftest_claude.py` 的 `test_chat_approval` 逐一驗過，也驗了代理自己寫一份假紀錄會被拒。只有快照、沒有核對過的紀錄（例如有人自己跑了 `spec_gate.py approve`），閘門也不放行（`NO_CHAT_APPROVAL`），請使用者在對話裡打一次「核准規格」就補上。基板的 `gate_check.py` 只看快照，不看這份紀錄。
 
@@ -81,6 +84,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 14. 對話裡核准（4.0.1+cld.4）防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息再配一份紀錄。閘門的 Write／Edit 擋得住，shell 擋不住。
 15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序沒有實測；紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好。
 16. 同一句話不能核准兩份規格（用 `uuid` 記），但同一份規格裡，使用者打的任何一句完全相符的核准句都算，不管當時代理有沒有請他打。
+17. 降級核對（KI-018）比嚴格核對弱：在不寫 `origin` 的版本，別的來源送進來、又沒標 `isMeta` 的使用者訊息分不出來。補強的是待確認紀錄本身（只有 UserPromptSubmit 會寫，閘門擋代理寫快照資料夾）和「同一個 session」。
 
 ## `hooks.py check` 的結果
 

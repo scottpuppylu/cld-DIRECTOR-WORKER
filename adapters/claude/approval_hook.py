@@ -21,6 +21,13 @@ Only the user's own words count. The flow has two halves, so that nothing Claude
      not a sidechain, no tool result, text equal to the prompt, time within WINDOW seconds of recorded_at, and not
      used by another verified record. Only then does the gate write the snapshot (spec_gate.check approve) and mark
      the record verified.
+     5.0.0 KI-018: a Claude Code build that writes no `origin` on any user line of that transcript (the field is
+     seen in claude-desktop 2.1.309-2.1.334; other builds are not verified) would leave the user no way to approve.
+     There the record is accepted on the rest of the rules (this hook's pending record is the host's own evidence:
+     UserPromptSubmit runs only for a prompt the user sends): a plain user line (not meta, sidechain, compact summary
+     or tool result), the SAME session id, within WINDOW, the same words, not used before. The gate then prints
+     `CHAT_APPROVAL: DEGRADED reason=no_origin_kind` and the record keeps verified_mode degraded. As soon as any
+     user line of the transcript carries `origin`, the strict rule holds (a line without it is refused).
 Claude cannot run this hook from a shell (always blocked), cannot Write / Edit the snapshot folder or the
 transcripts (always blocked), and before the brief passes cannot write files from a shell at all.
 Standard library only.
@@ -118,12 +125,16 @@ def texts(content):
     return [p.strip() for p in parts] + (["".join(parts).strip(), "\n".join(parts).strip()] if parts else [])
 
 
-def human_line(entry, prompt):
-    """True when one transcript entry is the user's own message with this text."""
+def human_line(entry, prompt, degraded=False):
+    """True when one transcript entry is the user's own message with this text. degraded (KI-018): the entry has no
+    `origin` key at all and passes on the other checks (the caller makes sure no line of the transcript has one)."""
     if not isinstance(entry, dict) or entry.get("type") != "user":
         return False
     origin = entry.get("origin")
-    if not isinstance(origin, dict) or origin.get("kind") != "human":
+    if degraded:
+        if "origin" in entry:
+            return False
+    elif not isinstance(origin, dict) or origin.get("kind") != "human":
         return False
     if any(entry.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary", "toolUseResult")):
         return False
@@ -170,31 +181,54 @@ def verify(record, path, sha, rev):
     used = used_entries(pathlib.Path(path).parent, pathlib.Path(path).name)
     needle = json.dumps(prompt.strip(), ensure_ascii=False)[1:-1].encode("utf-8")
     ascii_needle = json.dumps(prompt.strip())[1:-1].encode("utf-8")
+    has_origin, fallback = False, None
     with open(real, "rb") as handle:
         for raw in handle:
-            if b'"human"' not in raw or (needle not in raw and ascii_needle not in raw):
+            if b'"origin":' in raw and not has_origin:  # KI-018: does this host write origin on user lines?
+                try:
+                    line = json.loads(raw.decode("utf-8", errors="replace"))
+                except ValueError:
+                    line = None
+                has_origin = isinstance(line, dict) and line.get("type") == "user" and "origin" in line
+            if needle not in raw and ascii_needle not in raw:
                 continue
+            strict = b'"human"' in raw
             try:
                 entry = json.loads(raw.decode("utf-8", errors="replace"))
             except ValueError:
                 continue
-            if not human_line(entry, prompt):
+            degraded = not (strict and human_line(entry, prompt))
+            if degraded and not human_line(entry, prompt, degraded=True):
                 continue
             when = stamp(entry.get("timestamp"))
             if when is None or abs((when - at).total_seconds()) > WINDOW:
                 continue
             if record.get("session_id") and entry.get("sessionId") not in (None, record.get("session_id")):
                 continue
+            if degraded and entry.get("sessionId") != record.get("session_id"):
+                continue  # KI-018: the degraded path needs the same session on both sides, never a missing one
             if entry.get("uuid") and entry["uuid"] in used:
                 continue
-            return entry, None
+            if not degraded:
+                return entry, None
+            fallback = fallback or entry
+    if degraded_ok(fallback, has_origin):
+        return dict(fallback, dw_mode="degraded"), None
     return None, ("the transcript has no message the user typed with these words at that time "
                   "(origin human, not a tool result, not from another session or a scheduled task)")
 
 
+def degraded_ok(entry, has_origin):
+    """KI-018: a line without origin counts only where no user line of the transcript has origin."""
+    degraded = entry is not None
+    if degraded and not has_origin:
+        return True
+    return False
+
+
 def mark_verified(common, path, record, entry):
     record = dict(record, verified=True, entry_uuid=entry.get("uuid"), entry_timestamp=entry.get("timestamp"),
-                  verified_at=now().isoformat(timespec="seconds"))
+                  verified_at=now().isoformat(timespec="seconds"), verified_mode=entry.get("dw_mode") or "origin")
     write_record(common, path, record)
 
 
@@ -221,7 +255,12 @@ def settle(spec, common, brief, folder, status):
         if status != "PASS":
             return False, lines
     mark_verified(common, path, record, entry)
-    return True, [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
+    lines = [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
+    if entry.get("dw_mode") == "degraded":
+        lines.append("CHAT_APPROVAL: DEGRADED reason=no_origin_kind (this Claude Code writes no origin on transcript "
+                     "lines; approved on the UserPromptSubmit record: same session, same words, within "
+                     f"{WINDOW} s)")
+    return True, lines
 
 
 def base_fields(spec, text):

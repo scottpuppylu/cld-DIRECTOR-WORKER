@@ -1204,6 +1204,30 @@
       "ki": "KI-074",
       "added": "5.0.0",
       "expect": "docs/15 copier evaluation + tracking line; docs/06b row points to it"
+    },
+    {
+      "name": "test_ki_018_approval_without_origin_kind",
+      "ki": "KI-018",
+      "added": "5.0.0",
+      "expect": "ZERO_MANUAL_INVENTORY C1 rule: no origin on any user line of the transcript -> the UserPromptSubmit pending record plus a plain user line of the same session, within 180 s, same words, unused uuid approves (DEGRADED); a transcript that has origin keeps the strict rule",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_019_artifact_tools_prelock",
+      "ki": "KI-019",
+      "added": "5.0.0",
+      "expect": "ZERO_MANUAL_INVENTORY C2: PO page tools (claude-artifacts publish/edit/pin/db_write, sidebar set_pinned) and the built-in Artifact tools run before LOCK; delete_artifact, sidebar delete, start_session still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_020_readonly_git_prelock",
+      "ki": "KI-020",
+      "added": "5.0.0",
+      "expect": "git documentation of each command's read and write forms: read-only git (rev-list, cat-file, grep, tag -l, remote -v, config --get, stash list, reflog, ...) runs before LOCK; write forms, -c and output to a file still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }
