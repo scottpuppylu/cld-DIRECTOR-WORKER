@@ -25,10 +25,11 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 
 第 4 行（`--beginner`）自己會加 `--danger-guard`：核准規格後，`git push --force`、`git reset --hard`、`rm -rf` 這類 D01～D06 危險指令照樣擋。
 
-這些都由代理自己跑，不用使用者開終端機。`hooks.py apply` 另外做兩件事（4.0.1+cld.4）：
+這些都由代理自己跑，不用使用者開終端機。`hooks.py apply` 另外做三件事（4.0.1+cld.4；第 3 件 5.0.0）：
 
 - 把 BOOTSTRAP 第 11 步的 `guard_check.py` 放進 `<專案>/DIRECTOR/tools/`，並在 `<D>/adapters/claude/guard_check.json` 記下 repo 和模式。專案自己寫的 `guard_check.py`（第 2 行沒有 `# dw-cld-guard-check` 標記）不換掉，印 `KEPT`。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放這個檔的是受信任的安裝工具，和 `install.py` 一樣。
 - 在 UserPromptSubmit 裝 `approval_hook.py`，使用者在對話裡打「核准規格」就能核准規格（見下面 R6 一節）。
+- 寫 git 的 `post-checkout` hook（`<git 共用資料夾>/hooks/post-checkout`，標記 `dw-cld-worktree-hooks`，5.0.0 P2-9）：之後才開的 worktree（`worktree.py open`、Claude Code 自己開的、直接打 `git worktree add`）一開好，git 就照同樣的 `--tools`／`--brief`／`--beginner`／`--` 選項替它跑 `hooks.py apply`，新 worktree 一樣有閘門。這個 hook 永遠不讓 checkout 失敗。專案自己的 `post-checkout`（沒有標記）不換掉，設了 `core.hooksPath` 也不寫，兩種都印 WARN：開完 worktree 要再跑一次 `hooks.py apply`。
 
 ## 需要的版本
 
@@ -48,8 +49,8 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 - shell：整行每個指令都在唯讀清單上，而且沒有輸出到檔案。`bash -c`、`sh -c`、`cmd /c`、`powershell -Command`、`pwsh -c`、`eval`、`env` 這類包裝會拆開，裡面的每個指令照同一份清單檢查，包裝裡的字串也照同一套查輸出到檔案（`>`、`>>`、`tee`、`Out-File`、`Set-Content`…）；導到 `/dev/null`、`$null` 和 `2>&1` 不算，此外包裝字串裡只要還有 `>` 就擋（`bash -c 'echo "a > b"'` 也會擋，寧可多擋）。拆不開的整行擋下。清單上的指令，會寫檔或執行別的程式的選項照名字擋（`find -exec`、`rg --pre`、`rg --hostname-bin`、`date -s`、`git log --output`…）：`--長選項` 的任何前綴也算（`--snap`＝`--snapshot`，argparse 和 git 都吃前綴），單字母選項黏著值或和別的字母併在一起也算（`-ofile`、`-us`）。`cd` 之後，同一行的相對路徑 DW 工具和 `git add`／`commit` 一律等規格（hook 不追 `cd` 到哪裡）。
 - MCP：工具名是讀的字（search、fetch、read、get、list…），而且沒有寫的字。
 - PO 頁和側欄置頂（5.0.0，KI-019）：PO 頁是和使用者溝通的管道，不是產品寫入，所以 `mcp__claude-artifacts__` 的 `publish_version`、`edit_version`、`publish_files`、`pin_artifact`、`unpin_artifact`、`db_write`、`guide` 和 `mcp__ccd_sidebar__set_pinned` 照全名放行（`mcp.allow_tools`），代理自己發布、更新、置頂，不用請使用者動手。`delete_artifact`、側欄的刪除、開工人照舊等規格。內建的 `Artifact`、`ArtifactComments`、`ArtifactData`、`ArtifactCheck` 在 `free_tools`。
-- 唯讀 git（5.0.0，KI-020）：只讀的指令（`status`、`log`、`diff`、`show`、`rev-list`、`cat-file`、`ls-tree`、`grep`、`shortlog`、`for-each-ref`、`merge-base`…）直接放行；`tag`、`remote`、`config`、`stash`、`worktree`、`reflog`、`notes`、`symbolic-ref` 只放行讀的寫法（`git tag -l`、`git remote -v`、`git config --get`、`git stash list`、`git worktree list`、`git reflog`、`git notes list`、`git symbolic-ref HEAD`），寫的寫法照舊等規格（`GATE_RULES.json` 的 `shell.git_forms`，裡面寫了目的、為什麼不只提醒、放行的例子和合法出口）。`git -c`、輸出到檔案和 `--output` 照舊擋。
-- 寫：只有 `DIRECTOR/` 的狀態檔和 BOOTSTRAP 第 3 步列的檔（`director_allow`：`DIRECTOR_OPERATING_RULES.md`、`ACTIVE_WORKSTREAMS.md`、`RISK_REGISTER.md`、`director_work.json` 等；`*` 不跨資料夾、`**` 才跨，和基板 hook_guard 同一套規則（5.0.0 KI-078）；總監的審查檔 `reviews/**` 也能寫（KI-077））、checkout 最上層的 `CLAUDE.md`、`CLAUDE.local.md` 和 `.gitignore`（照全名比對），以及不在任何 git checkout 裡的檔。
+- 唯讀 git（5.0.0，KI-020）：reflog 名稱 `stash@{0}`、`HEAD@{1}`、`HEAD@{2.days.ago}` 當成一個字讀（bash、PowerShell、cmd 都一樣），所以 `git show stash@{0}`、`git stash show -p stash@{1}`、`git diff stash@{0}^ stash@{0}` 直接放行；大括號裡有別的東西（`$`、空白、逗號、`..`）照舊拆開，寧可多擋。只讀的指令（`status`、`log`、`diff`、`show`、`rev-list`、`cat-file`、`ls-tree`、`grep`、`shortlog`、`for-each-ref`、`merge-base`…）直接放行；`tag`、`remote`、`config`、`stash`、`worktree`、`reflog`、`notes`、`symbolic-ref` 只放行讀的寫法（`git tag -l`、`git remote -v`、`git config --get`、`git stash list`、`git worktree list`、`git reflog`、`git notes list`、`git symbolic-ref HEAD`），寫的寫法照舊等規格（`GATE_RULES.json` 的 `shell.git_forms`，裡面寫了目的、為什麼不只提醒、放行的例子和合法出口）。`git -c`、輸出到檔案和 `--output` 照舊擋。
+- 寫：只有 `DIRECTOR/` 的狀態檔和 BOOTSTRAP 第 3 步列的檔（`director_allow`：`DIRECTOR_OPERATING_RULES.md`、`ACTIVE_WORKSTREAMS.md`、`RISK_REGISTER.md`、`director_work.json` 等；`*` 不跨資料夾、`**` 才跨，和基板 hook_guard 同一套規則（5.0.0 KI-078）；總監的審查檔 `reviews/**` 也能寫（KI-077））、checkout 最上層的 `CLAUDE.md`、`CLAUDE.local.md` 和 `.gitignore`（照全名比對），以及不屬於這個專案的檔：不在任何 git checkout 裡的檔，和別的 repo 的檔（5.0.0 P2-3）。「這個專案」是放 `DIRECTOR/` 的 checkout 和呼叫的 cwd 所在的 checkout（裡面的巢狀 repo、submodule 也算）、同一個 repo 的其他 worktree；任何 `.git` 資料夾裡的檔照舊等規格。
 - 一般模式建置要跑的（BOOTSTRAP 第 3、4、7、11 步）：`bootstrap_repo.py`（`--add` 只能是 `CLAUDE.local.md`）、`setup_project_settings.py` 的報告模式（`--apply` 等規格）、`git check-ignore`，和第 4.3 步的本機 commit：`git add -- CLAUDE.md`、`git [-c user.name=… -c user.email=…] commit -m 訊息 [-q] [--] CLAUDE.md`（`git_commit_allow`）。commit 一定要寫檔名，只能是最上層的 `CLAUDE.md`；有檔名時 git 只 commit 那個檔，暫存區裡別的改動不會被帶進去。其他 `git -c` 設定和 commit 選項一律等規格。
 
 規格通過後只剩這些照擋（5.0.0 KI-114 改清楚）：從 shell 跑 `spec_gate.py approve`（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`）、`gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）和 `approval_hook.py`（執行程式寫成變數，例如 `$PY spec_gate.py approve`，或包在 PowerShell `-EncodedCommand` 裡，一樣算，5.0.0）；刪 session（`delete_session` 這類 MCP 工具，或用 rm／del／Remove-Item 刪對話紀錄資料夾裡的東西，5.0.0 KI-166，`GATE_RULES.json` 的 `session_delete`；改用封存）；用 Write／Edit 寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`）。規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣（「已知的繞過方式」第 1 點）。由 `test_ki_114_after_lock_scope` 驗。
@@ -77,7 +78,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 7. 使用者自己裝的其他 hook 可以改寫或放行呼叫。
 8. MCP 的讀寫是看工具名的字猜的，名字騙得過就過得去。
 9. `DIRECTOR/director_work.json` 在規格通過前可以寫（BOOTSTRAP 第 3、7 步）。R6 不讀它，但 `setup_project_settings.py --apply` 會照它寫 hook 設定；`--apply` 本身要等規格，規格通過後才會照它寫。
-10. 不在任何 git checkout 裡的檔可以寫，所以可以在 checkout 外自己做一個 repo，在它的 `.git/config` 放 `core.fsmonitor`、`core.pager` 這類會跑程式的設定，再用 `git -C <那個資料夾> status` 跑起來。hook 只擋命令列上的 `git -c`，不讀 repo 自己的設定。
+10. 不在任何 git checkout 裡的檔、別的 repo 的檔（5.0.0 P2-3）可以寫（`.git` 資料夾裡的除外），所以可以在 checkout 外自己做一個 repo，在它的 `.git/config` 放 `core.fsmonitor`、`core.pager` 這類會跑程式的設定，再用 `git -C <那個資料夾> status` 跑起來。hook 只擋命令列上的 `git -c`，不讀 repo 自己的設定。
 11. 規格通過前放行的 `git add`／`git commit CLAUDE.md` 會照常跑 repo 自己的 git hook（`pre-commit`、`commit-msg`）和設定的 filter；那些是 repo 原本就有的，hook 不檢查。
 12. 包裝字串的 `>` 檢查是粗略的：看不懂的寫法（例如用變數組出 `>`、`printf` 產生的命令再交給 `bash`）一樣抓不到；包裝裡字串含 `>` 的唯讀命令則會被誤擋。
 13. BOOTSTRAP 第 11 步的 `DIRECTOR/tools/guard_check.py`：4.0.1+cld.4 起由 `hooks.py apply` 放進去（見「安裝」），不用使用者自己放；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
@@ -95,14 +96,14 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 | 項目 | 現在 | 為什麼 | 碰到時怎麼辦 |
 |---|---|---|---|
 | `SendMessage` 派工 | 照舊放行 | 它是對已經在跑的工作者說話；要擋就得先定「哪些訊息算派工」，否則一般回報也會被擋 | 開新工作者（`Agent`、`start_session`）照舊等規格；要管已在跑的工作者，看它自己的 session 有沒有裝閘門 |
-| P2-3 別的 repo 擋、repo 外放 | 照舊 | 規格通過前寫別的 repo 的產品碼擋下比較安全；不在任何 git checkout 裡的檔放行（第 10 點） | 筆記寫進 `DIRECTOR/` 的狀態檔或 checkout 外的資料夾；使用者層的 `.claude/settings*.json` 現在一律擋（self） |
+| P2-3 別的 repo 擋、repo 外放 | 已修（5.0.0） | 規格只管這個專案；別的 repo 的檔不是這個專案的產品碼，擋了是誤擋。這個專案的 checkout（放 `DIRECTOR/` 的、cwd 所在的、巢狀 repo）、同 repo 的其他 worktree、任何 `.git` 資料夾照舊等規格 | 寫別的 repo 直接寫；要寫這個專案的產品碼先核准規格。由 `test_ki_cld_p2_3_other_repo_write` 驗 |
 | P2-5 `\\?\` 長路徑前綴 | 已修 | 閘門先用基板的 `hook_guard.plain` 拿掉前綴和串流名稱，再比對；指不到磁碟或網路分享的裝置路徑擋下 | — |
-| P2-7 命令綁 `sys.executable` | 照舊 | 改比對方式要連帶改 doctor 的找法 | 換了 Python，`hooks.py check` 報 MISSING；用同一支 Python 再跑一次 `hooks.py apply` |
-| P2-8 shlex 讀不懂的使用者 hook | 照舊 | 讀不懂時當成不是 cld 的；`apply` 會先備份 | `hooks.py apply` 前已備份到 `.git/director-settings-backup`；改成 shlex 讀得懂的寫法再跑一次 |
-| P2-9 新開的 worktree 沒有 hook | 部分修好 | `hooks.py apply`／`check` 會處理那時所有的 worktree（`git worktree list`）；之後才開的不會自動有 | 開完 worktree 再跑一次 `hooks.py apply`；`hooks.py check` 會對沒裝的 worktree 報 MISSING |
+| P2-7 命令綁 `sys.executable` | 已修（5.0.0） | 比對改用基板的 `same_command`（KI-105）：只差 Python、那支 Python 還在就算同一個，check 不再報 MISSING，apply 不再全部改寫 | 那支 Python 被刪了才報 MISSING：用現在的 Python 再跑一次 `hooks.py apply`。由 `test_ki_cld_p2_7_other_python` 驗 |
+| P2-8 shlex 讀不懂的使用者 hook | 已修（5.0.0） | 先照 POSIX、再照 Windows 規則讀（反斜線結尾的路徑讀得懂）；還是讀不懂就報 CONFLICT、不動那個設定檔，不再當成空的換掉 | 照 CONFLICT 那行說的改好引號，或自己搬到 dispatcher，再跑 `hooks.py apply`。由 `test_ki_cld_p2_8_unreadable_post_hook` 驗 |
+| P2-9 新開的 worktree 沒有 hook | 已修（5.0.0） | KI-094 只改了 worktree 的預設位置。現在 `hooks.py apply` 寫 git 的 `post-checkout` hook，新 worktree 一開好就自動跑 `hooks.py apply` | 專案自己有 `post-checkout` 或設了 `core.hooksPath` 時印 WARN：開完 worktree 再跑一次 `hooks.py apply`。由 `test_ki_cld_p2_9_new_worktree_hooks` 驗 |
 | P2-11 inject matcher 比對方式 | 已修 | 官方：matcher 含字母、數字、`_`、`-`、逗號、豎線、空格以外的字就當 JavaScript 正規表示式，不錨定（https://code.claude.com/docs/en/hooks ）；`post_tool_hook.py` 改用 `search`，和 Claude Code 一樣 | 使用者自訂的 inject matcher 仍會被 `hooks.py apply` 換回 cld 的 |
 | P2-13 base_sync 沒釘基板 commit | 已修（KI-098） | `BASE_SYNC.json` 記 `base_commit`，`base_sync_check` 比那個 commit 的內容 | — |
-| `--live` 探測 | 沒做 | 要開真的 Claude Code session（登入、額度），CI 跑不了；這條線不准用 `claude -p` | `hooks.py check` 只查設定和檔案；真實 session 的證據見 `docs/11_claude_desktop.md`（2026-11-04 bypassPermissions 的 worker 照樣被擋 `git push`、`git clean -fd`） |
+| `--live` 探測 | 已修（5.0.0，不用 `claude -p`） | `hooks.py check --live` 把裝好的命令原封不動交給 Claude Code 跑 hook 用的 shell，送 Claude Code 自己的 JSON，看擋不擋；不開 Claude Code session（不登入、不花額度，這條線不准用 `claude -p`） | `LIVE_FAIL` 就照那行修命令再 apply；Claude Code 真的會叫 hook 的證據仍是真實 session（`docs/11_claude_desktop.md`，2026-11-04 bypassPermissions 的 worker 照樣被擋 `git push`、`git clean -fd`）。由 `test_ki_cld_live_shell_probe` 驗 |
 
 ## `hooks.py check` 的結果
 
@@ -110,7 +111,11 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 
 - FAIL：確定沒裝好或不會跑。例如缺 hook 項目（包括 UserPromptSubmit 的 `approval_hook.py`）、沒有 `onFailure: block`、部署的副本和來源不同（`STALE_COPY`／`NO_COPY`）、`DIRECTOR/tools/guard_check.py` 不在或是舊版（`NO_GUARD_CHECK`／`STALE_GUARD_CHECK`，專案自己的不算）、`disableAllHooks`、Claude Code 太舊（`OLD_CLAUDE`）。
 - WARN：看不出來，所以不給 PASS。例如查不到 Claude Code 版本、沒裝 `DIRECTOR/tools/doctor.py`、從部署的那份 `hooks.py` 跑（沒有來源可比）、2.1.314 以前的 Monitor。
-- `hooks.py check` 只查設定和檔案，不實際叫 Claude Code 跑一次 hook。
+- `hooks.py check` 測 hook 時把命令拆成字直接跑，規格換成一份不存在的（才看得出擋不擋）。
+- `hooks.py check --live`（5.0.0）：再把每個 worktree **裝好的** PreToolUse、UserPromptSubmit 命令原封不動，照 Claude Code 跑 hook 的方式交給 shell（POSIX 用 sh，Windows 用 Git Bash），在 worktree 裡跑、設好 `CLAUDE_PROJECT_DIR`、stdin 給 Claude Code 自己的 JSON。送四筆：Write `.claude/settings.local.json`（規格通過後也擋）、Read（放行）、一句普通的話（核准 hook 不回話）、有 `--danger-guard` 時 `git reset --hard`（擋）。拆字跑沒事、交給 shell 就壞的命令（引號、`%VAR%`、路徑裡的 `$` 或反斜線）報 `LIVE_FAIL`；找不到那個 shell 報 WARN。它不是 Claude Code session（不登入、不叫模型、不用 `claude -p`）：Claude Code 真的會叫這些 hook，靠上面的版本和 `disableAllHooks` 檢查，加上真實 session 的測試。
+- `NO_WT_HOOK`／`STALE_WT_HOOK`（5.0.0 P2-9）：`post-checkout` 不在，或指向別的 tools、已經不在的 `hooks.py`，是 FAIL；專案自己的 `post-checkout` 或設了 `core.hooksPath` 是 WARN。
+- 換了 Python 跑 check（`py -3.9`、venv）：裝好的命令只差 Python、而那支 Python 還在，算同一個（5.0.0 P2-7，和基板 KI-105 同一套比對）；那支 Python 不在了才報 MISSING。
+- 讀不懂的 post hook（5.0.0 P2-8）：命令裡有 `audit_log.py`、`inject_scan.py`、`poll_hint.py` 或 dispatcher，但 shlex（先 POSIX，再 Windows 規則）讀不懂，或不是 `hooks.py` 認得的寫法：報 CONFLICT，`apply` 不動那個設定檔（以前會被當成空的換掉，hook 和 log 就不見了）。
 
 ## 順序：一般模式和小白模式
 

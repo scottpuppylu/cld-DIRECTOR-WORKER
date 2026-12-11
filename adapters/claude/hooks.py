@@ -28,8 +28,15 @@
        the brief passes spec_gate. It is added in general AND beginner mode, without asking;
      - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief /
        --director: the user approves the brief by typing 「核准規格」 in the chat (no terminal, no `!`);
-  4. runs check.
-check, per worktree: the spec gate entry is the one this copy writes and answers as it must (a Read runs, a Write of
+  4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
+     `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,
+     a plain git command), and it runs this apply with the same --tools / --brief / --beginner / `--` options for that
+     one new worktree, so a worktree opened later gets the hooks too. It never fails the checkout. A post-checkout
+     hook of the project's own, or core.hooksPath set, is left alone (WARN: run apply after opening a worktree);
+  5. runs check.
+check, per worktree: the spec gate entry is the one this copy writes (5.0.0, cld review P2-7: run by another Python
+that still exists counts as the same, setup_project_settings.same_command, KI-105) and answers as it must (a Read
+runs, a Write of
 product code with no brief is blocked, a Write into DIRECTOR runs); the approval entry is there once and answers a
 plain prompt with nothing and exit 0; no classic post hook is left beside the
 dispatcher (an action log line twice is a FAIL) and the dispatcher writes one line per call into a temp log (the
@@ -39,6 +46,9 @@ instead. Every cld PreToolUse entry of setup_project_settings.py that is there (
 must have matcher * and onFailure block (cld review P2-2); Stop entries get no onFailure (no effect there).
 setup_project_settings.py in report mode then shows MISSING hooks.PostToolUse (it wants the classic entry): that is
 expected after the collapse; this check is the one that counts for the Claude adapter.
+5.0.0 (cld review P2-8): a post hook command that names audit_log.py, inject_scan.py, poll_hint.py or the dispatcher
+but cannot be read (shlex, POSIX and then Windows rules) or is not a form this file knows is CONFLICT: apply leaves
+that settings file as it is instead of replacing the hook (it was lost before).
 
 check, once (P1-6), because a hook that answers right in a test may still never run inside Claude Code:
   - disableAllHooks true in the user, project, local or managed settings (or allowManagedHooksOnly in managed): FAIL;
@@ -48,11 +58,22 @@ check, once (P1-6), because a hook that answers right in a test may still never 
   - every copy in DIRECTOR/adapters/claude against its source here, by SHA-256: changed or missing is a FAIL. Run from
     the deployed copy itself, there is nothing to compare with: WARN;
   - DIRECTOR/tools/guard_check.py: missing, or a marked copy that is not this one, is a FAIL (NO_GUARD_CHECK /
-    STALE_GUARD_CHECK); the project's own (no mark) prints KEPT.
+    STALE_GUARD_CHECK); the project's own (no mark) prints KEPT;
+  - the post-checkout hook of step 4: missing or pointing at other tools is a FAIL (NO_WT_HOOK / STALE_WT_HOOK); the
+    project's own hook or core.hooksPath is a WARN.
+check --live (5.0.0, cld review P1-6 / `--live`): the tests above run each hook's words directly (shlex) and give the
+spec gate a missing brief. --live also runs every INSTALLED PreToolUse / UserPromptSubmit command of each worktree
+the way Claude Code does: as one string through the shell Claude Code uses for hooks (sh on POSIX, Git Bash on
+Windows), from the worktree, with CLAUDE_PROJECT_DIR set and Claude Code's own JSON on stdin; nothing is swapped. It
+sends a Write to .claude/settings.local.json (blocked even after the brief passes), a Read (runs) and a plain prompt
+(the approval hook answers nothing); with the danger guard there, `git reset --hard` (blocked). A
+command that works by words but not through the shell (quoting, a %VAR%, a backslash path bash eats) is LIVE_FAIL.
+No shell to run it with is a WARN. It is not a Claude Code session (no login, no model call, no `claude -p`): that
+a running Claude Code calls these hooks is shown by the version / disableAllHooks checks above and by a real session.
   WARN is never PASS: what cannot be told is not passed.
 
 Per worktree: OK / SET / MISSING (...) / NOT_IGNORED / BAD_JSON / CONFLICT (two action logs) / DISABLED / HOOK_FAIL /
-GONE; then OLD_CLAUDE / DISABLED / NO_COPY / STALE_COPY / WARN lines. Last line
+GONE; then OLD_CLAUDE / DISABLED / NO_COPY / STALE_COPY / NO_WT_HOOK / STALE_WT_HOOK / WARN lines. Last line
 `CLAUDE_HOOKS: PASS|WARN|FAIL worktrees=N problems=N warnings=N`; exit 0 PASS, 1 WARN or FAIL, 2 cannot run.
 Standard library only.
 """
@@ -79,6 +100,7 @@ DISPATCHER, GATE, APPROVAL, GUARD_CHECK = "post_tool_hook.py", "spec_gate_hook.p
 GUARD_MARK = b"# dw-cld-guard-check"
 REL = pathlib.Path(".claude") / "settings.local.json"
 PY = pathlib.Path(sys.executable).as_posix()
+WT_MARK, WT_ARGS = "# dw-cld-worktree-hooks", "# dw-cld-args: "
 
 
 class CannotRun(Exception):
@@ -187,10 +209,18 @@ def dispatcher_command(adapter, conf):
 
 
 def words(command):
+    """The words of a hook command, or None when they cannot be read. 5.0.0 (cld review P2-8): POSIX rules first, then
+    Windows rules (a backslash path, an apostrophe inside double quotes), each word's outer quotes taken off; before,
+    a command shlex could not read gave [] and its hook counted as empty and was replaced."""
     try:
         return shlex.split(command)
     except ValueError:
-        return []
+        pass
+    try:
+        return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w
+                for w in shlex.split(command, posix=False)]
+    except ValueError:
+        return None
 
 
 def option(argv, name):
@@ -208,8 +238,11 @@ def script(argv, name):
 
 
 def read_post(command):
-    """What one post hook command does, as dispatcher config (empty for a hook that is not ours)."""
+    """What one post hook command does, as dispatcher config (empty for a hook that is not ours; None when its words
+    cannot be read, P2-8)."""
     argv = words(command)
+    if argv is None:
+        return None
     conf = {}
     if script(argv, DISPATCHER):
         for key in ("audit", "log", "inject", "poll", "poll-state-dir", "poll-window", "poll-times"):
@@ -244,7 +277,12 @@ def wanted_post(data, adapter):
     conf = {}
     for event in POST_EVENTS:
         for hook in post_hooks(data, event):
-            got = read_post(str(hook.get("command", "")))
+            command = str(hook.get("command", ""))
+            got = read_post(command)
+            if got is None:  # 5.0.0 P2-8: kept as it is rather than replaced by a dispatcher that lost what it did
+                return None, f"cannot read the hook command {command[:120]!r} (shlex); fix its quoting or move it by hand"
+            if not got and not script(words(command) or [], DISPATCHER):
+                return None, f"a hook that names a cld script in a form hooks.py does not know: {command[:120]!r}"
             for key, value in got.items():
                 if key in conf and conf[key] != value:
                     return None, f"two values for {key}: {conf[key]} and {value}"
@@ -301,6 +339,8 @@ def fix(data, adapter, gate_cmd, approval_cmd):
 def run_hook(command, call, cwd=None, swap=None):
     """(exit code, stdout, stderr) of a hook command on one input; swap replaces an option's value."""
     argv = words(command)
+    if not argv:
+        return "UNREADABLE", "", ""
     for name, value in (swap or {}).items():
         if name in argv[:-1]:
             argv[argv.index(name) + 1] = value
@@ -418,6 +458,140 @@ def disabled_here(wt, data, doctor):
     return [name for name, d in layers if d.get("disableAllHooks") is True]
 
 
+def worktree_hook_text(args):
+    """The post-checkout hook body (sh, LF) that runs hooks.py apply for a worktree git has just added."""
+    q = shlex.quote
+    line = [PY, "-I", "-X", "utf8", args["hooks"], "apply", "--new-worktree", "--repo", ".", "--tools", args["tools"]]
+    line += (["--brief", args["brief"]] if args.get("brief") else []) + (["--beginner"] if args.get("beginner") else [])
+    line += ["--", *args["passthrough"]] if args.get("passthrough") else []
+    return "\n".join([
+        "#!/bin/sh",
+        f"{WT_MARK}: written by adapters/claude/hooks.py apply (5.0.0, cld review P2-9).",
+        "# git runs it after `git worktree add` (the old HEAD is all zeros): the new worktree gets the Claude Code hooks",
+        "# the others have. It never fails the checkout. To stop it, delete this file (hooks.py check then says so).",
+        WT_ARGS + json.dumps(args, ensure_ascii=False, sort_keys=True),
+        'case "$1" in *[!0]*) exit 0 ;; esac',
+        '[ "$3" = 1 ] || exit 0',
+        "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX",
+        "out=$(" + " ".join(q(str(w)) for w in line) + " 2>&1)",
+        'printf \'DW cld hooks for the new worktree %s: %s\\n\' "$(pwd)" "$(printf \'%s\\n\' "$out" | tail -n 1)" >&2',
+        "exit 0", ""])
+
+
+def worktree_hook(found, setup, common, adapter, tools, a, passthrough, write):
+    """(problems, warnings, lines) for the post-checkout hook of P2-9; write puts it in place (apply)."""
+    said = setup.git(["config", "--get", "core.hooksPath"], found.root)
+    if said.returncode == 0 and said.stdout.strip():
+        return [], [f"WARN        worktree hook: core.hooksPath is set ({said.stdout.strip()}), so git runs no hook of "
+                    "hooks.py: after opening a worktree run hooks.py apply again (cld review P2-9)"], []
+    path = pathlib.Path(found.common_dir) / "hooks" / "post-checkout"
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    if text is not None and WT_MARK not in text:
+        return [], [f"WARN        worktree hook: {path.as_posix()} is the project's own post-checkout (kept): after "
+                    "opening a worktree run hooks.py apply again (cld review P2-9)"], []
+    old = next((json.loads(l[len(WT_ARGS):]) for l in (text or "").splitlines() if l.startswith(WT_ARGS)), None)
+    want = {"hooks": (pathlib.Path(adapter) / "hooks.py").as_posix(), "tools": pathlib.Path(tools).as_posix(),
+            "brief": pathlib.Path(a.brief).resolve().as_posix() if a.brief else None, "beginner": bool(a.beginner),
+            "passthrough": list(passthrough)}
+    if not write:
+        if text is None:
+            return [f"NO_WT_HOOK  {path.as_posix()} (a worktree opened later gets no Claude hooks: hooks.py apply writes "
+                    "it, cld review P2-9)"], [], []
+        if not old or old.get("tools") != want["tools"] or not pathlib.Path(old.get("hooks") or "").is_file():
+            return [f"STALE_WT_HOOK {path.as_posix()} (points at other tools or a hooks.py that is gone: hooks.py apply "
+                    "writes it again)"], [], []
+        return [], [], []
+    if old and old.get("tools") == want["tools"] and not passthrough and not a.beginner:
+        want["passthrough"], want["beginner"] = old.get("passthrough") or [], bool(old.get("beginner"))
+        want["brief"] = want["brief"] or old.get("brief")  # apply again without options keeps the first install's
+    body = worktree_hook_text(want)
+    if text == body:
+        return [], [], []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    common.write_bytes_atomic(path, body.encode("utf-8"))
+    os.chmod(path, 0o755)
+    return [], [], [f"WT_HOOK     {path.as_posix()} (git runs hooks.py apply for each worktree opened later)"]
+
+
+def hook_shell(doctor):
+    """(argv prefix, name) of the shell Claude Code runs hook commands with, or (None, why)."""
+    if os.name != "nt":
+        return (["/bin/sh", "-c"], "sh") if pathlib.Path("/bin/sh").exists() else (None, "no /bin/sh")
+    bash = doctor.git_bash() if doctor is not None else None
+    return ([bash, "-c"], "Git Bash") if bash else (None, "no Git Bash (CLAUDE_CODE_GIT_BASH_PATH or Program Files)")
+
+
+def matches(matcher, tool):
+    """Claude Code's matcher: empty or * is every tool, else a name, A|B, or a regex (no tool for UserPromptSubmit)."""
+    matcher = str(matcher or "*")
+    if tool is None or matcher == "*" or tool in matcher.split("|"):
+        return True
+    try:
+        return re.fullmatch(matcher, tool) is not None
+    except re.error:
+        return False
+
+
+def live(wt, data, shell, danger_mark=None):
+    """(ok, detail): every installed PreToolUse / UserPromptSubmit command through the hook shell (--live); with the
+    danger guard there (danger_mark in its command) `git reset --hard` must be blocked too."""
+    base = {"session_id": "dw-live-probe", "transcript_path": str(pathlib.Path(tempfile.gettempdir()) /
+            "dw-live-probe.jsonl"), "cwd": str(wt), "permission_mode": "default"}
+    pre = {"hook_event_name": "PreToolUse", "tool_use_id": "toolu_dw_live_probe", **base}
+    calls = [("self-write", "PreToolUse", dict(pre, tool_name="Write", tool_input={
+                 "file_path": str(pathlib.Path(wt) / REL), "content": "{}"}), True, None),
+             ("read", "PreToolUse", dict(pre, tool_name="Read", tool_input={
+                 "file_path": str(pathlib.Path(wt) / "README.md")}), False, None),
+             ("reset-hard", "PreToolUse", dict(pre, tool_name="Bash", tool_input={"command": "git reset --hard"}),
+              True, danger_mark or "\x00"),
+             ("prompt", "UserPromptSubmit", dict(base, hook_event_name="UserPromptSubmit", prompt="hello"), False, None)]
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(wt))
+    got, ok = [], True
+    for name, event, call, block, needs in calls:
+        commands = [str(h.get("command")) for e in (data.get("hooks") or {}).get(event) or [] if isinstance(e, dict)
+                    and matches(e.get("matcher"), call.get("tool_name"))
+                    for h in e.get("hooks") or [] if isinstance(h, dict) and h.get("command")
+                    and (needs is None or needs in str(h.get("command")))]
+        if needs and not commands:
+            continue
+        verdicts = []
+        for command in commands:
+            try:
+                done = subprocess.run(shell + [command], input=json.dumps(call), capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=60, cwd=wt, env=env)
+                code, out = done.returncode, done.stdout.strip()
+            except (OSError, subprocess.TimeoutExpired) as error:
+                code, out = type(error).__name__, ""
+            try:
+                answer = json.loads(out) if out.startswith("{") else {}
+            except ValueError:
+                answer = {}
+            inner = answer.get("hookSpecificOutput") if isinstance(answer.get("hookSpecificOutput"), dict) else {}
+            stop = code == 2 or answer.get("decision") == "block" or inner.get("permissionDecision") == "deny"
+            verdicts.append("2" if stop else str(code))
+            if code not in (0, 2):
+                ok = False  # 127 (not found), 1 (a crash): Claude Code would let the call through or stall on it
+        blocked = "2" in verdicts
+        ok = ok and bool(commands) and blocked == block
+        got.append(f"{name}={'/'.join(verdicts) or 'none'}")
+    return ok, " ".join(got)
+
+
+def same(installed, wanted, setup):
+    """5.0.0 (cld review P2-7): the installed hook command is the wanted one, or differs only in the Python that runs
+    it while that Python still exists (setup_project_settings.same_command, base KI-105). Before, a check run by
+    another Python (py -3.9, a venv) read every hook as MISSING and apply rewrote them all to that Python."""
+    match = getattr(setup, "same_command", None)
+    return installed == wanted or bool(match and match(installed, wanted))
+
+
+def installed(data, event, pick, wanted):
+    """The command of the first hook of event that pick accepts, else wanted (what a hook test runs: Claude Code runs
+    the installed one)."""
+    return next((str(h.get("command")) for e in (data.get("hooks") or {}).get(event) or [] if isinstance(e, dict)
+                 for h in e.get("hooks") or [] if pick(h) and h.get("command")), wanted)
+
+
 def problems(data, adapter, gate_cmd, beginner, setup, approval_cmd):
     """What is missing in data (a list of short texts)."""
     out = []
@@ -425,12 +599,12 @@ def problems(data, adapter, gate_cmd, beginner, setup, approval_cmd):
              for h in e.get("hooks") or [] if is_gate(h)]
     entry = next((e for e in (data.get("hooks") or {}).get("PreToolUse") or [] if isinstance(e, dict)
                   and any(is_gate(h) for h in e.get("hooks") or [])), None)
-    if len(gates) != 1 or gates[0].get("command") != gate_cmd or gates[0].get("onFailure") != "block" \
+    if len(gates) != 1 or not same(gates[0].get("command"), gate_cmd, setup) or gates[0].get("onFailure") != "block" \
             or (entry or {}).get("matcher") != "*":
         out.append("spec_gate")
     approvals = [h for e in (data.get("hooks") or {}).get("UserPromptSubmit") or [] if isinstance(e, dict)
                  for h in e.get("hooks") or [] if is_approval(h)]
-    if len(approvals) != 1 or approvals[0].get("command") != approval_cmd:
+    if len(approvals) != 1 or not same(approvals[0].get("command"), approval_cmd, setup):
         out.append("chat approval (UserPromptSubmit approval_hook.py)")
     post_cmd, problem = wanted_post(data, adapter)
     if problem:
@@ -440,7 +614,7 @@ def problems(data, adapter, gate_cmd, beginner, setup, approval_cmd):
         if post_cmd and (event == "PostToolUse" or " --audit " in post_cmd):
             entries = [e for e in (data.get("hooks") or {}).get(event) or [] if isinstance(e, dict)
                        and any(ours(h) for h in e.get("hooks") or [])]
-            if len(hooks) != 1 or hooks[0].get("command") != post_cmd or entries[0].get("matcher") != "*":
+            if len(hooks) != 1 or not same(hooks[0].get("command"), post_cmd, setup) or entries[0].get("matcher") != "*":
                 out.append(f"G3 {event} (one dispatcher entry, matcher *)")
     if not beginner:
         guards = setup.classic_guard_entries(data)
@@ -476,10 +650,14 @@ def main(argv=None):
     ap.add_argument("--beginner", action="store_true", help="beginner mode: no classic hook_guard wanted; the spec gate "
                     "and the --danger-guard entry (apply adds the flag) still are")
     ap.add_argument("--only-this", action="store_true", help="only the worktree given by --repo")
+    ap.add_argument("--live", action="store_true", help="check: also run each installed PreToolUse / UserPromptSubmit "
+                    "command through the shell Claude Code uses for hooks, with Claude Code's own input")
+    ap.add_argument("--new-worktree", action="store_true", help=argparse.SUPPRESS)  # the post-checkout hook (P2-9)
     ap.add_argument("--home", help=argparse.SUPPRESS)  # tests: another user folder
     ap.add_argument("--managed", help=argparse.SUPPRESS)  # tests: another managed-settings.json
     ap.add_argument("--claude-version", help=argparse.SUPPRESS)  # tests: this version instead of `claude --version`
     a = ap.parse_args(argv)
+    a.only_this = a.only_this or a.new_worktree
     if passthrough and a.action != "apply":
         ap.error("options after -- are for apply only")
     if a.beginner and a.action == "apply" and "--danger-guard" not in passthrough:
@@ -523,7 +701,15 @@ def run(a, passthrough):
     doctor = load(tools / "doctor.py", "dw_doctor") if (tools / "doctor.py").is_file() else None
     fails, warns = environment(a, doctor)
     stale, more = copies(adapter)
+    if a.new_worktree:
+        more = []  # run by the post-checkout hook from the deployed copy: nothing to compare with, as expected
     fails, warns = fails + stale, warns + more
+    if not a.new_worktree:
+        wt_fails, wt_warns, wt_lines = worktree_hook(found, setup, common, adapter, tools, a, passthrough,
+                                                     a.action == "apply")
+        fails, warns = fails + wt_fails, warns + wt_warns
+        for line in wt_lines:
+            print(line)
     missing_guard, kept = guard_check_state(tools)
     fails += missing_guard
     for line in kept:
@@ -574,16 +760,26 @@ def run(a, passthrough):
             print(f"DISABLED    {wt} (disableAllHooks is true in the {', '.join(off)} settings: no hook runs)")
             count += 1
             continue
-        tests = [gate_works(gate_cmd, wt, director), approval_works(approval_cmd, wt)]
+        tests = [gate_works(installed(data, "PreToolUse", is_gate, gate_cmd), wt, director),
+                 approval_works(installed(data, "UserPromptSubmit", is_approval, approval_cmd), wt)]
         post_cmd = wanted_post(data, adapter)[0]
         if post_cmd:
-            tests.append(post_works(post_cmd, wt))
+            tests.append(post_works(installed(data, "PostToolUse", ours, post_cmd), wt))
         detail = "; ".join(d for _, d in tests)
         if all(ok for ok, _ in tests):
             print(f"{label:<11} {wt} ({detail})")
         else:
             print(f"HOOK_FAIL   {wt} ({detail})")
             count += 1
+            continue
+        if a.live:
+            shell, how = hook_shell(doctor)
+            if shell is None:
+                warns.append(f"WARN        --live {wt}: {how}, so the hooks were not run the way Claude Code runs them")
+                continue
+            ok, detail = live(wt, data, shell, (getattr(setup, "CLD_HOOKS", {}).get("danger_guard") or (0, None))[1])
+            print(f"{'LIVE' if ok else 'LIVE_FAIL':<11} {wt} ({how}: {detail})")
+            count += 0 if ok else 1
     for line in fails + warns:
         print(line)
     count += len(fails)

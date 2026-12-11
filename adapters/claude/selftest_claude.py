@@ -2715,6 +2715,177 @@ def test_ki_062_cld_git_sealed(tmp):
           and got.get("email") != "host-system@example.invalid", str(got))
 
 
+def cld_hooks_project(tmp, name, *setup_args):
+    """(repo, tools, hooks argv) after hooks.py apply in a fresh project (5.0.0 cld review tests)."""
+    repo, tools = project(tmp, name)
+    home, managed = tmp / f"{name}-home", tmp / f"{name}-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    hooks = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+    code, out, err = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--", *(setup_args or ("--runtime-guard",))])
+    check(f"{name}: apply PASS", code == 0 and "CLAUDE_HOOKS: PASS" in out, out[-600:] + err[-300:])
+    return repo, tools, hooks
+
+
+def test_ki_cld_p2_3_other_repo_write(tmp):
+    """5.0.0 cld review P2-3 (KI number pending): before the brief, the gate blocked a Write into ANY git checkout, so a
+    file of another repo beside the project (a notes repo, a clone of a library to read) waited for a brief that does
+    not cover it. Now only this project's checkouts wait: the checkout holding DIRECTOR or the cwd (nested repos too),
+    its other worktrees, and any .git folder. Expected: the brief governs one project (docs/12)."""
+    repo, hook, gate = prelock_gate(tmp, "p23_cld")
+    other = tmp / "p23_other_repo"
+    other.mkdir()
+    git(other, "init", "-q", "-b", "main")
+    git(repo, "worktree", "add", "-q", "-b", "p23side", str(tmp / "p23_cld-side"))
+    nested = repo / "vendor_lib"
+    nested.mkdir()
+    git(nested, "init", "-q", "-b", "main")
+    for path in (other / "notes.md", other / "src" / "x.py"):
+        code, _, err = gate("Write", {"file_path": str(path), "content": "x"})
+        check(f"p2_3: Write into another repo {path.name} runs before the brief", code == 0, f"{code} {err[-300:]}")
+    for path in (repo / "new_app.py", tmp / "p23_cld-side" / "side.py", nested / "lib.py", other / ".git" / "config"):
+        code, _, err = gate("Write", {"file_path": str(path), "content": "x"})
+        check(f"p2_3: Write {path.relative_to(tmp).as_posix()} still waits for the brief", code == 2 and "BLOCKED" in err,
+              f"{code} {err[-300:]}")
+
+
+def test_ki_cld_p2_7_other_python(tmp):
+    """5.0.0 cld review P2-7 (KI number pending): hooks.py compared hook commands byte for byte, so a check run by
+    another Python (py -3.9, a venv) read every hook as MISSING and apply rewrote them all to that Python. Now the
+    same command run by another Python that still exists counts as the same (setup_project_settings.same_command,
+    KI-105); a Python that is gone is still MISSING."""
+    repo, tools, hooks = cld_hooks_project(tmp, "p27_cld")
+    venv = tmp / "p27_venv"
+    done = subprocess.run([PY, "-m", "venv", "--without-pip", str(venv)], capture_output=True, text=True, timeout=180)
+    other = next((venv / d / n for d in ("Scripts", "bin") for n in ("python.exe", "python")
+                  if (venv / d / n).is_file()), None)
+    check("p2_7: a venv Python to install the hooks with", other is not None, done.stderr[-300:])
+    if other is None:
+        return
+    path = repo / ".claude" / "settings.local.json"
+    text = path.read_text(encoding="utf-8")
+    mine = json.dumps(pathlib.Path(PY).as_posix())[1:-1]
+    check("p2_7: the installed hooks name this Python", mine in text, text[:300])
+    path.write_text(text.replace(mine, json.dumps(other.as_posix())[1:-1]), encoding="utf-8")
+    before = path.read_bytes()
+    code, out, err = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_7: check by another Python: hooks installed with the venv Python are OK", code == 0
+          and "CLAUDE_HOOKS: PASS" in out and "MISSING" not in out, out[-600:] + err[-300:])
+    code, out, _ = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_7: apply by another Python leaves them as they are", code == 0 and path.read_bytes() == before, out[-600:])
+    gone = (tmp / "p27_gone" / "python.exe").as_posix()
+    path.write_text(text.replace(mine, json.dumps(gone)[1:-1]), encoding="utf-8")
+    code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_7: a Python that is gone is still MISSING", code == 1 and "MISSING" in out and "spec_gate" in out,
+          out[-600:])
+
+
+def test_ki_cld_p2_8_unreadable_post_hook(tmp):
+    """5.0.0 cld review P2-8 (KI number pending): a post hook naming audit_log.py that shlex could not read (a Windows
+    path ending in a backslash before the closing quote, an unclosed quote) was read as empty and replaced by the
+    dispatcher: the user's hook and its log were lost. Now Windows quoting is read too, and a command that still
+    cannot be read is CONFLICT: apply leaves that settings file as it is."""
+    repo, tools = project(tmp, "p28_cld")
+    home, managed = tmp / "p28-home", tmp / "p28-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    hooks = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+    code, out, err = run([tools / "setup_project_settings.py", "--repo", repo, "--apply", "--runtime-guard"])
+    check("p2_8: setup --runtime-guard", code == 0, out[-300:] + err[-300:])
+    path = repo / ".claude" / "settings.local.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    audit = str(tools / "audit_log.py")
+    bad = f'"{PY}" -I -X utf8 "{audit}" append --log "{tmp / "p28 logs" / "actions.log"}'  # no closing quote
+    data.setdefault("hooks", {})["PostToolUse"] = [{"matcher": "*", "hooks": [{"type": "command", "command": bad}]}]
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    before = path.read_bytes()
+    code, out, _ = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_8: an unreadable audit hook is CONFLICT, the file is left as it is", "CONFLICT" in out
+          and "cannot read" in out and path.read_bytes() == before, out[-600:])
+    code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_8: check says what cannot be read", code == 1 and "cannot read" in out, out[-600:])
+    data = json.loads(path.read_text(encoding="utf-8"))  # setup's own, the unreadable entry gone
+    data["hooks"]["PostToolUse"] = [e for e in data["hooks"]["PostToolUse"]
+                                    if bad not in commands({"hooks": {"x": [e]}}, "x")]
+    state = str(tmp / "p28 poll state") + ("\\" if os.name == "nt" else "/")
+    poll = f'"{PY}" -I -X utf8 "{tools / "poll_hint.py"}" --state-dir "{state}"'  # Windows: ends in \" (posix: unclosed)
+    data["hooks"]["PostToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": poll}]})
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    code, out, _ = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this"])
+    post = commands(json.loads(path.read_text(encoding="utf-8")), "PostToolUse")
+    check("p2_8: a poll hook with a Windows folder (ends in a backslash) is read and kept in the dispatcher",
+          code == 0 and "CONFLICT" not in out and len(post) == 1 and "post_tool_hook.py" in post[0]
+          and "--poll-state-dir" in post[0] and "p28 poll state" in post[0], out[-600:] + str(post))
+
+
+def test_ki_cld_p2_9_new_worktree_hooks(tmp):
+    """5.0.0 cld review P2-9 (KI number pending; KI-094 only moved the default worktree folder): hooks.py apply wrote
+    .claude/settings.local.json into the worktrees that existed then, so a worktree opened later (worktree.py open,
+    Claude Code's own, plain git) had no spec gate. Now apply writes git's post-checkout hook, which runs apply for
+    each new worktree; a project's own post-checkout is kept (WARN)."""
+    repo, tools, hooks = cld_hooks_project(tmp, "p29_cld")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    check("p2_9: apply wrote the post-checkout hook", hook.is_file() and "dw-cld-worktree-hooks" in hook.read_text(
+        encoding="utf-8"), sorted(p.name for p in hook.parent.iterdir()) if hook.parent.is_dir() else "")
+    new = tmp / "p29_cld-wt" / "later"
+    done = git(repo, "worktree", "add", "-q", "-b", "later", str(new))
+    check("p2_9: git worktree add still works", done.returncode == 0, done.stderr[-300:])
+    pre = commands(settings(new), "PreToolUse") if (new / ".claude" / "settings.local.json").is_file() else []
+    check("p2_9: a worktree opened after apply has the spec gate and hook_guard",
+          any("spec_gate_hook.py" in c for c in pre) and any("hook_guard.py" in c for c in pre), pre)
+    code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools])
+    check("p2_9: check PASS on both worktrees", code == 0 and "PASS worktrees=2" in out, out[-600:])
+    hook.unlink(missing_ok=True)
+    code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_9: check says NO_WT_HOOK when it is gone", code == 1 and "NO_WT_HOOK" in out, out[-600:])
+    hook.write_text("#!/bin/sh\necho project hook\n", encoding="utf-8")
+    code, out, _ = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this"])
+    check("p2_9: the project's own post-checkout is kept (WARN, not replaced)", "WARN" in out and "own post-checkout"
+          in out and hook.read_text(encoding="utf-8") == "#!/bin/sh\necho project hook\n", out[-600:])
+
+
+def test_ki_cld_live_shell_probe(tmp):
+    """5.0.0 cld review `--live` (KI number pending): check tested each hook by its words (shlex) with a swapped
+    brief, never the installed string through the shell Claude Code uses, so a hook that only breaks in that shell
+    passed. check --live runs the installed PreToolUse / UserPromptSubmit commands through that shell with Claude
+    Code's own input. Case: a project path with `$` (the shell expands it inside the double quotes hooks.py writes)."""
+    repo, tools, hooks = cld_hooks_project(tmp, "live_cld")
+    code, out, err = run(hooks + ["check", "--live", "--repo", repo, "--tools", tools, "--only-this"])
+    shell = "LIVE " in out
+    check("live: check --live runs the hooks through the hook shell (or WARNs there is none)", code in (0, 1)
+          and (shell and code == 0 and "self-write=" in out and "prompt=0" in out
+               or "WARN" in out and "--live" in out), out[-800:] + err[-300:])
+    if not shell:
+        return
+    odd = tmp / "live$dw"
+    odd.mkdir()
+    repo2, tools2, hooks2 = cld_hooks_project(odd, "live_cld2")
+    code, out, _ = run(hooks2 + ["check", "--repo", repo2, "--tools", tools2, "--only-this"])
+    check("live: the words test passes the `$` project", code == 0 and "CLAUDE_HOOKS: PASS" in out, out[-600:])
+    code, out, _ = run(hooks2 + ["check", "--live", "--repo", repo2, "--tools", tools2, "--only-this"])
+    check("live: --live catches the hook the shell breaks (LIVE_FAIL)", code == 1 and "LIVE_FAIL" in out, out[-800:])
+
+
+def test_ki_cld_ki020_stash_reflog(tmp):
+    """5.0.0 KI-020 follow-up (Director order): `stash@{0}`, `HEAD@{1}` split at the braces (hook_guard reads { } as
+    a group), so `git show stash@{0}` waited for the brief. The gate now reads a reflog name as one word, in bash and
+    PowerShell; a brace holding anything else ($, a space, a comma, a range) still splits, so it still errs on
+    blocking. Expected values: git's documentation of stash and reflog names (gitrevisions)."""
+    repo, hook, gate = prelock_gate(tmp, "ki020stash_cld")
+    reads = ["git stash list", "git show stash@{0}", "git stash show -p stash@{1}", "git diff stash@{0}^ stash@{0}",
+             "git show HEAD@{1}", "git rev-parse stash@{0}", "git log -g HEAD@{2.days.ago}"]
+    writes = ["git stash", "git stash drop stash@{0}", "git stash pop stash@{0}", "git stash apply stash@{0}",
+              "git show stash@{0} > out.txt", "git show stash@{$(rm -rf x)}", "git show stash@{0}; rm -rf x",
+              "git show stash@{ 0 }", "git show stash@{0,1}"]
+    for tool in ("Bash", "PowerShell"):
+        for command in reads:
+            code, _, err = gate(tool, {"command": command})
+            check(f"ki020 stash {tool}: `{command}` runs before the brief", code == 0, f"{code} {err[-300:]}")
+        for command in writes:
+            code, _, err = gate(tool, {"command": command})
+            check(f"ki020 stash {tool}: `{command}` still waits", code == 2 and "BLOCKED" in err, f"{code} {err[-300:]}")
+    code, _, err = gate("PowerShell", {"command": "powershell -Command \"git show stash@{0}\""})
+    check("ki020 stash: wrapped in powershell -Command it runs too", code == 0, f"{code} {err[-300:]}")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     keep = "--keep" in sys.argv[1:]
@@ -2731,7 +2902,11 @@ def main():
                      test_ki_066_must_read_margin_crlf_2k, test_ki_077_director_reviews_prelock,
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_ki_166_session_delete_cld,
-                     test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed):
+                     test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed,
+                     test_ki_cld_p2_3_other_repo_write, test_ki_cld_p2_7_other_python,
+                     test_ki_cld_p2_8_unreadable_post_hook,
+                     test_ki_cld_p2_9_new_worktree_hooks, test_ki_cld_live_shell_probe,
+                     test_ki_cld_ki020_stash_reflog):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run

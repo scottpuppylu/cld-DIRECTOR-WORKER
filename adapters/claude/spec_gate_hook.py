@@ -25,7 +25,8 @@ prior-art survey, approved snapshot = this exact brief) a call runs only when it
   mcp      an MCP tool whose name reads (search / fetch / read / get / list...) and has no write word
   write    Write / Edit / MultiEdit / NotebookEdit of a DIRECTOR state file or a file of BOOTSTRAP step 3
            (director_allow), of CLAUDE.md, CLAUDE.local.md or .gitignore at the top of the checkout (exact names), or
-           of a file outside any git checkout
+           of a file outside this project's checkouts (outside any git checkout, or in another repo: 5.0.0 P2-3;
+           a .git folder still waits)
 Everything else waits for the brief (exit 2; the reason goes to Claude on stderr): product code, branches,
 worktrees, workers (Agent, claude -p, start_session), other MCP tools, unknown tools.
 
@@ -142,10 +143,52 @@ def simple(command, shell, guard, depth=0, inner=None):
     if depth > 8:
         raise Unsplittable("nested too deep")
     out = []
-    for words in guard.parse(command, shell):
+    for words in guard.parse(literal_reflog(command, shell), shell):
         if words:
             out += expand(words, shell, guard, depth, inner)
     return out
+
+
+REFLOG = re.compile(r"@\{[\w.:+-]*\}")
+ESCAPE = {"bash": "\\", "powershell": "`", "cmd": "^"}
+
+
+def literal_reflog(command, shell):
+    """5.0.0 KI-020: a reflog selector outside quotes (git show stash@{0}, HEAD@{1}, @{u}, main@{2.days.ago}) is the
+    word git gets: Bash keeps braces that are not a whole word and hold no comma or .. as they are, and PowerShell
+    hands {0} to git as an argument without running it (git then reads other words, but the git command is the same).
+    The base parser reads every { and } as a group, so git show stash@{0} turned into a command named 0 and waited.
+    The selector is quoted here ('{0}', in cmd "{0}") so the parser sees one word; a brace with anything else inside
+    ($, space, comma, ..) is left alone and still splits (errs on blocking)."""
+    quote_char = '"' if shell == "cmd" else "'"
+    esc = ESCAPE.get(shell, "\\")
+    out, quote, i = [], None, 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            out.append(c)
+            if c == esc and quote == '"' and i + 1 < len(command):
+                out.append(command[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c == esc and i + 1 < len(command):
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        if c in "'\"" and (shell != "cmd" or c == '"'):
+            quote = c
+        hit = REFLOG.match(command, i) if c == "@" and command[i - 1:i] != "$" else None
+        if hit and ".." not in hit.group(0):
+            out.append("@" + quote_char + hit.group(0)[1:] + quote_char)
+            i = hit.end()
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def expand(words, shell, guard, depth, inner=None):
@@ -576,12 +619,27 @@ def write_reasons(tool, given, cwd, a, rules, common, guard):
             return None, None
         return None, f"write: {tool} DIRECTOR/{rel} is not a state file (director_allow)"
     repo = common.find_repo(pathlib.Path(target).parent)
-    if repo is None:
+    if repo is None or not this_project(target, repo, director, cwd, common):
         return None, None
     rel = os.path.relpath(key(target), key(repo.root))
     if rel in [fold(n) for n in rules["repo_root_allow"]["names"]]:
         return None, None
     return None, f"write: {tool} {target} (product code in {repo.root})"
+
+
+def this_project(target, repo, director, cwd, common):
+    """5.0.0 (cld review P2-3): True when a file of a git checkout belongs to the project this brief is about: inside
+    the checkout that holds DIRECTOR or the call's cwd (a nested repo or submodule there too), in another worktree of
+    that repository (same common git folder), or inside any .git folder (config and hooks run programs). A file of
+    another repo beside it (a notes repo, a second clone of something else) is not this project's product code: the
+    brief does not cover it, so the gate let it wait for nothing (a false block)."""
+    if ".git" in pathlib.PurePath(os.path.normcase(target)).parts:
+        return True
+    for start in (director, cwd):
+        own = common.find_repo(start) if start is not None else None
+        if own and (inside(target, own.root) or key(own.common_dir) == key(repo.common_dir)):
+            return True
+    return False
 
 
 def reasons(call, a, rules, common, guard):

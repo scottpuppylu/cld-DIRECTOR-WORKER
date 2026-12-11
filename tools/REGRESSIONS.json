@@ -1335,6 +1335,60 @@
       "expect": "selftest_claude drops the host's GIT_CONFIG_* and points GIT_CONFIG_GLOBAL at the null device",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_cld_p2_3_other_repo_write",
+      "ki": "KI-116",
+      "added": "5.0.0",
+      "expect": "(cld review item of the KI-116 known-limits table; own KI number pending from the Director) a Write into another repo beside the project runs before the brief; this project's checkouts, its other worktrees, nested repos and .git folders still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_cld_p2_7_other_python",
+      "ki": [
+        "KI-116",
+        "KI-105"
+      ],
+      "added": "5.0.0",
+      "expect": "(cld review item of the KI-116 known-limits table; own KI number pending from the Director) hooks installed with another Python that still exists are OK for check and left as they are by apply; a Python that is gone is MISSING",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_cld_p2_8_unreadable_post_hook",
+      "ki": "KI-116",
+      "added": "5.0.0",
+      "expect": "(cld review item of the KI-116 known-limits table; own KI number pending from the Director) an audit hook shlex cannot read is CONFLICT and the settings file is untouched; a Windows-quoted poll hook (trailing backslash) is read and kept in the dispatcher",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_cld_p2_9_new_worktree_hooks",
+      "ki": [
+        "KI-116",
+        "KI-094"
+      ],
+      "added": "5.0.0",
+      "expect": "(cld review item of the KI-116 known-limits table; own KI number pending from the Director) apply writes the post-checkout hook; a worktree opened later gets the spec gate and hook_guard; a missing hook is NO_WT_HOOK; the project's own post-checkout is kept with a WARN",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_cld_live_shell_probe",
+      "ki": "KI-116",
+      "added": "5.0.0",
+      "expect": "(cld review item of the KI-116 known-limits table; own KI number pending from the Director) check --live runs the installed hooks through the hook shell; a project path with $ passes the words test but is LIVE_FAIL",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_cld_ki020_stash_reflog",
+      "ki": "KI-020",
+      "added": "5.0.0",
+      "expect": "git show stash@{0}, git stash show -p stash@{1}, HEAD@{1} run before the brief in Bash and PowerShell; stash write forms, output to a file and odd braces still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }
