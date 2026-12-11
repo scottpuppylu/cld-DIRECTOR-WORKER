@@ -31,7 +31,9 @@ worktrees, workers (Agent, claude -p, start_session), other MCP tools, unknown t
 
 Always blocked, also after the brief passes: `spec_gate.py approve` (approve anywhere in the arguments),
 `gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR) and approval_hook.py from a shell (only the user
-approves), and Write / Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, a .claude/settings*.json or
+approves; 5.0.0: also with a variable as the runner, `$PY spec_gate.py approve`, and inside a powershell
+-EncodedCommand), deleting a session (a delete_session-type MCP tool, or rm / del / Remove-Item... of a path in the
+session transcripts folder; 5.0.0 KI-166, GATE_RULES.json session_delete; archive instead), and Write / Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, a .claude/settings*.json or
 the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects).
 
 cld.4: the user approves in the chat. approval_hook.py (UserPromptSubmit) writes a pending record when the user
@@ -109,7 +111,7 @@ def load_rules(path):
     for key, inner in (("free_tools", "names"), ("mcp", "block_words"), ("mcp", "allow_words"), ("mcp", "dispatch"),
                        ("mcp", "allow_tools"), ("shell", "commands"), ("shell", "git"), ("shell", "null_targets"),
                        ("shell", "git_options"), ("shell", "git_blocked_options"), ("director_allow", "globs"),
-                       ("repo_root_allow", "names")):
+                       ("repo_root_allow", "names"), ("session_delete", "mcp_tools"), ("session_delete", "commands")):
         if not isinstance((rules.get(key) or {}).get(inner), list):
             raise ValueError(f"{path}: {key}.{inner} is not a list")
     if not isinstance(rules["shell"].get("dw_tools"), dict) or not isinstance(rules["shell"].get("blocked_options"), dict):
@@ -238,6 +240,30 @@ APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|approval_hook
                            r"gate_check(?:\.py)?\W[^\n]*--sn(?:a(?:p(?:s(?:h(?:o(?:t)?)?)?)?)?)?(?![\w-])", re.I)
 
 
+APPROVE_SCRIPTS = ("spec_gate.py", "gate_check.py", "approval_hook.py")
+# 5.0.0 (batch 2 ruling 6): a variable in command-name position (`$PY`, `"$X"`); the script after it is still visible
+VAR_HEAD = re.compile(r'^"?\$\w')
+ENCODED = re.compile(r"""(?:^|[\s;|&(])[-/](\w+)\s+['"]?([A-Za-z0-9+/=]{8,})""")
+
+
+def encoded_texts(command):
+    """5.0.0 (batch 2 ruling 6): the text of every powershell / pwsh -EncodedCommand on the line (also -e, -ec and
+    any -en... prefix PowerShell takes), base64 UTF-16LE decoded; a value that does not decode is skipped (PowerShell
+    refuses it too)."""
+    import base64
+    import binascii
+    out = []
+    for option, value in ENCODED.findall(command):
+        low = option.lower()
+        if low not in ("e", "ec") and not (len(low) > 1 and "encodedcommand".startswith(low)):
+            continue
+        try:
+            out.append(base64.b64decode(value, validate=True).decode("utf-16-le"))
+        except (binascii.Error, ValueError, UnicodeDecodeError):
+            continue
+    return out
+
+
 def approves(commands):
     """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot), or None.
     cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
@@ -247,6 +273,9 @@ def approves(commands):
             found = script_of(name, rest, word)
         except Unsplittable:
             continue
+        if not found and VAR_HEAD.match(word):  # 5.0.0 ruling 6: `$PY DIRECTOR/tools/spec_gate.py approve`
+            at = next((i for i, w in enumerate(rest) if re.split(r"[\\/]", w)[-1].lower() in APPROVE_SCRIPTS), None)
+            found = (rest[at], rest[at + 1:]) if at is not None else None
         if not found:
             continue
         script, args = found
@@ -445,11 +474,15 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None):
     try:
         commands = simple(guard.FD_DUP.sub(" ", command), shell_name, guard, inner=inner)  # 2>&1: not a command
     except Unsplittable as error:
-        rough = APPROVE_ROUGH.search(command)
+        rough = APPROVE_ROUGH.search(command) or next(
+            (m for m in map(APPROVE_ROUGH.search, encoded_texts(command)) if m), None)  # 5.0.0 ruling 6
         return ("approve: " + rough.group(0)[:60] if rough else None), f"shell: {error}"
     approve = approves(commands)
     if approve:
         return f"approve: {approve}", None
+    gone = session_delete(commands, cwd, rules)
+    if gone:
+        return f"session: {gone} deletes a session transcript", None
     nulls = rules["shell"]["null_targets"]
     targets = [t for t in guard.redirect_targets(command, shell_name) if t.lower() not in nulls]
     if targets:
@@ -468,6 +501,34 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None):
 
 
 # ---- the other tools --------------------------------------------------------------------------------------------
+
+def transcripts():
+    """The session transcripts folder: <CLAUDE_CONFIG_DIR or ~/.claude>/projects."""
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "projects"
+
+
+def session_delete(commands, cwd, rules):
+    """5.0.0 KI-166 (G54, cld form): the delete command of the line that names a path in the session transcripts
+    folder (or ~/.claude/projects) or a folder that holds it, or None. A relative path is read against cwd (after cd: not read)."""
+    gone = [c.lower() for c in rules["session_delete"]["commands"]]
+    folders = {transcripts(), pathlib.Path.home() / ".claude" / "projects"}
+    for name, rest, word in commands:
+        if name in CHANGE_DIR:
+            cwd = None
+        if name not in gone:
+            continue
+        for arg in rest:
+            if arg.startswith("-") or arg.startswith("/") and len(arg) <= 3:  # -rf, /s /q
+                continue
+            path = os.path.expandvars(os.path.expanduser(arg.strip("'\"")))
+            if not os.path.isabs(path):
+                if cwd is None:
+                    continue
+                path = os.path.join(cwd, path)
+            if any(inside(path, f) or inside(f, path) for f in folders):  # in it, or the folder holding it
+                return f"{name} {arg}"
+    return None
+
 
 def mcp_reason(tool, rules):
     mcp = rules["mcp"]
@@ -511,7 +572,7 @@ def write_reasons(tool, given, cwd, a, rules, common, guard):
     if inside(target, director):
         rel = os.path.relpath(key(target), key(director)).replace("\\", "/")
         globs = [fold(g) for g in rules["director_allow"]["globs"]]
-        if any(fnmatch.fnmatchcase(rel, g) or g.endswith("/**") and rel.startswith(g[:-2]) for g in globs):
+        if any(guard.glob_regex(g, "").fullmatch(rel) for g in globs):  # 5.0.0 KI-078: * stays in one folder
             return None, None
         return None, f"write: {tool} DIRECTOR/{rel} is not a state file (director_allow)"
     repo = common.find_repo(pathlib.Path(target).parent)
@@ -548,6 +609,8 @@ def reasons(call, a, rules, common, guard):
             return None, f"dispatch: {tool} with isolation=worktree"
         return None, f"dispatch: {tool} {given.get('subagent_type') or 'general-purpose'}"
     if tool.startswith("mcp__"):
+        if tool.split("__", 2)[-1].lower() in rules["session_delete"]["mcp_tools"]:
+            return f"session: {tool} deletes a session", None  # 5.0.0 KI-166
         return None, mcp_reason(tool, rules)
     return None, f"tool: {tool} is not on the list (GATE_RULES.json)"
 
@@ -595,6 +658,8 @@ def gate(call, argv):
     always, why = reasons(call, a, rules, common, guard)
     if always:
         return blocked(always, [APPROVE_NOTE if always.startswith("approve:") else
+                                "對話紀錄是證據，只封存不刪除（docs/11）：改用 mcp__ccd_session_mgmt__archive_session，"
+                                "或把檔案 mv 到封存資料夾，再回報總監。" if always.startswith("session:") else
                                 "這是規格閘門自己的檔（或 Claude Code 的 hook 設定、對話紀錄），Write / Edit 一律不改；"
                                 "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:

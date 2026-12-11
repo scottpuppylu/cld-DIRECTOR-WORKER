@@ -78,12 +78,35 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def stamp(text):
-    """An ISO time (Z or +00:00) as an aware datetime, or None."""
-    if not isinstance(text, str):
+PARSE_ISO = None  # 5.0.0 KI-100: the installed base _runtime.parse_iso, set by settle() / record()
+
+
+def iso_parser(tools):
+    """5.0.0 KI-100: parse_iso of the installed base tools (DIRECTOR/tools/_runtime.py), or None when that install
+    has no _runtime.py (older than 5.0.0) or it does not load."""
+    path = pathlib.Path(tools) / "_runtime.py"
+    if not path.is_file():
         return None
     try:
-        value = datetime.datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+        return getattr(load(path, "dw_runtime"), "parse_iso", None)
+    except Exception:  # noqa: BLE001 - a broken copy falls back to the rule below, never stops the hook
+        return None
+
+
+def stamp(text):
+    """An ISO time (Z or +00:00) as an aware datetime, or None.
+
+    5.0.0 KI-100: Python before 3.11 reads only 3 or 6 fraction digits; a transcript time with 1-9 digits gave None
+    on Python 3.9 and the approval never matched. The base _runtime.parse_iso reads all of them; without it (older
+    install) the same rule runs here: the fraction is padded or cut to 6 digits."""
+    if PARSE_ISO is not None:
+        return PARSE_ISO(text)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    value = re.sub(r"([T ]\d{2}:\d{2}:\d{2})[.,](\d+)", lambda m: f"{m.group(1)}.{(m.group(2) + '000000')[:6]}",
+                   text.strip().replace("Z", "+00:00"), count=1)
+    try:
+        value = datetime.datetime.fromisoformat(value)
     except ValueError:
         return None
     return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
@@ -236,6 +259,8 @@ def settle(spec, common, brief, folder, status):
     """The gate's answer once spec_gate.check gave status: (True, lines) to let the call run, (False, lines) to block.
     PASS needs a verified record of this brief (a snapshot alone, e.g. `spec_gate.py approve` run by hand, is not
     enough); NOT_APPROVED / CHANGED with a pending record that verifies writes the snapshot here."""
+    global PARSE_ISO
+    PARSE_ISO = iso_parser(pathlib.Path(spec.__file__).parent)
     try:
         data = pathlib.Path(brief).read_bytes()
     except OSError as error:
@@ -292,6 +317,8 @@ def hook(call, argv):
         return None
     tools = pathlib.Path(a.tools)
     spec, common = load(tools / "spec_gate.py", "spec_gate"), load(tools / "_common.py", "dw_common")
+    global PARSE_ISO
+    PARSE_ISO = iso_parser(tools)
     folder = pathlib.Path(a.snapshot_dir) if a.snapshot_dir else spec.default_folder(a.brief)
     try:
         data = pathlib.Path(a.brief).read_bytes()

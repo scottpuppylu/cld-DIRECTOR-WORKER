@@ -34,6 +34,24 @@ TOOLS = ROOT / "tools"
 PY = sys.executable
 checks, failures = 0, []
 
+# 5.0.0 (KI-062, C1C ruling 1): sealed from the host's git config like tools/selftest.py. The host's GIT_CONFIG_COUNT /
+# KEY_n / VALUE_n / PARAMETERS (what `git -c` hands down) and GIT_CONFIG_GLOBAL / SYSTEM / NOSYSTEM are dropped, and
+# GIT_CONFIG_GLOBAL points at the null device so ~/.gitconfig is not read either; the test repos see only the list
+# below (core.longpaths, as in the base selftest) and git's installed system config.
+GIT_SEAL_RE = re.compile(r"GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM)", re.I)
+
+
+def seal_git_env(env):
+    """Drop the host's git config variables from env (a dict or os.environ) and put selftest_claude's own in."""
+    for key in [k for k in env if GIT_SEAL_RE.fullmatch(k)]:
+        del env[key]
+    env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.longpaths", "GIT_CONFIG_VALUE_0": "true",
+                "GIT_CONFIG_GLOBAL": os.devnull})
+    return env
+
+
+seal_git_env(os.environ)
+
 SPEC_OK = """# 專案初衷卡
 - 專案：櫃台名單
 - 狀態：LOCKED
@@ -593,8 +611,8 @@ def test_gate(tmp):
              "cd then a relative DW tool"),
             ("git branch name allowed", [('            if not args[j].startswith("-") and not listing:\n',
                                           "            if False:\n")], "git -C dir branch name"),
-            ("any DIRECTOR file", [("        if any(fnmatch.fnmatchcase(rel, g) or",
-                                    "        if True or any(fnmatch.fnmatchcase(rel, g) or")],
+            ("any DIRECTOR file", [('        if any(guard.glob_regex(g, "").fullmatch(rel) for g in globs):',
+                                    "        if True:")],
              "write DIRECTOR config (not state)"),
             ("root names as prefixes", [('    if rel in [fold(n) for n in rules["repo_root_allow"]["names"]]:',
                                          '    if any(rel.startswith(fold(n)) for n in rules["repo_root_allow"]["names"]):')],
@@ -2518,6 +2536,185 @@ def test_ki_066_must_read_margin_crlf_2k(tmp):
     check("ki066: at least 2,048 B free in CRLF (Director ruling, 2 KB)", free >= 2048, f"free={free}")
 
 
+def test_ki_077_director_reviews_prelock(tmp):
+    """5.0.0 KI-077 (batch 2, cld item of REPORT_C1A): before the brief a director could not write its review files
+    (DIRECTOR/reviews/ was not in director_allow), so a blind review written before LOCK was blocked. reviews/** joins
+    orders/**, reports/**, logs/**, research/**; product code and DIRECTOR/tools still wait."""
+    repo, hook, gate = prelock_gate(tmp, "ki077")
+    for rel in ("DIRECTOR/reviews/r1.md", "DIRECTOR/reviews/2026-12/blind/pack.md", "DIRECTOR/orders/WO-1.md"):
+        code, out, err = gate("Write", {"file_path": str(repo / rel), "content": "x"})
+        check(f"ki077: Write {rel} runs before the brief", code == 0, f"{code} {err[-200:]}")
+    for rel in ("src/app.py", "DIRECTOR/reviewsx.md", "DIRECTOR/tools/x.py"):
+        code, out, err = gate("Write", {"file_path": str(repo / rel), "content": "x"})
+        check(f"ki077: Write {rel} still blocked", code == 2 and "BLOCKED" in err, f"{code} {err[-200:]}")
+    rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
+    check("ki077: reviews/** is listed", "reviews/**" in rules["director_allow"]["globs"])
+
+
+def test_ki_078_director_glob_one_folder(tmp):
+    """5.0.0 KI-078 (batch 2): director_allow matched with fnmatch, whose * crosses "/", so DIRECTOR_LOG*.md let
+    DIRECTOR/DIRECTOR_LOG_x/evil.md through before the brief. The gate now uses the base glob semantics
+    (hook_guard.glob_regex: * and ? stay in one folder, ** crosses)."""
+    repo, hook, gate = prelock_gate(tmp, "ki078")
+    for rel, want in (("DIRECTOR/DIRECTOR_LOG_2.md", 0), ("DIRECTOR/DIRECTOR_LOG.md", 0),
+                      ("DIRECTOR/RESUME_STATE_old.md", 0), ("DIRECTOR/logs/a/b/c.txt", 0),
+                      ("DIRECTOR/DIRECTOR_LOG_x/evil.md", 2), ("DIRECTOR/RESUME_STATE_x/run.py", 2),
+                      ("DIRECTOR/choice_page_a/x.html", 2)):
+        code, out, err = gate("Write", {"file_path": str(repo / rel), "content": "x"})
+        check(f"ki078: Write {rel} -> {want}", code == want, f"{code} {err[-200:]}")
+    rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
+    check("ki078: director_allow says * stays in one folder", "one folder" in rules["director_allow"].get("about", ""))
+
+
+def test_ki_079_git_log_search_prelock(tmp):
+    """5.0.0 KI-079 (batch 2; base fixed it in hook_guard): before the brief `git log -S/-G/-L` (the search word is not
+    a subcommand) and `cd DIR && git status` run in the cld gate too; `cd x && git push` still waits."""
+    repo, hook, gate = prelock_gate(tmp, "ki079")
+    for command in ("git log -S push --oneline", 'git log -G "rm -rf" -p', "git log -L 1,5:tools/hook_guard.py",
+                    "cd tools && git log -S reset", "cd sub && git status"):
+        code, out, err = gate("Bash", {"command": command})
+        check(f"ki079: {command!r} runs before the brief", code == 0, f"{code} {err[-200:]}")
+    code, out, err = gate("Bash", {"command": "cd sub && git push --force origin main"})
+    check("ki079: cd && git push still waits", code == 2 and "push" in err, f"{code} {err[-200:]}")
+
+
+def test_dynamic_exec_approve_after_lock(tmp):
+    """5.0.0 batch 2 ruling 6 (cld spec_gate_hook item of REPORT_C1A): after the brief passes, only the approve
+    commands are still blocked; a variable in command-name position (`$X DIRECTOR/tools/spec_gate.py approve`) and
+    a powershell -EncodedCommand hid them. Both are read now. Counterexamples that keep running after LOCK: a
+    resolvable `X=python; $X --version`, `$PY tools/other.py approve`, an -EncodedCommand of Get-Date, `echo hi | bash`,
+    `git commit -m "$(cat msg.txt)"`, and `$PY DIRECTOR/tools/spec_gate.py check`."""
+    import base64
+    repo, hook, gate = prelock_gate(tmp, "dynexec")
+    (repo / "DIRECTOR" / "BRIEF.md").write_text(SPEC_OK, encoding="utf-8")
+    chat_approve(repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools")
+    code, out, err = gate("Bash", {"command": "git status"})
+    check("dynexec: the gate is open after approval", code == 0, f"{code} {err[-200:]}")
+    enc = lambda text: base64.b64encode(text.encode("utf-16-le")).decode("ascii")
+    hidden = enc("python DIRECTOR/tools/spec_gate.py approve")
+    for tool, command in (("Bash", "$X DIRECTOR/tools/spec_gate.py approve"),
+                          ("Bash", '"$PY" -I -X utf8 DIRECTOR/tools/spec_gate.py --brief B approve'),
+                          ("Bash", "$PY DIRECTOR/tools/gate_check.py --snap"),
+                          ("Bash", f"powershell -EncodedCommand {hidden}"),
+                          ("Bash", f"pwsh -ec {hidden}"),
+                          ("PowerShell", f"powershell.exe -NoProfile -enc {hidden}")):
+        code, out, err = gate(tool, {"command": command})
+        check(f"dynexec: {command[:50]!r} blocked after LOCK", code == 2 and "approve:" in err, f"{code} {err[-200:]}")
+    for tool, command in (("Bash", "X=python; $X --version"), ("Bash", "$PY tools/other.py approve"),
+                          ("Bash", f"powershell -EncodedCommand {enc('Get-Date')}"), ("Bash", "echo hi | bash"),
+                          ("Bash", 'git commit -m "$(cat msg.txt)"'),
+                          ("Bash", "$PY DIRECTOR/tools/spec_gate.py check")):
+        code, out, err = gate(tool, {"command": command})
+        check(f"dynexec: {command[:50]!r} runs after LOCK", code == 0, f"{code} {err[-200:]}")
+
+
+def test_ki_166_session_delete_cld(tmp):
+    """5.0.0 KI-166 (G54, cld item of REPORT_C1A): base G54 denies deleting a session transcript, but only with the
+    hook_guard --guard-profile entry (not in the beginner install) and only under ~/.claude. The cld gate now always
+    blocks it, before and after the brief: a delete_session-type MCP tool and a delete command with a path in
+    <CLAUDE_CONFIG_DIR or ~/.claude>/projects. The exit (archive) and GATE_RULES example_allow keep running after
+    LOCK."""
+    repo, hook, gate = prelock_gate(tmp, "ki166")
+    config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+    rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
+    entry = rules["session_delete"]
+    check("ki166: purpose / why_not_remind / exit / 3+ example_allow",
+          all(entry.get(k) for k in ("purpose", "why_not_remind", "exit")) and len(entry["example_allow"]) >= 3)
+    blocked_calls = (("mcp__ccd_session_mgmt__delete_session", {"session_id": "s1"}),
+                     ("mcp__other__Purge_Sessions", {}),
+                     ("Bash", {"command": "rm ~/.claude/projects/p/abc.jsonl"}),
+                     ("Bash", {"command": f"rm -rf {config.as_posix()}"}),
+                     ("Bash", {"command": f"rm -rf {(config / 'projects' / 'p').as_posix()}"}),
+                     ("PowerShell", {"command": f"Remove-Item -Recurse '{config / 'projects'}'"}),
+                     ("Bash", {"command": f"cd {repo.as_posix()} && rm {(config / 'projects' / 'p' / 'a.jsonl').as_posix()}"}))
+    for phase in ("pre", "post"):
+        if phase == "post":
+            (repo / "DIRECTOR" / "BRIEF.md").write_text(SPEC_OK, encoding="utf-8")
+            chat_approve(repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools")
+        for tool, given in blocked_calls:
+            code, out, err = gate(tool, given)
+            check(f"ki166 {phase}: {tool} {str(given)[:60]} blocked", code == 2 and "session:" in err and "archive" in err,
+                  f"{code} {err[-200:]}")
+    for tool, command in entry["example_allow"]:
+        code, out, err = gate(tool, {"command": command} if command else {})
+        check(f"ki166 post: example_allow {tool} {command[:50]} runs", code == 0, f"{code} {err[-200:]}")
+    code, out, err = gate("Bash", {"command": "rm -rf build/"})
+    check("ki166 post: rm -rf build/ runs", code == 0, f"{code} {err[-200:]}")
+
+
+def test_ki_100_cld_stamp_any_fraction(tmp):
+    """5.0.0 KI-100 (C1C sync item 6): approval_hook.stamp read times with Python's own fromisoformat, which before
+    3.11 takes only 3 or 6 fraction digits; a transcript line written with 1, 2, 4, 5, 7, 8 or 9 digits (JS, .NET 7,
+    Go) gave None on Python 3.9 and the user's 「核准規格」 never matched. It now uses the installed base
+    _runtime.parse_iso (and the same rule when an older install has no _runtime.py). Expected values: the same
+    instant read by hand, microseconds = the first 6 digits padded with zeros."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("approval_hook_ki100", HERE / "approval_hook.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    want = datetime.datetime(2026, 12, 12, 2, 49, 3, tzinfo=datetime.timezone.utc)
+    cases = {"2026-12-12T02:49:03.1Z": 100000, "2026-12-12T02:49:03.12Z": 120000, "2026-12-12T02:49:03.1234Z": 123400,
+             "2026-12-12T02:49:03.12345Z": 123450, "2026-12-12T02:49:03.123Z": 123000,
+             "2026-12-12T02:49:03.1234567Z": 123456, "2026-12-12T02:49:03.123456789+00:00": 123456,
+             "2026-12-12T02:49:03Z": 0}
+    for runtime in (True, False):
+        hook.PARSE_ISO = hook.iso_parser(TOOLS) if runtime else None
+        check(f"ki 100: the installed _runtime.parse_iso is found ({runtime})", (hook.PARSE_ISO is not None) == runtime,
+              str(TOOLS))
+        for text, micro in cases.items():
+            got = hook.stamp(text)
+            check(f"ki 100: stamp({text}) with{'' if runtime else 'out'} _runtime", got == want.replace(microsecond=micro),
+                  repr(got))
+        check("ki 100: not a time stays None", hook.stamp("yesterday") is None and hook.stamp(None) is None, "")
+    hook.PARSE_ISO = None
+    check("ki 100: an install without _runtime.py gives no parser", hook.iso_parser(tmp) is None, str(tmp))
+
+
+def test_ki_062_cld_git_sealed(tmp):
+    """5.0.0 KI-062 (C1C sync item 8, ruling 1: git isolation for the base and every variant): selftest_claude ran its
+    test repos with the host's git config: GIT_CONFIG_COUNT / KEY_n / VALUE_n / PARAMETERS (what `git -c` hands down),
+    GIT_CONFIG_GLOBAL / SYSTEM / NOSYSTEM and ~/.gitconfig all reached them. Now, like tools/selftest.py, importing it
+    drops all of those and points GIT_CONFIG_GLOBAL at the null device. Expected values: git's own documentation
+    (git-config ENVIRONMENT); the probe sets each host variable and reads what a test repo's git sees."""
+    host_cfg = tmp / "host.gitconfig"
+    host_cfg.write_text("[user]\n\tname = HOST-NAME\n[alias]\n\thost = status\n", encoding="utf-8")
+    sys_cfg = tmp / "host-system.gitconfig"
+    sys_cfg.write_text("[user]\n\temail = host-system@example.invalid\n", encoding="utf-8")
+    repo = tmp / "r062"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], capture_output=True)
+    probe = ("import importlib.util, json, os, subprocess, sys\n"
+             f"spec = importlib.util.spec_from_file_location('stc062', {str(HERE / 'selftest_claude.py')!r})\n"
+             "m = importlib.util.module_from_spec(spec); sys.path.insert(0, os.path.dirname(spec.origin))\n"
+             "spec.loader.exec_module(m)\n"
+             "def get(key):\n"
+             f"    r = subprocess.run(['git', 'config', '--get', key], cwd={str(repo)!r}, capture_output=True, text=True)\n"
+             "    return r.stdout.strip()\n"
+             "print(json.dumps({'env': {k: v for k, v in os.environ.items() if k.upper().startswith('GIT_CONFIG')},\n"
+             "                  'name': get('user.name'), 'email': get('user.email'), 'alias': get('alias.host'),\n"
+             "                  'param': get('alias.param')}))\n")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=str(host_cfg), GIT_CONFIG_SYSTEM=str(sys_cfg), GIT_CONFIG_COUNT="1",
+               GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(tmp / "host-hooks"),
+               GIT_CONFIG_PARAMETERS="'alias.param'='log'")
+    env.pop("GIT_CONFIG_NOSYSTEM", None)
+    done = subprocess.run([PY, "-I", "-X", "utf8", "-c", probe], env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=120)
+    try:
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got = {}
+    check("ki 062: the probe ran", bool(got), done.stdout[-300:] + done.stderr[-300:])
+    seen = got.get("env", {})
+    check("ki 062: GIT_CONFIG_GLOBAL is the null device, not the host's file", seen.get("GIT_CONFIG_GLOBAL") == os.devnull,
+          str(seen))
+    check("ki 062: the host's GIT_CONFIG_SYSTEM / PARAMETERS / KEY_0 are gone",
+          "GIT_CONFIG_SYSTEM" not in seen and "GIT_CONFIG_PARAMETERS" not in seen
+          and seen.get("GIT_CONFIG_KEY_0") != "core.hooksPath", str(seen))
+    check("ki 062: a test repo's git does not see the host's global, system or -c settings",
+          got.get("name") != "HOST-NAME" and got.get("alias") != "status" and got.get("param") != "log"
+          and got.get("email") != "host-system@example.invalid", str(got))
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     keep = "--keep" in sys.argv[1:]
@@ -2531,7 +2728,10 @@ def main():
                      test_ki_020_readonly_git_prelock, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply,
                      test_ki_114_after_lock_scope, test_ki_115_readme_overrides, test_ki_116_known_limits,
                      test_ki_117_not_verified_items, test_ki_118_dw6_bypass_permissions,
-                     test_ki_066_must_read_margin_crlf_2k):
+                     test_ki_066_must_read_margin_crlf_2k, test_ki_077_director_reviews_prelock,
+                     test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
+                     test_dynamic_exec_approve_after_lock, test_ki_166_session_delete_cld,
+                     test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run

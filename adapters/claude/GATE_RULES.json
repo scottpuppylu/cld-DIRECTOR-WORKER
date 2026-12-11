@@ -85,15 +85,27 @@
     }
   },
   "director_allow": {
-    "about": "Files in the DIRECTOR folder that may be written before the brief passes (state files and the files of BOOTSTRAP step 3, by exact name; / matches folders). tools/, adapters/ and the snapshot folder are never written by Write / Edit, before or after.",
+    "about": "Files in the DIRECTOR folder that may be written before the brief passes (state files and the files of BOOTSTRAP step 3, by exact name; * and ? stay in one folder, ** crosses folders, the same glob rules as hook_guard.py, 5.0.0 KI-078; reviews/** holds the director's review files, 5.0.0 KI-077). tools/, adapters/ and the snapshot folder are never written by Write / Edit, before or after.",
     "globs": ["BRIEF.md", "RESUME_STATE*.md", "DIRECTOR_STATE.md", "INDEX.md", "DECISION_REGISTER.md", "PO_PENDING.md",
               "GUARDS.md", "DIRECTOR_LOG*.md", "HANDOFF_MANIFEST.md", "BASELINE_METRICS.md", "choice_page*.html", ".gitignore", "DIRECTOR_OPERATING_RULES.md",
               "ACTIVE_WORKSTREAMS.md", "RISK_REGISTER.md", "director_work.json", "orders/**",
-              "reports/**", "logs/**", "research/**"]
+              "reports/**", "reviews/**", "logs/**", "research/**"]
   },
   "repo_root_allow": {
     "about": "Files at the top of the checkout that may be written before the brief passes, by exact name (the fast paths and BOOTSTRAP step 4 write them).",
     "names": ["CLAUDE.md", ".gitignore", "CLAUDE.local.md"]
+  },
+  "session_delete": {
+    "about": "5.0.0 KI-166 (G54 of guard_rules.json, cld form): always blocked, before and after the brief: an MCP tool whose last name part is one of mcp_tools (delete_session...), and a delete command (commands) with a path in the session transcripts folder <CLAUDE_CONFIG_DIR or ~/.claude>/projects. G54 itself is only active with the hook_guard --guard-profile entry (--runtime-guard); this one also covers the beginner install and a CLAUDE_CONFIG_DIR folder.",
+    "purpose": "a session transcript is evidence: it is archived, never deleted (docs/11; resume, audits and the chat approval read it)",
+    "why_not_remind": "a deleted transcript cannot be restored; a reminder comes after the loss",
+    "exit": "archive the session (mcp__ccd_session_mgmt__archive_session) or move the file into an archive folder (mv), and report it to the Director",
+    "mcp_tools": ["delete_session", "delete_sessions", "purge_session", "purge_sessions", "destroy_session", "remove_session"],
+    "commands": ["rm", "rmdir", "rd", "del", "erase", "unlink", "shred", "remove-item", "ri", "trash", "trash-put"],
+    "example_allow": [["mcp__ccd_session_mgmt__archive_session", ""], ["mcp__ccd_session_mgmt__list_sessions", ""],
+                      ["Bash", "mv ~/.claude/projects/p/abc.jsonl ~/.claude/projects/p/archive/abc.jsonl"],
+                      ["Bash", "rm notes/projects/abc.jsonl"], ["Bash", "ls ~/.claude/projects"],
+                      ["mcp__claude-artifacts__delete_artifact", ""]]
   },
   "git_commit_allow": {
     "about": "BOOTSTRAP step 4.3: before the brief passes, git add and git commit run only for these files at the top of the checkout, by exact name: git add -- NAME, git [-c user.name=.. -c user.email=..] commit -m MSG [-q] [--] NAME (with file names git commits only those files, never other staged changes). Any other option waits.",
