@@ -52,7 +52,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 - 寫：只有 `DIRECTOR/` 的狀態檔和 BOOTSTRAP 第 3 步列的檔（`director_allow`：`DIRECTOR_OPERATING_RULES.md`、`ACTIVE_WORKSTREAMS.md`、`RISK_REGISTER.md`、`director_work.json` 等，照全名比對，不用萬用字元）、checkout 最上層的 `CLAUDE.md`、`CLAUDE.local.md` 和 `.gitignore`（照全名比對），以及不在任何 git checkout 裡的檔。
 - 一般模式建置要跑的（BOOTSTRAP 第 3、4、7、11 步）：`bootstrap_repo.py`（`--add` 只能是 `CLAUDE.local.md`）、`setup_project_settings.py` 的報告模式（`--apply` 等規格）、`git check-ignore`，和第 4.3 步的本機 commit：`git add -- CLAUDE.md`、`git [-c user.name=… -c user.email=…] commit -m 訊息 [-q] [--] CLAUDE.md`（`git_commit_allow`）。commit 一定要寫檔名，只能是最上層的 `CLAUDE.md`；有檔名時 git 只 commit 那個檔，暫存區裡別的改動不會被帶進去。其他 `git -c` 設定和 commit 選項一律等規格。
 
-規格通過後也一律擋：從 shell 跑 `spec_gate.py approve`（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`）、`gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）和 `approval_hook.py`，以及寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`）。
+規格通過後只剩這些照擋（5.0.0 KI-114 改清楚）：從 shell 跑 `spec_gate.py approve`（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`）、`gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）和 `approval_hook.py`；用 Write／Edit 寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`）。規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣（「已知的繞過方式」第 1 點）。由 `test_ki_114_after_lock_scope` 驗。
 
 **規格只由使用者本人核准，在對話裡打一句就行（4.0.1+cld.4）**。代理先把初衷卡補成 `LOCKED`（版次、使用者確認時間和原話），再請使用者打「核准規格」（也可以是「我核准規格」、「核准規格 版次 2」、`approve spec`；整句要完全一樣，句尾可加「。」或「！」）。不用開終端機，也不用打 `!` 指令。分兩段，讓代理寫的或讀到的東西都核准不了：
 
@@ -68,9 +68,9 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 
 ### 已知的繞過方式
 
-1. 規格通過後，除了核准和閘門自己的檔，什麼都放行，包括 shell 寫檔。
+1. 規格通過後，除了上面「只剩這些照擋」那幾條（shell 跑核准指令；用 Write／Edit 寫閘門自己的檔），什麼都放行，包括 shell 寫檔，連 shell 寫進 `DIRECTOR/tools`、快照資料夾、對話紀錄也放行（第 14 點是它的後果）。
 2. `DIRECTOR/tools` 裡的 DW 工具被當成可信任的。例如 `choice_reconcile.py --db`、`resume_archive.py --execute` 可以寫到任何地方，`bootstrap_repo.py --repo` 可以指向任何 checkout（只寫固定的 exclude 行）。
-3. `SendMessage` 不經過閘門判斷（留到 3.0.x）。
+3. `SendMessage` 不經過閘門判斷：它是對已經在跑的工作者說話，閘門分不出哪一則算派新工作、哪一則只是回覆；開新工作者（`Agent`／`Task`、`mcp__ccd_session__start_session`）照舊等規格。見下面「已知限制」。
 4. `.git` 讀不到時，那個位置會被當成「不在 git checkout 裡」，寫入就放行。
 5. Claude Code 低於 2.1.295：hook 壞掉時呼叫照常執行。
 6. `disableAllHooks`（使用者、managed、專案、local 任一層）或 managed 的 `allowManagedHooksOnly`：閘門完全不跑。
@@ -82,9 +82,25 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 12. 包裝字串的 `>` 檢查是粗略的：看不懂的寫法（例如用變數組出 `>`、`printf` 產生的命令再交給 `bash`）一樣抓不到；包裝裡字串含 `>` 的唯讀命令則會被誤擋。
 13. BOOTSTRAP 第 11 步的 `DIRECTOR/tools/guard_check.py`：4.0.1+cld.4 起由 `hooks.py apply` 放進去（見「安裝」），不用使用者自己放；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
 14. 對話裡核准（4.0.1+cld.4）防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息再配一份紀錄。閘門的 Write／Edit 擋得住，shell 擋不住。
-15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序沒有實測；紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好。
+15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序官方文件沒寫，也沒有實測；設計不靠這個順序：紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好（下面「官方文件查到的和還沒證實的」第 3 項）。
 16. 同一句話不能核准兩份規格（用 `uuid` 記），但同一份規格裡，使用者打的任何一句完全相符的核准句都算，不管當時代理有沒有請他打。
 17. 降級核對（KI-018）比嚴格核對弱：在不寫 `origin` 的版本，別的來源送進來、又沒標 `isMeta` 的使用者訊息分不出來。補強的是待確認紀錄本身（只有 UserPromptSubmit 會寫，閘門擋代理寫快照資料夾）和「同一個 session」。
+
+### 已知限制（5.0.0 整理，KI-116）
+
+3.0.0 寫在 `CHANGELOG.md`「已知限制／留到 3.0.x」的項目，到 5.0.0 的實際狀況（那段是歷史紀錄，不改；以這張表為準）。由 `test_ki_116_known_limits` 驗表上寫「已修」的項目。
+
+| 項目 | 現在 | 為什麼 | 碰到時怎麼辦 |
+|---|---|---|---|
+| `SendMessage` 派工 | 照舊放行 | 它是對已經在跑的工作者說話；要擋就得先定「哪些訊息算派工」，否則一般回報也會被擋 | 開新工作者（`Agent`、`start_session`）照舊等規格；要管已在跑的工作者，看它自己的 session 有沒有裝閘門 |
+| P2-3 別的 repo 擋、repo 外放 | 照舊 | 規格通過前寫別的 repo 的產品碼擋下比較安全；不在任何 git checkout 裡的檔放行（第 10 點） | 筆記寫進 `DIRECTOR/` 的狀態檔或 checkout 外的資料夾；使用者層的 `.claude/settings*.json` 現在一律擋（self） |
+| P2-5 `\\?\` 長路徑前綴 | 已修 | 閘門先用基板的 `hook_guard.plain` 拿掉前綴和串流名稱，再比對；指不到磁碟或網路分享的裝置路徑擋下 | — |
+| P2-7 命令綁 `sys.executable` | 照舊 | 改比對方式要連帶改 doctor 的找法 | 換了 Python，`hooks.py check` 報 MISSING；用同一支 Python 再跑一次 `hooks.py apply` |
+| P2-8 shlex 讀不懂的使用者 hook | 照舊 | 讀不懂時當成不是 cld 的；`apply` 會先備份 | `hooks.py apply` 前已備份到 `.git/director-settings-backup`；改成 shlex 讀得懂的寫法再跑一次 |
+| P2-9 新開的 worktree 沒有 hook | 部分修好 | `hooks.py apply`／`check` 會處理那時所有的 worktree（`git worktree list`）；之後才開的不會自動有 | 開完 worktree 再跑一次 `hooks.py apply`；`hooks.py check` 會對沒裝的 worktree 報 MISSING |
+| P2-11 inject matcher 比對方式 | 已修 | 官方：matcher 含字母、數字、`_`、`-`、逗號、豎線、空格以外的字就當 JavaScript 正規表示式，不錨定（https://code.claude.com/docs/en/hooks ）；`post_tool_hook.py` 改用 `search`，和 Claude Code 一樣 | 使用者自訂的 inject matcher 仍會被 `hooks.py apply` 換回 cld 的 |
+| P2-13 base_sync 沒釘基板 commit | 已修（KI-098） | `BASE_SYNC.json` 記 `base_commit`，`base_sync_check` 比那個 commit 的內容 | — |
+| `--live` 探測 | 沒做 | 要開真的 Claude Code session（登入、額度），CI 跑不了；這條線不准用 `claude -p` | `hooks.py check` 只查設定和檔案；真實 session 的證據見 `docs/11_claude_desktop.md`（2026-11-04 bypassPermissions 的 worker 照樣被擋 `git push`、`git clean -fd`） |
 
 ## `hooks.py check` 的結果
 
@@ -152,7 +168,14 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 
 - 查到（2026-12）：InstructionsLoaded 的欄位是 `file_path`、`memory_type`、`load_reason`（另有 `globs`、`trigger_file_path`、`parent_file_path`），exit code 不管用，不能擋（https://code.claude.com/docs/en/hooks#instructionsloaded）。statusLine 在 session 開始、每則新回覆、`/compact` 之後、權限模式改變、`refreshInterval` 到時、和 `resets_at` 到時都會重跑，300 ms 內的變化合成一次（https://code.claude.com/docs/en/statusline#when-the-status-line-updates）。deny 在 `bypassPermissions` 也擋（https://code.claude.com/docs/en/permission-modes ）。同一事件符合條件的 hook 會同時跑（https://code.claude.com/docs/en/hooks ），所以 Stop 陣列的 lang → stop_gate 只是寫的順序，兩支各自判斷、各自擋。
 - 查到（2026-12-05，cld.3，https://code.claude.com/docs/en/hooks ）：PreToolUse 要擋，用 exit 0 加 `hookSpecificOutput` 的 `permissionDecision: "deny"` 和 `permissionDecisionReason`（理由給 Claude 看）；PreToolUse 最上層的 `decision`／`reason` 已不建議用（`approve`／`block` 對應到 `allow`／`deny`）。Stop 要擋，用 `decision: "block"` 加 `reason`。`systemMessage` 是給使用者看的提醒。Stop 的 `additionalContext` 會讓對話繼續，所以提醒不用它。官方建議印 JSON 時用 exit 0。
-- 還沒證實（NOT_VERIFIED）：子代理載入規則檔時 InstructionsLoaded 會不會觸發；`settings.json` 的 `env` 有沒有傳到 hook 程序（官方 https://code.claude.com/docs/en/env-vars 說 `env` 會套到 session 和它啟動的子程序；沒開真的 session 實測，所以 DW6 另有 `director_sessions` 可用）；Stop 和 PreToolUse 在 exit 0 時印的提醒 Claude 看不看得到（文件只說 UserPromptSubmit、SessionStart 這類事件的 stdout 會給 Claude，Stop／PreToolUse 沒提）；兩支 Stop hook 同時擋時，Claude 收到一個還是兩個理由。這些沒有開真的 session 實測。
+- 逐項狀態（5.0.0 KI-117，官方文件 2026-12-12 再查一次；「沒實測」的都需要開真的 session，這條線不准用 `claude -p`，列給總監決定）：
+  1. `bypassPermissions` 下 deny 和 hook 照擋：**已證實**。官方：deny 在每個模式都擋，包括 `bypassPermissions`（https://code.claude.com/docs/en/permission-modes ）；PreToolUse hook 擋下的呼叫維持擋下（https://code.claude.com/docs/en/permissions ）；真實 session 證據見 `docs/11_claude_desktop.md`（2026-11-04）。hook 這一層由 `test_ki_118_dw6_bypass_permissions` 驗：六種 `permission_mode` 判斷一樣。
+  2. InstructionsLoaded 的欄位：**已證實**（上一項）。子代理載入規則檔時會不會觸發：**官方沒寫**，沒實測。不影響安全：沒有載入紀錄時 `doctor.py --rules-load` 報缺，不會報通過。
+  3. UserPromptSubmit 和寫對話紀錄的先後：**官方沒寫**（只說 Stop 時對話紀錄可能還沒寫進最後一則），沒實測。設計不靠它（「已知的繞過方式」第 15 點）。
+  4. `settings.json` 的 `env` 傳到 hook：**從文件推得**，沒實測（官方 https://code.claude.com/docs/en/env-vars 說 `env` 套到 session 和它啟動的子程序；hooks 文件說 hook 程序繼承上層環境）。DW6 另有 `runtime.roles.director_sessions` 可用，不靠 `env`。
+  5. Stop、PreToolUse 在 exit 0 時印的純文字：**官方寫了不給 Claude**（只有 UserPromptSubmit、UserPromptExpansion、SessionStart、PostModelSwitch 的 stdout 會給 Claude；exit 0 的 stderr Claude 看不到）。所以 cld 一律經 `hook_json.py` 轉成 JSON（`permissionDecision`、`decision`、`additionalContext`、`systemMessage`）。
+  6. 兩支 Stop hook 同時擋時 Claude 收到幾個理由：**官方沒寫**合併方式（同一事件的 hook 同時跑，`additionalContext` 會全部給 Claude）。cld 不靠這個：兩支各自判斷、各自擋。
+  7. Desktop 版畫面上怎麼顯示 hook 的提醒：**沒實測**（要真的 Desktop session）。只影響顯示，不影響擋不擋。
 
 ## 和基板同步
 

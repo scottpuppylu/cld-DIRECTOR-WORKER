@@ -1228,6 +1228,46 @@
       "expect": "git documentation of each command's read and write forms: read-only git (rev-list, cat-file, grep, tag -l, remote -v, config --get, stash list, reflog, ...) runs before LOCK; write forms, -c and output to a file still wait",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_114_after_lock_scope",
+      "ki": "KI-114",
+      "added": "5.0.0",
+      "expect": "spec_gate_hook after approval: Write/Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, .claude settings and the transcripts and the approve commands from the shell stay blocked; shell writes run (known bypass 1); adapters/claude/README.md says exactly that",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_115_readme_overrides",
+      "ki": "KI-115",
+      "added": "5.0.0",
+      "expect": "the root README 沿用上游 names every override of adapters/claude/BASE_SYNC.json with the count and points to it; the series section names the pinned base_commit; readme_check PASS",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_116_known_limits",
+      "ki": "KI-116",
+      "added": "5.0.0",
+      "expect": "adapters/claude/README.md has one known-limits table (SendMessage, P2-3/5/7/8/9/11/13, --live) with state, why and what to do; fixed items behave so: long-path prefix on DIRECTOR state files, BashOutput gets the inject scan as Claude Code's unanchored matcher picks it, SendMessage free and new workers wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_117_not_verified_items",
+      "ki": "KI-117",
+      "added": "5.0.0",
+      "expect": "the NOT_VERIFIED list is one numbered item each with what the official hooks / permissions / env-vars docs say (verified, inferred, not in the docs, not tested) and why cld is safe either way",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_118_dw6_bypass_permissions",
+      "ki": "KI-118",
+      "added": "5.0.0",
+      "expect": "official permission modes docs: a PreToolUse hook block holds in every mode; the DW6 (director only dispatches) hooks decide the same for permission_mode default, plan, acceptEdits, auto, dontAsk and bypassPermissions, onFailure block; a guard that skips DW6 under bypassPermissions is caught",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }

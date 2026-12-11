@@ -95,7 +95,7 @@ def dispatch(a, raw):
             code, text = 1, ""
         parts += answers(text)
     if event == "PostToolUse" and isinstance(tool, str):
-        if a.inject and INJECT_MATCHER.fullmatch(tool):
+        if a.inject and INJECT_MATCHER.search(tool):  # 5.0.0 P2-11: unanchored, as Claude Code
             try:
                 parts += answers(load(a.inject, "inject_scan").hook(raw.decode("utf-8", errors="replace")) or "")
             except Exception:  # noqa: BLE001 - a warning is help, never a reason for the hook to fail

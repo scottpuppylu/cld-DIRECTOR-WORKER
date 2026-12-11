@@ -2302,6 +2302,191 @@ def test_identity():
           str(ci))
 
 
+def test_ki_114_after_lock_scope(tmp):
+    """5.0.0 KI-114 (OMISSIONS B04): the README said that after the brief passes the gate "also always blocks" writes
+    into DIRECTOR/tools, the snapshot folder and the transcripts, while known bypass 1 said shell writes run. Expected
+    values from spec_gate_hook (write_reasons: the gate's own files are `self` for Write / Edit only; shell_reasons:
+    only the approve commands are `always`): after approval a shell write there runs, a Write / Edit there and the
+    approve commands stay blocked. The README says exactly that and points at bypass 1."""
+    repo, tools = project(tmp, "ki114")
+    director = repo / "DIRECTOR"
+    brief = director / "BRIEF.md"
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    hook = [HERE / "spec_gate_hook.py", "--tools", tools, "--brief", brief, "--director", director]
+
+    def gate(tool, given):
+        return run(hook, json.dumps({"tool_name": tool, "tool_input": given, "cwd": str(repo)}))
+
+    chat_approve(brief, tools)
+    code, _, err = gate("Write", {"file_path": str(repo / "src" / "a.py"), "content": "x"})
+    check("ki114: the brief is approved in the chat (a product write runs)", code == 0, err[-300:])
+    config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+    for label, tool, given, want in (
+            ("a shell write into DIRECTOR/tools runs", "Bash", {"command": "echo x > DIRECTOR/tools/x.py"}, 0),
+            ("a shell write into the snapshot folder runs", "Bash", {"command": "echo x > DIRECTOR/brief-history/x.md"},
+             0),
+            ("Write into DIRECTOR/tools is blocked", "Write", {"file_path": str(director / "tools" / "x.py"),
+                                                              "content": "x"}, 2),
+            ("Write into DIRECTOR/adapters is blocked", "Write", {"file_path": str(director / "adapters" / "x.py"),
+                                                                 "content": "x"}, 2),
+            ("Write into the snapshot folder is blocked", "Write", {"file_path": str(director / "brief-history" / "x.md"),
+                                                                   "content": "x"}, 2),
+            ("Write .claude/settings.local.json is blocked", "Write", {
+                "file_path": str(repo / ".claude" / "settings.local.json"), "content": "{}"}, 2),
+            ("Write into the transcripts is blocked", "Write", {"file_path": str(config / "projects" / "p" / "x.jsonl"),
+                                                               "content": "{}"}, 2),
+            ("spec_gate.py approve from the shell is blocked", "Bash",
+             {"command": "python DIRECTOR/tools/spec_gate.py approve --brief DIRECTOR/BRIEF.md"}, 2),
+            ("gate_check.py --snapshot from the shell is blocked", "Bash",
+             {"command": "python DIRECTOR/tools/gate_check.py --snapshot DIRECTOR/brief-history"}, 2),
+            ("approval_hook.py from the shell is blocked", "Bash",
+             {"command": "python DIRECTOR/adapters/claude/approval_hook.py"}, 2)):
+        code, _, err = gate(tool, given)
+        check(f"ki114: after approval, {label}", code == want, f"{code} {err[-200:]}")
+    readme = (HERE / "README.md").read_text(encoding="utf-8")
+    check("ki114: the README says what stays blocked after approval and that shell writes run there too",
+          "規格通過後只剩這些照擋" in readme and "規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣" in readme, "README")
+    check("ki114: the old sentence 'also always blocks' is gone (it contradicted bypass 1)",
+          "規格通過後也一律擋" not in readme, "README")
+
+
+def test_ki_115_readme_overrides(tmp):
+    """5.0.0 KI-115 (OMISSIONS B29, cld part): the root README must name every override BASE_SYNC.json registers and
+    where the reasons are, and its series section must name the base commit BASE_SYNC.json pins (it named 6ed4b2d while
+    BASE_SYNC said 6d4730d). cld uses the base selftest hook point, so tools/selftest.py is not an override."""
+    root = HERE.parent.parent
+    sync = json.loads((HERE / "BASE_SYNC.json").read_text(encoding="utf-8"))
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    up = readme.split("\n## 沿用上游", 1)[-1].split("\n## ", 1)[0]
+    missing = [name for name in sync["overrides"] if f"`{name}`" not in up]
+    check("ki115: 沿用上游 names every override of BASE_SYNC.json", not missing, missing)
+    check("ki115: ... with the count and BASE_SYNC.json as the place of the reasons",
+          f"覆寫 {len(sync['overrides'])} 檔" in up and "`adapters/claude/BASE_SYNC.json`" in up, up[:300])
+    check("ki115: tools/selftest.py is not an override (the base hook point runs selftest_claude.py)",
+          "tools/selftest.py" not in sync["overrides"], list(sync["overrides"]))
+    series = readme.split("\n## 所屬系列", 1)[-1].split("\n## ", 1)[0]
+    check("ki115: the series section names the base commit BASE_SYNC.json pins", f"`{sync['base_commit']}`" in series,
+          series[:200])
+    code, out, err = run([TOOLS / "readme_check.py", "--repo", root])
+    check("ki115: readme_check PASS on the cld README", code == 0 and "README_CHECK: PASS" in out, out + err)
+
+
+def test_ki_116_known_limits(tmp):
+    """5.0.0 KI-116 (OMISSIONS B33): the cld known limits of 3.0.0 (SendMessage, P2-3, P2-5, P2-7/8/9/11, P2-13,
+    --live) sat in an old CHANGELOG section with no current state. Expected values: the adapter README has one table
+    with each item, its state, why and what to do; the items it calls fixed behave so - a long-path-prefixed path to a DIRECTOR state
+    file runs before the brief (P2-5), BashOutput gets the inject warning as Claude Code's unanchored matcher `Bash`
+    picks it (P2-11, official hooks docs: a matcher with other characters is a JavaScript regex, not anchored), and
+    SendMessage stays free while a new worker waits."""
+    readme = (HERE / "README.md").read_text(encoding="utf-8")
+    title = "### 已知限制（5.0.0 整理，KI-116）"
+    table = readme.split(title, 1)[1].split("\n## ", 1)[0] if title in readme else ""
+    rows = [line for line in table.splitlines() if line.startswith("| ") and not line.startswith("| 項目")]
+    for item in ("`SendMessage`", "P2-3", "P2-5", "P2-7", "P2-8", "P2-9", "P2-11", "P2-13", "`--live`"):
+        row = next((r for r in rows if r.startswith("| " + item)), "")
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        check(f"ki116: the known-limits table has {item} with state, why and what to do",
+              len(cells) == 4 and all(cells), row)
+    check("ki116: bypass 3 no longer says 'left to 3.0.x'", "（留到 3.0.x）" not in readme, "README")
+    rules = json.loads((HERE / "GATE_RULES.json").read_text(encoding="utf-8"))
+    check("ki116: GATE_RULES free_tools about no longer calls SendMessage a 3.0.x limit",
+          "3.0.x" not in rules["free_tools"]["about"], rules["free_tools"]["about"])
+    repo, hook, gate = prelock_gate(tmp, "ki116")
+    if os.name == "nt":
+        code, _, err = gate("Write", {"file_path": "\\\\?\\" + str(repo / "DIRECTOR" / "RESUME_STATE.md"), "content": "x"})
+        check("ki116 P2-5: a \\\\?\\ path to a DIRECTOR state file runs before the brief", code == 0, err[-200:])
+        code, _, err = gate("Write", {"file_path": "\\\\?\\" + str(repo / "app.py"), "content": "x"})
+        check("ki116 P2-5: a \\\\?\\ path to product code still waits", code == 2, err[-200:])
+    code, _, err = gate("SendMessage", {"to": "w1", "message": "繼續"})
+    check("ki116: SendMessage to a running worker runs before the brief", code == 0, err[-200:])
+    for tool, given in (("Agent", {"prompt": "x", "subagent_type": "general-purpose"}),
+                        ("mcp__ccd_session__start_session", {"title": "w", "prompt": "x"})):
+        code, _, err = gate(tool, given)
+        check(f"ki116: a new worker ({tool}) still waits for the brief", code == 2, err[-200:])
+    d = tmp / "ki116-inject"
+    d.mkdir()
+
+    def inject(script, tool):
+        body = {"session_id": "s1", "cwd": str(d), "hook_event_name": "PostToolUse", "tool_name": tool,
+                "tool_input": {"bash_id": "b1"}, "tool_response": {"stdout": PLANTED}}
+        return run([script, "--inject", TOOLS / "inject_scan.py"], json.dumps(body, ensure_ascii=False))
+
+    code, out, _ = inject(HERE / "post_tool_hook.py", "BashOutput")
+    check("ki116 P2-11: BashOutput gets the inject warning (Claude Code matches `Bash` anywhere in the name)",
+          code == 0 and "additionalContext" in answer(out), out)
+    code, out, _ = inject(HERE / "post_tool_hook.py", "Write")
+    check("ki116 P2-11: Write still gets no inject scan", code == 0 and not answer(out), out)
+    mutant = mutant_file(HERE / "post_tool_hook.py", [("INJECT_MATCHER.search(tool)", "INJECT_MATCHER.fullmatch(tool)")],
+                         tmp / "ki116-mutant" / "post_tool_hook.py")
+    if mutant:
+        code, out, _ = inject(mutant, "BashOutput")
+        check("ki116 mutant killed: the anchored fullmatch misses BashOutput", not answer(out), out)
+
+
+def test_ki_117_not_verified_items(tmp):
+    """5.0.0 KI-117 (OMISSIONS C19): the NOT_VERIFIED list was one line with no state per item. Expected values: one
+    numbered item each, with what the official docs say (checked 2026-12-12) - verified, inferred from the docs, not in
+    the docs, or not tested - and why cld is safe either way."""
+    readme = (HERE / "README.md").read_text(encoding="utf-8")
+    head = "- 逐項狀態（5.0.0 KI-117"
+    part = readme.split(head, 1)[1].split("\n## ", 1)[0] if head in readme else ""
+    lines = [line.strip() for line in part.splitlines()]
+    for n, topic, states in (("1.", "bypassPermissions", ("**已證實**", "test_ki_118_dw6_bypass_permissions")),
+                             ("2.", "InstructionsLoaded", ("**已證實**", "**官方沒寫**")),
+                             ("3.", "UserPromptSubmit", ("**官方沒寫**",)),
+                             ("4.", "`env`", ("**從文件推得**", "director_sessions")),
+                             ("5.", "exit 0", ("**官方寫了不給 Claude**", "hook_json.py")),
+                             ("6.", "兩支 Stop hook", ("**官方沒寫**",)),
+                             ("7.", "Desktop", ("**沒實測**",))):
+        line = next((entry for entry in lines if entry.startswith(n + " ")), "")
+        check(f"ki117: item {n} ({topic}) states {', '.join(states)}", topic in line and all(s in line for s in states),
+              line[:200])
+    check("ki117: the old one-line NOT_VERIFIED list is gone", "- 還沒證實（NOT_VERIFIED）：子代理載入規則檔時" not in readme,
+          "README")
+    check("ki117: known bypass 15 points at item 3", "官方文件沒寫，也沒有實測；設計不靠這個順序" in readme, "README")
+
+
+def test_ki_118_dw6_bypass_permissions(tmp):
+    """5.0.0 KI-118 (OMISSIONS D05): DW6 (the Director only dispatches and reviews) was never checked under
+    bypassPermissions. Official docs: permission_mode is a common hook input field (default, plan, acceptEdits, auto,
+    dontAsk, bypassPermissions); a call a PreToolUse hook blocked stays blocked in every mode. Expected values: the
+    hook layer decides the same in every mode - product write, shell write and commit blocked, DIRECTOR/RESUME_STATE.md
+    allowed - and the DW6 entry has onFailure block. A real session in bypassPermissions is a separate check (README,
+    official docs and real-session notes, item 1)."""
+    home = tmp / "ki118-home"
+    home.mkdir()
+    repo, tools, cfg = cld_project(tmp, "ki118")
+    code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--only-this", "--director-no-edit", "--apply")
+    check("ki118: the DW6 setup applies", code == 0, out + err)
+    data = settings(repo)
+    guard = [h for e in (data.get("hooks") or {}).get("PreToolUse") or [] for h in e.get("hooks") or []
+             if "hook_guard.py" in str(h.get("command")) and "--hook pre-tool" in str(h.get("command"))]
+    check("ki118: the DW6 hook_guard entry has onFailure block (a hook that cannot start blocks, in every mode)",
+          bool(guard) and all(h.get("onFailure") == "block" for h in guard), guard)
+    env = dict(os.environ, DW_SESSION_ROLE="director")
+    cases = (("writes product code", "Write", {"file_path": str(repo / "app.py"), "content": "x"}, "block"),
+             ("shell-writes product code", "Bash", {"command": "echo x > app.py"}, "block"),
+             ("commits", "Bash", {"command": "git commit -m x"}, "block"),
+             ("writes DIRECTOR/RESUME_STATE.md", "Write", {"file_path": str(repo / "DIRECTOR" / "RESUME_STATE.md"),
+                                                          "content": "x"}, "allow"))
+    for what, tool, given, want in cases:
+        for mode in ("default", "plan", "acceptEdits", "auto", "dontAsk", "bypassPermissions"):
+            verdict, codes = pre_tool_verdict(data, dict(pre_call(repo, tool, given), permission_mode=mode), repo, env)
+            check(f"ki118: permission_mode {mode}: the Director {what} -> {want}", verdict == want, codes)
+    deployed = repo / "DIRECTOR" / "tools" / "hook_guard.py"
+    saved = deployed.read_bytes()
+    try:
+        if mutant_file(deployed, [("    if is_director(call, roles):",
+                                   "    if is_director(call, roles) and call.get(\"permission_mode\") != \"bypassPermissions\":")],
+                       deployed):
+            verdict, _ = pre_tool_verdict(data, dict(pre_call(repo, "Write", cases[0][2]), permission_mode="bypassPermissions"),
+                                          repo, env)
+            check("ki118 mutant killed: a guard that skips DW6 under bypassPermissions lets the product write run",
+                  verdict == "allow", verdict)
+    finally:
+        deployed.write_bytes(saved)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     keep = "--keep" in sys.argv[1:]
@@ -2312,7 +2497,9 @@ def main():
         for test in (test_dispatcher, test_gate, test_general_walk, test_hooks, test_beginner_fast_path,
                      test_base_sync, test_cld_wiring, test_review_fixes, test_cld_json, test_round_guard, test_hook_fail_expected,
                      test_chat_approval, test_ki_018_approval_without_origin_kind, test_ki_019_artifact_tools_prelock,
-                     test_ki_020_readonly_git_prelock, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply):
+                     test_ki_020_readonly_git_prelock, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply,
+                     test_ki_114_after_lock_scope, test_ki_115_readme_overrides, test_ki_116_known_limits,
+                     test_ki_117_not_verified_items, test_ki_118_dw6_bypass_permissions):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run

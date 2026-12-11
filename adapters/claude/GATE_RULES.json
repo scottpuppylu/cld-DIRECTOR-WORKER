@@ -2,7 +2,7 @@
   "schema_version": 1,
   "about": "What spec_gate_hook.py lets run before the brief passes spec_gate (R6, PLAN 6.3). Anything not named here waits for the brief. Add to a list to allow more; hooks.py apply copies this file next to the hook and hooks.py check compares its SHA-256.",
   "free_tools": {
-    "about": "Built-in tools that write no repo file and start no worker (Artifact*: the PO page lives on claude.ai; 5.0.0 KI-019: the four names the agent tool lists of current Claude Code still give, ArtifactCheck added). SendMessage continues a worker that already runs: a 3.0.x limit (CHANGELOG).",
+    "about": "Built-in tools that write no repo file and start no worker (Artifact*: the PO page lives on claude.ai; 5.0.0 KI-019: the four names the agent tool lists of current Claude Code still give, ArtifactCheck added). SendMessage talks to a worker that already runs; the gate cannot tell a new job from a reply, so it stays free and new workers (Agent, start_session) still wait (adapters/claude/README.md, known limits, 5.0.0 KI-116).",
     "names": ["AskUserQuestion", "TodoWrite", "TodoRead", "ToolSearch", "Skill", "ListSkills", "SearchSkills", "ListPlugins",
               "SearchPlugins", "EnterPlanMode", "ExitPlanMode", "TaskOutput", "BashOutput", "KillShell", "KillBash", "TaskStop",
               "ListMcpResourcesTool", "ReadMcpResourceTool", "ExitWorktree", "SendMessage", "Artifact", "ArtifactComments",
