@@ -11,7 +11,8 @@ fixed (default) is read-only and runs before the brief passes (GATE_RULES.json: 
                hook_guard / danger guard) in every worktree; only its own "copies cannot be compared" WARN (it runs
                from the deployed copy) is not a problem
   settings     setup_project_settings.py report mode, every worktree OK; MISSING hooks.PostToolUse /
-               hooks.PostToolUseFailure (the cld G3 collapse into post_tool_hook.py, checked by `hooks` above) and
+               hooks.PostToolUseFailure (the cld G3 collapse into post_tool_hook.py, checked by `hooks` above; a named
+               classic hook such as `inject_scan.py` only while the dispatcher carries its option) and
                entries marked "(not wanted)" (flags this check does not know) do not count; any other line does
   ignored      git -C REPO check-ignore -q .claude/settings.local.json
   setup        setup_check.py <D> (PO page line and pin, PO_PENDING, RESUME_STATE header, director_work.json)
@@ -34,6 +35,11 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 PY = [sys.executable, "-I", "-X", "utf8"]
 G3_ITEMS = re.compile(r"hooks\.PostToolUse(?:Failure)?")
+# 5.0.0 (base KI-168): the base now names the classic post hook it misses ("hooks.PostToolUse inject_scan.py"), and
+# inject_scan is on by default; after the G3 collapse that hook runs inside post_tool_hook.py (--inject / --audit /
+# --poll), so the item counts only when the worktree's dispatcher does not carry that option.
+G3_SCRIPT = re.compile(r"hooks\.PostToolUse(?:Failure)?\s+(audit_log|inject_scan|poll_hint)\.py")
+G3_OPTION = {"audit_log": "--audit", "inject_scan": "--inject", "poll_hint": "--poll"}
 COPIES_WARN = "WARN        copies:"
 
 
@@ -66,6 +72,26 @@ def split_items(inside):
     return [x for x in out + [cur.strip()] if x]
 
 
+def dispatcher_options(worktree):
+    """The options of the cld post dispatcher (post_tool_hook.py) in that worktree's settings.local.json."""
+    try:
+        data = json.loads((pathlib.Path(worktree) / ".claude" / "settings.local.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    return " ".join(str(h.get("command", "")) for event in ("PostToolUse", "PostToolUseFailure")
+                    for e in ((hooks or {}).get(event) or []) if isinstance(e, dict)
+                    for h in (e.get("hooks") or []) if isinstance(h, dict) and "post_tool_hook.py" in str(h.get("command")))
+
+
+def collapsed(item, carried):
+    """True when item is a classic post hook the G3 dispatcher already runs."""
+    if G3_ITEMS.fullmatch(item):
+        return True
+    found = G3_SCRIPT.fullmatch(item)
+    return bool(found) and G3_OPTION[found.group(1)] + " " in carried + " "
+
+
 def settings_problems(text):
     """The setup report lines that are real problems (see the docstring)."""
     bad = []
@@ -74,9 +100,10 @@ def settings_problems(text):
         if word in ("OK", "GONE", "RESULT", "STATUSLINE", "USER_LEVEL", "") or line.startswith(" "):
             continue
         if word == "MISSING":
-            found = re.match(r"MISSING\s+.*?\((.*)\)\s*$", line)
-            items = split_items(found.group(1)) if found else [line]
-            left = [i for i in items if not G3_ITEMS.fullmatch(i) and not i.endswith("(not wanted)")]
+            found = re.match(r"MISSING\s+(.*?)\s+\((.*)\)\s*$", line)
+            items = split_items(found.group(2)) if found else [line]
+            carried = dispatcher_options(found.group(1)) if found else ""
+            left = [i for i in items if not collapsed(i, carried) and not i.endswith("(not wanted)")]
             if left:
                 bad.append(f"{line.split('(')[0].strip()} ({', '.join(left)})")
             continue

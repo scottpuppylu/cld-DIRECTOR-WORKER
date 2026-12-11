@@ -224,6 +224,19 @@ def settle(spec, common, brief, folder, status):
     return True, [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
 
 
+def base_fields(spec, text):
+    """5.0.0: the base spec_gate.py check reads the same <rev>-<sha>.approval.json (KI-031, schema dw-approval/1) and
+    wants words_sha256 = sha256 of the card's 使用者確認原話 (squashed); without it every approved brief failed with
+    APPROVAL_MISMATCH. An older base without approval_record gets nothing extra."""
+    if not all(hasattr(spec, n) for n in ("approval_record", "field", "squash", "strip_comments")):
+        return {}
+    body = spec.strip_comments(text)
+    words = spec.field(body, "使用者確認原話") or ""
+    return {"schema": "dw-approval/1", "source": "cld-chat-hook",
+            "words_sha256": hashlib.sha256(spec.squash(words).encode("utf-8")).hexdigest(),
+            "confirm_time": spec.field(body, "使用者確認時間")}
+
+
 # ---- the hook's half: write a pending record for an approval line --------------------------------------------------
 
 def hook(call, argv):
@@ -262,10 +275,11 @@ def hook(call, argv):
         return f"CLD_SPEC_APPROVAL: ALREADY_VERIFIED {path.name}"
     prompt = call["prompt"].strip()
     folder.mkdir(parents=True, exist_ok=True)
-    write_record(common, path, {
+    write_record(common, path, dict({
         "kind": KIND, "prompt": prompt, "prompt_sha256": prompt_sha(prompt),
         "recorded_at": now().isoformat(timespec="seconds"), "session_id": call.get("session_id"),
-        "transcript_path": call.get("transcript_path"), "brief_sha256": sha, "rev": rev, "verified": False})
+        "transcript_path": call.get("transcript_path"), "brief_sha256": sha, "rev": rev, "verified": False},
+        **base_fields(spec, text)))
     return (f"CLD_SPEC_APPROVAL: PENDING rev={rev} sha={sha[:12]} record={path.as_posix()} "
             "(規格閘門在下一個要等規格的動作時核對對話紀錄，通過就寫快照)")
 

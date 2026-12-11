@@ -67,6 +67,23 @@ def check(name, ok, detail=""):
         failures.append(f"{name}: {str(detail)[:400]}")
 
 
+def guarded(test, *args):
+    """5.0.0: how tools/regress_all.py runs one group of this suite (it uses `guarded` when the suite has one): with
+    CLAUDE_CONFIG_DIR in the group's temp folder, as main() sets it, so no group reads or writes the real ~/.claude;
+    the old value comes back afterwards."""
+    folder = pathlib.Path(args[0]) / "claude-config" if args else pathlib.Path(tempfile.mkdtemp(prefix="stc_cfg_"))
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = os.environ.get("CLAUDE_CONFIG_DIR")
+    os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
+    try:
+        return test(*args)
+    finally:
+        if saved is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = saved
+
+
 def run(args, stdin=None, cwd=None, env=None):
     """(exit code, stdout, stderr) of python -I -X utf8 args..."""
     done = subprocess.run([PY, "-I", "-X", "utf8", *map(str, args)], input=stdin, capture_output=True, text=True,
@@ -1979,6 +1996,13 @@ FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py"
                     "hooks.py", "hook_json.py")
 
 
+def test_ki_012_cld_guard_check_no_manual(tmp):
+    """5.0.0 KI-012 (registered in tools/REGRESSIONS.json, layer cld): guard_check needs no manual step and no local
+    claude CLI: hooks.py apply puts it in place and it takes the test options through to hooks.py check. The checks are
+    test_guard_check's (cld.4, a097099); this name is the one the registry and regress_all --layer cld run."""
+    test_guard_check(tmp)
+
+
 def test_user_snippet_apply(tmp):
     """cld.4 (WO_CLD4 P2): --user-snippet --apply merges the DW entries into the user settings file
     (CLAUDE_CONFIG_DIR here, never the real one): backup first (byte for byte), the user's own keys and hooks kept, an
@@ -2055,8 +2079,13 @@ def test_identity():
     check("identity: the first section says where it started", "起點＝DW 2.6.0 原封" in section)
     check("identity: the first section has the upstream table", "| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |" in section)
     upstream = (ROOT / "CHANGELOG-upstream.md").read_text(encoding="utf-8")
-    check("identity: CHANGELOG-upstream.md heads with BASE_VERSION",
-          next((l for l in upstream.splitlines() if l.startswith("## ")), "").startswith(f"## {base} "))
+    # 5.0.0 batch 2: the synced base is an integration branch whose CHANGELOG starts with an `## Unreleased` draft;
+    # the first released heading under it is still BASE_VERSION (the draft becomes `## 5.0.0 — date` at release).
+    heads = [l for l in upstream.splitlines() if l.startswith("## ")]
+    released = next((l for l in heads if not l.startswith("## Unreleased")), "")
+    check("identity: CHANGELOG-upstream.md heads with BASE_VERSION (an `## Unreleased` draft above it is allowed)",
+          released in heads and released.startswith(f"## {base} ")
+          and all(l.startswith("## Unreleased") for l in heads[:heads.index(released)]), heads[:2])
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     check("identity: README has the D8 sections", all(h in readme for h in (
         "## 新增（只有這個變體有）", "## 沿用上游（和基板逐位元組相同）", "## 拿掉（NOT_PORTED）")))
@@ -2081,7 +2110,7 @@ def main():
     try:
         for test in (test_dispatcher, test_gate, test_general_walk, test_hooks, test_beginner_fast_path,
                      test_base_sync, test_cld_wiring, test_review_fixes, test_cld_json, test_round_guard, test_hook_fail_expected,
-                     test_chat_approval, test_guard_check, test_user_snippet_apply):
+                     test_chat_approval, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply):
             try:
                 test(tmp)
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run
