@@ -18,6 +18,7 @@ Last line `SELFTEST_CLAUDE: PASS|FAIL checks=N failures=N`; exit 0 / 1. Standard
 """
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -37,19 +38,14 @@ checks, failures = 0, []
 # 5.0.0 (KI-062, C1C ruling 1): sealed from the host's git config like tools/selftest.py. The host's GIT_CONFIG_COUNT /
 # KEY_n / VALUE_n / PARAMETERS (what `git -c` hands down) and GIT_CONFIG_GLOBAL / SYSTEM / NOSYSTEM are dropped, and
 # GIT_CONFIG_GLOBAL points at the null device so ~/.gitconfig is not read either; the test repos see only the list
-# below (core.longpaths, as in the base selftest) and git's installed system config.
-GIT_SEAL_RE = re.compile(r"GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM)", re.I)
-
-
-def seal_git_env(env):
-    """Drop the host's git config variables from env (a dict or os.environ) and put selftest_claude's own in."""
-    for key in [k for k in env if GIT_SEAL_RE.fullmatch(k)]:
-        del env[key]
-    env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.longpaths", "GIT_CONFIG_VALUE_0": "true",
-                "GIT_CONFIG_GLOBAL": os.devnull})
-    return env
-
-
+# below (core.longpaths, as in the base selftest) and git's installed system config. 5.0.0 C2W: the base
+# tools/_runtime.py seal_git_env does it (one copy for the base and every variant selftest; loading _runtime changes
+# no environment by itself).
+_RT_SPEC = importlib.util.spec_from_file_location("_cld_st_runtime", TOOLS / "_runtime.py")
+_RT = importlib.util.module_from_spec(_RT_SPEC)
+_RT_SPEC.loader.exec_module(_RT)
+GIT_SEAL_RE = _RT.GIT_SEAL_RE
+seal_git_env = _RT.seal_git_env
 seal_git_env(os.environ)
 
 SPEC_OK = """# 專案初衷卡
@@ -1395,7 +1391,7 @@ def test_cld_wiring(tmp):
     mutations = (
         ("danger rule", "hook_guard.py", [("    hit = danger_hit(rules, lines, written, cwd, home)\n", "    hit = None\n")],
          ["--danger-guard"], "danger_block=0"),
-        ("DW6 director write", "hook_guard.py", [("    if is_director(call, roles):\n", "    if False:\n")],
+        ("DW6 director write", "hook_guard.py", [('    if seen["director"]:\n', "    if False:\n")],
          ["--director-no-edit"], "director_write=0"),
         ("N1 pause", "pause_ctl.py", [("    if not flag.exists():\n        return 0\n", "    if True:\n        return 0\n")],
          ["--pause-hook", "PAUSE_FLAG"], "pause_on=0"),
@@ -1931,6 +1927,12 @@ def test_chat_approval(tmp):
     for k in ("entry_uuid", "entry_timestamp", "verified_at"):
         reused.pop(k, None)
     (folder / f"2-{sha2}.approval.json").write_text(json.dumps(reused, ensure_ascii=False), encoding="utf-8")
+    # 5.0.0 C2W (base KI-219): listed in brief-history/HASHES.json as approval_hook's own write_record does, so the
+    # gate reaches the reused-line check (an unlisted record is refused earlier as APPROVAL_BROKEN)
+    spec = importlib.util.spec_from_file_location("spec_gate_chat_reuse", tools / "spec_gate.py")
+    spec_gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(spec_gate)
+    check("chat: the reused record is listed in HASHES.json", spec_gate.record_hashes(folder, [f"2-{sha2}.approval.json"]))
     code, _, err = gate()
     check("chat: a line already used for one brief does not approve the next", code == 2
           and "CHAT_APPROVAL_REJECTED" in err and not (folder / f"2-{sha2}.md").is_file(), err[-300:])
@@ -2494,8 +2496,8 @@ def test_ki_118_dw6_bypass_permissions(tmp):
     deployed = repo / "DIRECTOR" / "tools" / "hook_guard.py"
     saved = deployed.read_bytes()
     try:
-        if mutant_file(deployed, [("    if is_director(call, roles):",
-                                   "    if is_director(call, roles) and call.get(\"permission_mode\") != \"bypassPermissions\":")],
+        if mutant_file(deployed, [('    if seen["director"]:',
+                                   '    if seen["director"] and call.get("permission_mode") != "bypassPermissions":')],
                        deployed):
             verdict, _ = pre_tool_verdict(data, dict(pre_call(repo, "Write", cases[0][2]), permission_mode="bypassPermissions"),
                                           repo, env)
@@ -2942,13 +2944,16 @@ def test_ki_020_stash_reflog(tmp):
     reads = ["git stash list", "git show stash@{0}", "git stash show -p stash@{1}", "git diff stash@{0}^ stash@{0}",
              "git show HEAD@{1}", "git rev-parse stash@{0}", "git log -g HEAD@{2.days.ago}"]
     writes = ["git stash", "git stash drop stash@{0}", "git stash pop stash@{0}", "git stash apply stash@{0}",
-              "git show stash@{0} > out.txt", "git show stash@{$(rm -rf x)}", "git show stash@{0}; rm -rf x",
-              "git show stash@{ 0 }", "git show stash@{0,1}"]
+              "git show stash@{0} > out.txt", "git show stash@{$(rm -rf x)}", "git show stash@{0}; rm -rf x"]
+    # 5.0.0 C2W: since base KI-212 the hook cuts a bash line the way bash does: `stash@{ 0 }` is the words stash@{ 0 }
+    # (no brace list) and `stash@{0,1}` the two revisions stash@0 stash@1, both only read by git show; PowerShell
+    # reads { 0 } / {0,1} as a script block, so there they still wait.
+    odd = ["git show stash@{ 0 }", "git show stash@{0,1}"]
     for tool in ("Bash", "PowerShell"):
-        for command in reads:
+        for command in reads + (odd if tool == "Bash" else []):
             code, _, err = gate(tool, {"command": command})
             check(f"ki020 stash {tool}: `{command}` runs before the brief", code == 0, f"{code} {err[-300:]}")
-        for command in writes:
+        for command in writes + (odd if tool == "PowerShell" else []):
             code, _, err = gate(tool, {"command": command})
             check(f"ki020 stash {tool}: `{command}` still waits", code == 2 and "BLOCKED" in err, f"{code} {err[-300:]}")
     code, _, err = gate("PowerShell", {"command": "powershell -Command \"git show stash@{0}\""})

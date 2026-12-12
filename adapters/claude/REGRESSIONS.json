@@ -1,0 +1,191 @@
+{
+  "schema": "dw-regressions/1",
+  "about": "This variant's own registered regression tests (5.0.0 C2W: moved here from tools/REGRESSIONS.json, which is now the base file byte for byte). tools/regress_all.py reads tools/REGRESSIONS.json plus this file; a name in both is REG_DUPLICATE. Fields: tools/README.md.",
+  "tests": [
+    {
+      "name": "test_ki_018_approval_without_origin_kind",
+      "ki": "KI-018",
+      "added": "5.0.0",
+      "expect": "ZERO_MANUAL_INVENTORY C1 rule: no origin on any user line of the transcript -> the UserPromptSubmit pending record plus a plain user line of the same session, within 180 s, same words, unused uuid approves (DEGRADED); a transcript that has origin keeps the strict rule",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_019_artifact_tools_prelock",
+      "ki": "KI-019",
+      "added": "5.0.0",
+      "expect": "ZERO_MANUAL_INVENTORY C2: PO page tools (claude-artifacts publish/edit/pin/db_write, sidebar set_pinned) and the built-in Artifact tools run before LOCK; delete_artifact, sidebar delete, start_session still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_020_readonly_git_prelock",
+      "ki": "KI-020",
+      "added": "5.0.0",
+      "expect": "git documentation of each command's read and write forms: read-only git (rev-list, cat-file, grep, tag -l, remote -v, config --get, stash list, reflog, ...) runs before LOCK; write forms, -c and output to a file still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_114_after_lock_scope",
+      "ki": "KI-114",
+      "added": "5.0.0",
+      "expect": "spec_gate_hook after approval: Write/Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, .claude settings and the transcripts and the approve commands from the shell stay blocked; shell writes run (known bypass 1); adapters/claude/README.md says exactly that",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_115_readme_overrides",
+      "ki": "KI-115",
+      "added": "5.0.0",
+      "expect": "the root README 沿用上游 names every override of adapters/claude/BASE_SYNC.json with the count and points to it; the series section names the pinned base_commit; readme_check PASS",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_116_known_limits",
+      "ki": "KI-116",
+      "added": "5.0.0",
+      "expect": "adapters/claude/README.md has one known-limits table (SendMessage, P2-3/5/7/8/9/11/13, --live) with state, why and what to do; fixed items behave so: long-path prefix on DIRECTOR state files, BashOutput gets the inject scan as Claude Code's unanchored matcher picks it, SendMessage free and new workers wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_117_not_verified_items",
+      "ki": "KI-117",
+      "added": "5.0.0",
+      "expect": "the NOT_VERIFIED list is one numbered item each with what the official hooks / permissions / env-vars docs say (verified, inferred, not in the docs, not tested) and why cld is safe either way",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_118_dw6_bypass_permissions",
+      "ki": "KI-118",
+      "added": "5.0.0",
+      "expect": "official permission modes docs: a PreToolUse hook block holds in every mode; the DW6 (director only dispatches) hooks decide the same for permission_mode default, plan, acceptEdits, auto, dontAsk and bypassPermissions, onFailure block; a guard that skips DW6 under bypassPermissions is caught",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_077_director_reviews_prelock",
+      "ki": "KI-077",
+      "added": "5.0.0",
+      "expect": "before the brief a director writes DIRECTOR/reviews/**; product code and DIRECTOR/tools still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_078_director_glob_one_folder",
+      "ki": "KI-078",
+      "added": "5.0.0",
+      "expect": "director_allow globs use hook_guard.glob_regex: * stays in one folder (DIRECTOR_LOG_x/evil.md waits)",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_079_git_log_search_prelock",
+      "ki": "KI-079",
+      "added": "5.0.0",
+      "expect": "git log -S/-G/-L and cd DIR && git status run before the brief; cd && git push waits",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_dynamic_exec_approve_after_lock",
+      "ki": [
+        "KI-054",
+        "KI-055"
+      ],
+      "added": "5.0.0",
+      "expect": "after LOCK an approve behind a variable runner or a powershell -EncodedCommand is blocked; 6 counterexamples run",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_166_session_delete_cld",
+      "ki": "KI-166",
+      "added": "5.0.0",
+      "expect": "deleting a session (MCP delete_session, rm of the transcripts folder) is always blocked with the archive exit; example_allow runs",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_100_cld_stamp_any_fraction",
+      "ki": "KI-100",
+      "added": "5.0.0",
+      "expect": "approval_hook reads transcript times with 1-9 fraction digits on Python 3.9 (installed _runtime.parse_iso, same rule without it)",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_062_cld_git_sealed",
+      "ki": "KI-062",
+      "added": "5.0.0",
+      "expect": "selftest_claude drops the host's GIT_CONFIG_* and points GIT_CONFIG_GLOBAL at the null device",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_200_other_repo_write",
+      "ki": "KI-200",
+      "added": "5.0.0",
+      "expect": "a Write into another repo beside the project runs before the brief; this project's checkouts, its other worktrees, nested repos and .git folders still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_201_other_python",
+      "ki": [
+        "KI-201",
+        "KI-105"
+      ],
+      "added": "5.0.0",
+      "expect": "hooks installed with another Python that still exists are OK for check and left as they are by apply; a Python that is gone is MISSING",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_202_unreadable_post_hook",
+      "ki": "KI-202",
+      "added": "5.0.0",
+      "expect": "an audit hook shlex cannot read is CONFLICT and the settings file is untouched; a Windows-quoted poll hook (trailing backslash) is read and kept in the dispatcher",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_203_new_worktree_hooks",
+      "ki": [
+        "KI-203",
+        "KI-094"
+      ],
+      "added": "5.0.0",
+      "expect": "apply writes the post-checkout hook; a worktree opened later gets the spec gate and hook_guard; a missing hook is NO_WT_HOOK; the project's own post-checkout is kept with a WARN",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_204_live_shell_probe",
+      "ki": "KI-204",
+      "added": "5.0.0",
+      "expect": "check --live runs the installed hooks through the hook shell; a project path with $ passes the words test but is LIVE_FAIL",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_020_stash_reflog",
+      "ki": "KI-020",
+      "added": "5.0.0",
+      "expect": "git show stash@{0}, git stash show -p stash@{1}, HEAD@{1} run before the brief in Bash and PowerShell; stash write forms, output to a file and odd braces still wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_205_quoted_paths",
+      "ki": "KI-205",
+      "added": "5.0.0",
+      "expect": "projects under folders with $, a space, an apostrophe (and apostrophe+$) pass check --live; a $ word is written in single quotes; the old double-quoted form is no MISSING, --live shows it broken, apply rewrites it without a duplicate hook and --live then passes",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    }
+  ]
+}

@@ -721,8 +721,9 @@ def run(a, passthrough):
     for line in kept:
         print(line)
     trees = [found.root] if a.only_this else list(setup.worktrees(found.root))
-    plain = getattr(setup, "plain_settings", lambda d: d)  # 5.0.0 KI-205: old and new quoting compare alike
-    shellify = getattr(setup, "shell_settings", lambda d: d)  # ... and the file gets the form the hook shell reads
+    # 5.0.0 KI-205 (in the base setup since C2W): old and new quoting compare alike, and the file gets the form the
+    # hook shell reads; the base tool has both, so there is no fallback copy here
+    plain, shellify = setup.plain_settings, setup.shell_settings
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     count = 0
     for wt in trees:

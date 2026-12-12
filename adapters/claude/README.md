@@ -86,7 +86,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序官方文件沒寫，也沒有實測；設計不靠這個順序：紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好（下面「官方文件查到的和還沒證實的」第 3 項）。
 16. 同一句話不能核准兩份規格（用 `uuid` 記），但同一份規格裡，使用者打的任何一句完全相符的核准句都算，不管當時代理有沒有請他打。
 17. 降級核對（KI-018）比嚴格核對弱：在不寫 `origin` 的版本，別的來源送進來、又沒標 `isMeta` 的使用者訊息分不出來。補強的是待確認紀錄本身（只有 UserPromptSubmit 會寫，閘門擋代理寫快照資料夾）和「同一個 session」。
-18. 核准指令只在看得到的地方抓（5.0.0）：寫在腳本檔裡再跑（`bash x.sh`、`cat x.sh | bash`）看不到。影響有限：沒有使用者在對話裡打的核准句，手動跑的核准不會打開閘門（cld.4）。
+18. 間接執行（L5，5.0.0 KI-053～055）：規格通過後，核准指令藏在 `bash -c`／`eval`／`iex` 的字串裡、執行程式寫成變數（`$PY spec_gate.py approve`）或包在 PowerShell `-EncodedCommand` 裡，一樣擋；`$(...)`、反引號這類拆不開的整行，只要文字裡看得到 `spec_gate … approve` 或 `approval_hook` 也擋。看不到的抓不到：寫在腳本檔裡再跑（`bash x.sh`、`cat x.sh | bash`）、用字串拼出指令名或檔名。影響有限：沒有使用者在對話裡打的核准句，手動跑的核准不會打開閘門（cld.4）。另一道是基板 hook_guard 的 `INDIRECT`（`--runtime-guard` 裝的）：執行時才知道指令名的那一行（`$(...)` 或反引號當指令、`eval` 一個展開、`iex` 一個變數、文字接管線給 `bash`、`-EncodedCommand`）直接擋，沒設過的 `$NAME` 當指令會先問。
 19. 刪 session 的檢查（KI-166）看的是命令列上寫出來的路徑：用 Python 之類的程式刪、路徑用變數組出來、或整行拆不開，都看不到；基板 G54（`--runtime-guard` 裝的 hook_guard）是另一道。
 
 ### 已知限制（5.0.0 整理，KI-116）
@@ -164,7 +164,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 - **R-13 重置時間**：從狀態列的 JSON 讀。`--usage-line` 讓 statusLine 跑 `usage_line.py record`，把 `rate_limits.five_hour／seven_day` 的 `used_percentage` 和 `resets_at`（Unix 秒）原樣存到 `runtime.usage.file`。官方說這些欄位只有 Pro／Max／Ultra 訂閱才有，而且要等 session 第一次回應之後；讀不到就是 `USAGE_UNKNOWN`、`RESET_AT: UNKNOWN`，改成每 30 分鐘輪詢（`reset_time.py`）。狀態列會顯示 `USAGE_RECORDED …` 這一行。
 - **N10 共同規則檔**：專案 `CLAUDE.md` 貼基板的 `templates/CLAUDE_PROJECT_SECTION.md`（cld 沒有覆寫，和基板一樣 444 B），裡面用 `@AGENTS.md` 匯入共用規則；匯入路徑以 `CLAUDE.md` 所在位置為準，不用 symlink。必讀量把 AGENTS.md 算進去（`memory_size_check.py --chain ... --rules-file`）。
 - **DW6 總監不改檔**：只用 hook，不用 `permissions.deny`。官方（https://code.claude.com/docs/en/permissions ）：deny 最先查、先符合的規則生效，allow 不能從 deny 裡開例外；只寫工具名的 deny 會把工具整個拿掉。所以 4.0.0+cld.3 以前寫的 `Edit`、`Write`、`NotebookEdit` deny 會讓總監連 `DIRECTOR/RESUME_STATE.md` 這類狀態檔都寫不了，而總監要寫這些檔才能交接。現在由 `hook_guard.py --hook pre-tool` 判斷：總監 session（`DW_SESSION_ROLE=director` 或 `runtime.roles.director_sessions`）寫 `runtime.roles.director_may_write` 以外的路徑（寫入工具、寫入指令、`>`）和 `git commit／add／merge` 都擋 `DIRECTOR_WRITE_BLOCKED [DW6]`；`--director-no-edit` 會把 `**/DIRECTOR/**` 寫進這份清單。代價：hook 是護欄，不像 deny 那樣把工具拿掉；hook 啟動不了時靠 `"onFailure": "block"` 擋。gate 時 `gate_check` 也查總監身分的寫入。
-- **N1 整樹停止**：`--pause-hook FLAG`，旗標檔存在時 PreToolUse 擋所有寫入和執行；總監的 worktree 不裝，總監才能下令恢復。已知缺口：基板 4.0.0 的 `pause_ctl.py` 有一行指令能繞過停止（在基板修，cld 不改基板同步的檔案）。
+- **N1 整樹停止**：`--pause-hook FLAG`，旗標檔存在時 PreToolUse 擋所有寫入和執行；總監的 worktree 不裝，總監才能下令恢復。
 - **N3 用量停止線**：`--usage-line`。PreToolUse 讀用量檔：≥80% 每次呼叫都提醒收尾，≥85% 擋新的重工作（`runtime.usage.heavy_patterns`，預設是不帶 `--group` 的 `selftest.py`）。擋下時回 `permissionDecision: deny`，提醒用 `additionalContext`（`hook_json.py`）。
 - **N7 危險指令**：`--danger-guard`，`runtime.danger` 的 D01～D06。
 - **CronCreate 只在 session 活著時有效**（5.0.0，KI-047）：Claude Code 的 `CronCreate`（`/loop` 也用它）排的喚醒是 session 裡的計時器，session 關掉、app 關掉或重開機就沒了。喚醒鏈一定還要有一條不依賴 session 的路：Claude Desktop 的排程任務，或由別的 session 叫醒（`docs/06b`「額度重置後的喚醒」）。

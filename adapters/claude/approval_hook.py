@@ -116,8 +116,14 @@ def prompt_sha(prompt):
     return hashlib.sha256(prompt.strip().encode("utf-8")).hexdigest()
 
 
-def write_record(common, path, data):
+def write_record(common, path, data, spec=None):
+    """Write a record. 5.0.0 C2W (base KI-219): the base spec_gate keeps brief-history/HASHES.json and reads any file
+    there it did not list, or whose content changed since, as APPROVAL_BROKEN; this hook is the one other writer of
+    the record, so it puts the record's new hash in that list too (spec_gate.record_hashes, when the base has it)."""
     common.write_bytes_atomic(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    if spec is not None and hasattr(spec, "record_hashes") and not spec.record_hashes(path.parent, [path.name]):
+        print(f"approval_hook: brief-history/HASHES.json 讀不出來，{path.name} 沒有記進去；check 會判 APPROVAL_BROKEN",
+              file=sys.stderr)
 
 
 def read_record(path):
@@ -249,10 +255,10 @@ def degraded_ok(entry, has_origin):
     return False
 
 
-def mark_verified(common, path, record, entry):
+def mark_verified(common, path, record, entry, spec=None):
     record = dict(record, verified=True, entry_uuid=entry.get("uuid"), entry_timestamp=entry.get("timestamp"),
                   verified_at=now().isoformat(timespec="seconds"), verified_mode=entry.get("dw_mode") or "origin")
-    write_record(common, path, record)
+    write_record(common, path, record, spec)
 
 
 def settle(spec, common, brief, folder, status):
@@ -279,7 +285,7 @@ def settle(spec, common, brief, folder, status):
         status, lines = spec.check(brief, folder, approve=True)
         if status != "PASS":
             return False, lines
-    mark_verified(common, path, record, entry)
+    mark_verified(common, path, record, entry, spec)
     lines = [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
     if entry.get("dw_mode") == "degraded":
         lines.append("CHAT_APPROVAL: DEGRADED reason=no_origin_kind (this Claude Code writes no origin on transcript "
@@ -345,7 +351,7 @@ def hook(call, argv):
         "kind": KIND, "prompt": prompt, "prompt_sha256": prompt_sha(prompt),
         "recorded_at": now().isoformat(timespec="seconds"), "session_id": call.get("session_id"),
         "transcript_path": call.get("transcript_path"), "brief_sha256": sha, "rev": rev, "verified": False},
-        **base_fields(spec, text)))
+        **base_fields(spec, text)), spec)
     return (f"CLD_SPEC_APPROVAL: PENDING rev={rev} sha={sha[:12]} record={path.as_posix()} "
             "(規格閘門在下一個要等規格的動作時核對對話紀錄，通過就寫快照)")
 

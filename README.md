@@ -70,7 +70,7 @@
 
 ## 所屬系列
 
-本變體＝基板 `4.0.1`（`6d4730d`）＋`adapters/claude/`。
+本變體＝基板 `4.0.1`（`f581f2e`）＋`adapters/claude/`。
 
 | repo | 給哪個平台用 | 目前版號 |
 |---|---|---|
@@ -86,7 +86,7 @@
 
 ## 沿用上游（和基板逐位元組相同）
 
-覆寫 5 檔（理由見 `adapters/claude/BASE_SYNC.json`）：`README.md`、`CHANGELOG.md`、`VERSION`、`tools/setup_project_settings.py`、`tools/REGRESSIONS.json`；其餘逐位元組沿用（`tools/base_sync_check.py` 核對）。
+覆寫 4 檔（理由見 `adapters/claude/BASE_SYNC.json`）：`README.md`、`CHANGELOG.md`、`VERSION`、`tools/setup_project_settings.py`；cld 的回歸測試登記在 `adapters/claude/REGRESSIONS.json`；其餘逐位元組沿用（`tools/base_sync_check.py` 核對）。
 
 ## 拿掉（NOT_PORTED）
 
