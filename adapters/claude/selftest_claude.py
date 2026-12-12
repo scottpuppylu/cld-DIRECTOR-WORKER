@@ -2300,13 +2300,17 @@ def test_identity():
     check("identity: the first section says where it started", "起點＝DW 2.6.0 原封" in section)
     check("identity: the first section has the upstream table", "| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |" in section)
     upstream = (ROOT / "CHANGELOG-upstream.md").read_text(encoding="utf-8")
-    # 5.0.0 batch 2: the synced base is an integration branch whose CHANGELOG starts with an `## Unreleased` draft;
-    # the first released heading under it is still BASE_VERSION (the draft becomes `## 5.0.0 — date` at release).
+    # 5.0.0 batch 2: the synced base is an integration branch whose CHANGELOG starts with the coming release's
+    # section above BASE_VERSION: an `## Unreleased` draft, or since 5.0.0 C2W (KI-195, ruling C) the formal
+    # `## 5.0.0 — date` section written before the release (the base VERSION stays 4.0.1 until release.py bumps it).
     heads = [l for l in upstream.splitlines() if l.startswith("## ")]
-    released = next((l for l in heads if not l.startswith("## Unreleased")), "")
-    check("identity: CHANGELOG-upstream.md heads with BASE_VERSION (an `## Unreleased` draft above it is allowed)",
+    def coming(l):
+        return l.startswith("## Unreleased") or bool(re.match(r"## 5\.0\.0 — \d{4}-\d{2}-\d{2}$", l))
+    released = next((l for l in heads if not coming(l)), "")
+    check("identity: CHANGELOG-upstream.md heads with BASE_VERSION (the coming 5.0.0 section or an `## Unreleased` "
+          "draft above it is allowed)",
           released in heads and released.startswith(f"## {base} ")
-          and all(l.startswith("## Unreleased") for l in heads[:heads.index(released)]), heads[:2])
+          and all(coming(l) for l in heads[:heads.index(released)]), heads[:2])
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     check("identity: README has the D8 sections", all(h in readme for h in (
         "## 新增（只有這個變體有）", "## 沿用上游（和基板逐位元組相同）", "## 拿掉（NOT_PORTED）")))
