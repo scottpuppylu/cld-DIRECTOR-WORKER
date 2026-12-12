@@ -2872,10 +2872,11 @@ def test_ki_178_cld_reminders_reach_claude(tmp):
 def test_ki_161_cld_claude_rules_logged(tmp):
     """5.0.0 C4V KI-161 ④ (layer 全部, cld): an edit of a project rule file is logged as kind=rule_change by the
     PostToolUse audit, with no manual step. On Claude Code that audit is post_tool_hook (base audit_log in process), so
-    CLAUDE.md comes from the base; Claude Code also loads .claude/rules/**/*.md (VARIANT.json rule_files), which the
-    base matches by name and misses: post_tool_hook adds the same line for those. Counter-examples: another file under
-    .claude, a read of a rule file, a failed edit: no rule_change; CLAUDE.md: one line, not two. The chain verifies.
-    Mutation: claude_rule_edit returns at once."""
+    CLAUDE.md comes from the base; Claude Code also loads .claude/rules/**/*.md (VARIANT.json rule_files). 5.0.0 C4S:
+    the base audit reads VARIANT.json rule_files itself (C4B B9), so the cld claude_rule_edit of C4V is gone and this
+    line is the base's. Counter-examples: another file under .claude, a read of a rule file, a failed edit: no
+    rule_change; CLAUDE.md: one line, not two. The chain verifies. Mutation: the same tools beside a VARIANT.json whose
+    rule_files lacks .claude/rules/**/*.md log no rule_change for it (the VARIANT.json field is what does it)."""
     folder = tmp / "k161cld"
     (folder / ".claude" / "rules" / "sub").mkdir(parents=True, exist_ok=True)
     log = folder / "audit.jsonl"
@@ -2914,13 +2915,20 @@ def test_ki_161_cld_claude_rules_logged(tmp):
           [x.get("kind") for x in lines[before:]] == ["result", "rule_change"], lines[before:])
     code, out, err = run([TOOLS / "audit_log.py", "verify", "--log", log])
     check("ki161 cld: the chain verifies", code == 0 and "OK" in out, (code, out, err[-300:]))
-    swap = ('    try:\n        given = call.get("tool_input")', '    return\n    try:\n        given = call.get("tool_input")')
-    mutant = mutant_file(HERE / "post_tool_hook.py", [swap], tmp / "k161cld-mutant" / "post_tool_hook.py")
-    if mutant:
-        size = len(post(edit(folder / "x.txt"))[1])
-        code, lines, err = post(edit(folder / ".claude" / "rules" / "style.md"), hook=mutant)
-        check("ki161 cld mutant killed: without claude_rule_edit .claude/rules is not logged",
-              len(lines) == size + 1 and lines[-1].get("kind") == "result", lines[-2:])
+    mroot = tmp / "k161cld-mutant"
+    shutil.copytree(TOOLS, mroot / "tools", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    real = json.loads((HERE / "VARIANT.json").read_text(encoding="utf-8"))
+    variant = dict(real, rule_files=[x for x in real.get("rule_files") or [] if ".claude/rules" not in x])
+    check("ki161 cld mutant: VARIANT.json has the .claude/rules pattern to take out",
+          len(variant["rule_files"]) < len(real.get("rule_files") or []), real.get("rule_files"))
+    (mroot / "adapters" / "claude").mkdir(parents=True, exist_ok=True)
+    (mroot / "adapters" / "claude" / "VARIANT.json").write_text(json.dumps(variant), encoding="utf-8")
+    size = len(post(edit(folder / "x.txt"))[1])
+    code, out, err = run([HERE / "post_tool_hook.py", "--audit", mroot / "tools" / "audit_log.py", "--log", log],
+                         json.dumps(edit(folder / ".claude" / "rules" / "style.md")), cwd=folder)
+    lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()]
+    check("ki161 cld mutant killed: without the rule_files pattern .claude/rules is not logged",
+          code == 0 and len(lines) == size + 1 and lines[-1].get("kind") == "result", (code, lines[-2:], err[-300:]))
 
 
 def test_ki_138_cld_reply_only_readme(tmp):

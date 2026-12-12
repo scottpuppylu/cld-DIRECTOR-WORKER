@@ -223,9 +223,9 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 - 子代理每次呼叫 Bash，工作目錄都會重設。子代理用 `isolation: "worktree"` 或在 worktree 裡工作時，提示詞要給絕對路徑：worktree 根目錄、要跑的程式、輸出位置。子代理跑之前先印出解析後的路徑。
 - 這是判斷型規則（基板的 J-138）：hook 看不到子代理最後怎麼交件，所以 cld 不另外擋。
 
-### 規則檔改動自動記錄（5.0.0 C4V KI-161）
+### 規則檔改動自動記錄（5.0.0 C4V KI-161；C4S 改由基板做）
 
-基板的 audit_log 在 PostToolUse 時，把寫入 `CLAUDE.md`、`AGENTS.md` 這類規則檔的呼叫記成一行 `kind=rule_change`，只記檔名和雜湊，不記內容。基板是照檔名比對的，所以會漏掉 Claude Code 也會載入的 `.claude/rules/**/*.md`。cld 的補法：`post_tool_hook.py` 寫完那次呼叫的紀錄後，再替這些檔補一行同樣的 `rule_change`。基板已經記過的檔不會記第二次。這只是記錄，不擋。由 `test_ki_161_cld_claude_rules_logged` 驗。
+基板的 audit_log 在 PostToolUse 時，把寫入規則檔的呼叫記成一行 `kind=rule_change`，只記檔名和雜湊，不記內容。從基板 5.0.0 C4B（B9）起，基板也讀 VARIANT.json 的 `rule_files`，所以 Claude Code 會載入的 `.claude/rules/**/*.md` 也由基板直接記。C4V 時 cld 在 `post_tool_hook.py` 自己補記這些檔（`claude_rule_edit`），C4S 已拿掉，避免兩套並存。這只是記錄，不擋。由 `test_ki_161_cld_claude_rules_logged` 驗（突變：VARIANT.json 的 `rule_files` 拿掉 `.claude/rules/**/*.md`，就不再記）。
 
 ### 喚醒：不自動開回 Claude Code session（5.0.0 C4V A3）
 

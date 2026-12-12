@@ -102,33 +102,6 @@ def own_hints(call, sibling):
     return [{"additionalContext": "\n".join(lines)}] if lines else []
 
 
-CLAUDE_RULES = re.compile(r"(^|/)\.claude/rules/(.+/)?[^/]+\.md$", re.I)
-EDIT_TOOLS = ("Write", "Edit", "MultiEdit")
-
-
-def claude_rule_edit(audit, call, log):
-    """5.0.0 C4V KI-161 ④ (cld): Claude Code also loads every .claude/rules/**/*.md (VARIANT.json rule_files); the base
-    audit_log logs a rule file edit by name (CLAUDE.md, AGENTS.md ...) and misses these. A write of one adds the same
-    kind=rule_change line (file and a digest, never the text) after the call's own line; a file the base already
-    logged is not logged twice. Never blocks; any failure gives no extra line."""
-    try:
-        given = call.get("tool_input")
-        path = given.get("file_path") if isinstance(given, dict) else None
-        if call.get("hook_event_name", "PostToolUse") != "PostToolUse" or call.get("tool_name") not in EDIT_TOOLS \
-                or not isinstance(path, str) or not CLAUDE_RULES.search(path.replace("\\", "/")):
-            return
-        if audit.rule_edit_fields(call):
-            return
-        made = call.get("tool_name") == "Write" and isinstance(call.get("tool_response"), dict) and \
-            call["tool_response"].get("type") == "create"
-        audit.append_event(log, "rule_change", "-", f"{call['tool_name']} {pathlib.PurePath(path).name} "
-                           f"input_sha256={audit.input_digest(given)[:16]}",
-                           {"status": "added" if made else "changed", "file": path.replace("\\", "/"), "anchor": "-"},
-                           call.get("session_id") if isinstance(call.get("session_id"), str) else None)
-    except Exception as error:  # noqa: BLE001 - the call's own line is written; this one is extra
-        print(f"post_tool_hook: rule_change line not written: {type(error).__name__}: {error}", file=sys.stderr)
-
-
 def dispatch(a, raw):
     """(exit code, merged hookSpecificOutput or None)."""
     try:
@@ -146,8 +119,8 @@ def dispatch(a, raw):
             print(f"post_tool_hook: audit part failed: {type(error).__name__}: {error}", file=sys.stderr)
             code, text = 1, ""
         parts += answers(text, plain=True)  # C4V A8: the base prints its hints as plain lines
-        if code == 0 and isinstance(call, dict):
-            claude_rule_edit(audit, call, a.log)  # C4V KI-161 (cld): .claude/rules/**/*.md
+        # 5.0.0 C4S: .claude/rules/**/*.md edits are logged by the base audit_log itself (rule_change reads
+        # VARIANT.json rule_files, base C4B B9); the cld claude_rule_edit of C4V KI-161 is gone.
     if not a.audit and event == "PostToolUse" and isinstance(call, dict):
         parts += own_hints(call, a.inject or a.poll)  # C4V A8: no audit_log part, so no base hints through it
     if event == "PostToolUse" and isinstance(tool, str):
