@@ -20,10 +20,9 @@
   "settings_replaced": [{"item": "hooks.PostToolUse", "by": "post_tool_hook.py"},
                         {"item": "hooks.PostToolUseFailure", "by": "post_tool_hook.py"}],
   "_why_settings_replaced": "5.0.0 C4S (base KI-263, C4B B5): the cld G3 collapse runs audit_log / inject_scan / poll_hint inside ONE PostToolUse / PostToolUseFailure entry of post_tool_hook.py, so setup_project_settings.py report mode names the classic entries MISSING; the base guard_check settings item does not count those while post_tool_hook.py is there (by: relative to this folder). Whether the dispatcher entry itself is right is hooks.py check's job (the GUARDS.md row `cld hooks（hooks.py check）`, guard_check all); the C4V cld guard_check.py layer is gone",
-  "config_keys": ["danger_guard", "director_no_edit", "guard_only", "inject_scan", "loop_config", "loop_guard",
-                  "pause_hook", "resume_inject", "resume_max_bytes", "round_guard", "rules_load_hook", "stop_gate_hook",
-                  "usage_line_hook"],
-  "_why_config_keys": "5.0.0 C4S (base KI-273): the director_work.json keys the cld setup_project_settings.py override reads (cfg.get) that the base setup_check CONFIG_KEYS does not list, so setup_check does not call them keys no tool reads; hooks.py apply --beginner writes danger_guard. guard_only, inject_scan, loop_config, loop_guard, resume_inject and resume_max_bytes are read by the base setup_project_settings.py too (a base CONFIG_KEYS gap, reported); selftest_claude test_ki_273_cld_config_keys keeps this list equal to what the code reads",
+  "config_keys": ["danger_guard", "director_no_edit", "pause_hook", "round_guard", "rules_load_hook",
+                  "stop_gate_hook", "usage_line_hook"],
+  "_why_config_keys": "5.0.0 C4S (base KI-273): the director_work.json keys the cld setup_project_settings.py override reads (cfg.get) that the base setup_check CONFIG_KEYS does not list, so setup_check does not call them keys no tool reads; hooks.py apply --beginner writes danger_guard. 5.0.0 C4S-2 (base KI-275): guard_only, inject_scan, loop_config, loop_guard, resume_inject and resume_max_bytes are out: the base CONFIG_KEYS lists them now and types them as the cld override reads them (loop_guard true / false, cfg.get(\"loop_guard\") is True), so the base check is the right one; selftest_claude test_ki_273_cld_config_keys keeps this list equal to what the code reads",
   "rule_files": ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md", "~/.claude/CLAUDE.md"],
   "_why_rule_files": "5.0.0 C4V A7 (DISPATCH_BATCH3 rule_files): the rule files Claude Code loads into every turn (project memory, local memory, .claude rules folder, user memory); the reader is base S7"
 }

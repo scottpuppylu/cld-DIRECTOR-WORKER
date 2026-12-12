@@ -6,11 +6,11 @@
 
 ### C4S S-cld（第 3 階段）
 
-這一段是 5.0.0 第 3 階段（C4S）cld 線做的事：跟上基板 v410-b3w `0431d6a`，拿掉 C4V 的暫時做法，把 cld 的四條擋下規則登記進規則表。工作單是 `v410/C4S_ORDER.md`，細節和紅綠紀錄在 `v410/C4S_cld_REPORT.md`。
+這一段是 5.0.0 第 3 階段（C4S）cld 線做的事：跟上基板 v410-b3w `71bd323`，拿掉 C4V 的暫時做法，把 cld 的四條擋下規則登記進規則表。工作單是 `v410/C4S_ORDER.md` 和 `v410/C4S2_ORDER.md`（C4S-2），細節和紅綠紀錄在 `v410/C4S_cld_REPORT.md`、`v410/C4S2_cld_REPORT.md`。
 
 #### 跟上基板
 
-- 依序帶進基板 v410-b3w `4376dd6`（`b28fd9b`）、`3adf6ab`（`aff656b`）、`f45b7e7`（KI-271、KI-272，`47f3917`）、`0431d6a`（KI-273，`042312e`）。每次 `base_sync_check --strict` 和 `--shared tools/hook_guard.py` 都是 PASS。
+- 依序帶進基板 v410-b3w `4376dd6`（`b28fd9b`）、`3adf6ab`（`aff656b`）、`f45b7e7`（KI-271、KI-272，`47f3917`）、`0431d6a`（KI-273，`042312e`）、`e791ab0`（KI-274，`e8551dc`）、`5ff915e`＋`71bd323`（KI-275，C4S-2）。每次 `base_sync_check --strict` 和 `--shared tools/hook_guard.py` 都是 PASS。
 - `selftest_claude.py --only NAME[,NAME]`（KI-264，`5d75eb7`）：只跑指定的測試組；打錯名字、空清單是 exit 2，不會「0 組通過」。
 
 #### 拿掉的暫時做法
@@ -22,7 +22,7 @@
   - `hooks.py apply --beginner`：有 `director_work.json` 時寫入 `danger_guard: true`（印 `CONFIG`），基板的 `settings` 項才知道要 danger guard。
   - 舊安裝留下的 `<D>/adapters/claude/guard_check.py`，`hooks.py apply` 標 `UNUSED`，不刪。
   - `setup_project_settings.py` 報告模式那行改成 `USER_LEVEL not installed`（拿掉冒號）：基板 `settings` 項跳過的字是 `USER_LEVEL`，有冒號的那行會被當成問題行。`--user-snippet` 模式的 `USER_LEVEL:` 兩行不在 `guard_check` 讀的報告裡，照舊。
-- KI-273：`VARIANT.json` 新增 `config_keys`，列出 cld 工具會讀、但基板 `setup_check.py` 不認得的 13 個 `director_work.json` key（`danger_guard`、`director_no_edit`、`guard_only`、`inject_scan`、`loop_config`、`loop_guard`、`pause_hook`、`resume_inject`、`resume_max_bytes`、`round_guard`、`rules_load_hook`、`stop_gate_hook`、`usage_line_hook`）。`setup` 項不再把它們當打錯；真的打錯的 key 照樣報。
+- KI-273：`VARIANT.json` 新增 `config_keys`，列出 cld 工具會讀、但基板 `setup_check.py` 不認得的 `director_work.json` key。`setup` 項不再把它們當打錯；真的打錯的 key 照樣報。C4S-2（基板 KI-275）起基板認得 `guard_only`、`inject_scan`、`loop_config`、`loop_guard`、`resume_inject`、`resume_max_bytes`，也照 cld 讀的方式檢查型別，所以這 6 個從 `config_keys` 拿掉，剩 cld 自己才讀的 7 個：`danger_guard`、`director_no_edit`、`pause_hook`、`round_guard`、`rules_load_hook`、`stop_gate_hook`、`usage_line_hook`。
 
 #### 行為改變
 
