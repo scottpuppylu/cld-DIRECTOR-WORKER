@@ -93,6 +93,7 @@
     {
       "name": "test_dynamic_exec_approve_after_lock",
       "ki": [
+        "KI-053",
         "KI-054",
         "KI-055"
       ],
