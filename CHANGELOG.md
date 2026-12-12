@@ -13,6 +13,7 @@
 - 依序帶進基板 v410-b3w `4376dd6`（`b28fd9b`）、`3adf6ab`（`aff656b`）、`f45b7e7`（KI-271、KI-272，`47f3917`）、`0431d6a`（KI-273，`042312e`）、`e791ab0`（KI-274，`e8551dc`）、`5ff915e`＋`71bd323`（KI-275，C4S-2）。每次 `base_sync_check --strict` 和 `--shared tools/hook_guard.py` 都是 PASS。
 - 再跟上基板 v410-b3w `9073b4e`（C4 帳本 red/green：`known_issues_check.py` 認證據格寫的回歸測試名；`regress_all.py --ledger` 對 `red:N/A（理由）`＋`green:N/A（理由）` 的列不要求登記測試；REGRESSIONS.json 補 10 個 KI），四個工具檔逐位元組照抄。
 - 再跟上基板 v410-b3w `92ff40e`（C4：`regress_all.py` 判斷測試有沒有被 main() 跑時，也讀 main() 呼叫的同一檔函式，`all_groups()` 裡的測試不再誤報 REG_NOT_IN_SUITE），兩個工具檔逐位元組照抄。
+- 再跟上基板 v410-b3w `a9fb599`（C4 全套測試：`quota_report.py --help` 在非 UTF-8 主控台可用、`hook_guard.py` 決定 JSON 只在一處寫、R-05 文件檢查跟上 KI-162 字句），三個工具檔逐位元組照抄。
 - `selftest_claude.py --only NAME[,NAME]`（KI-264，`5d75eb7`）：只跑指定的測試組；打錯名字、空清單是 exit 2，不會「0 組通過」。
 
 #### 拿掉的暫時做法
