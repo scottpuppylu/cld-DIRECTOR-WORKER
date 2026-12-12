@@ -49,6 +49,8 @@
 - `hooks.py apply --beginner` 但專案還沒有 `director_work.json`：沒地方寫 `danger_guard`，`hooks.py` 印 `NO_CONFIG`，基板 `settings` 項會列 `danger_guard (not wanted)`。補一份有 `danger_guard: true` 的設定檔就好。
 - `spec_gate_hook.py` 對唯讀的子代理（Explore、Plan 等）提早放行，不走提醒；這類呼叫的 H-182 只經 danger guard 送到 Claude。
 
+跟隨基板 5.0.0 改到的規則檔：docs/02、docs/04、docs/06b、docs/07、docs/10、docs/11、docs/12、docs/12a、docs/14、docs/15、`templates/AGENTS.md`、`guard_rules.json`。改了什麼見 `CHANGELOG-upstream.md` 的 5.0.0 段；變體自己的改動在上面各段。
+
 對齊初衷：
 1. 幫到誰：使用 cld 的人和總監。`guard_check` 在三種安裝模式都看得懂 cld 的安裝，提醒真的送到 Claude，擋下規則有目的可查。
 2. 不誤擋：這一版沒有新增擋下；四條既有擋下規則只是登記，反例照舊由 `rules_purpose_check.py` 跑過。
