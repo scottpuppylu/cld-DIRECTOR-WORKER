@@ -6,6 +6,17 @@
 
 跟上基板 DIRECTOR-WORK 5.0.0（標籤 `v5.0.0`）。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.0 段；這裡只寫 cld 自己的部分。下面分 C4S（第 3 階段）和 C4V（第 2 階段）兩段。
 
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 4.0.1+cld.4，跟上基板 5.0.0（公開發版 commit `9ab58a9`，標籤 `v5.0.0`）。
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| 基板 5.0.0 的檔案（`BASE_SYNC`） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| `hook_guard.py --hook pre-tool` 的提醒格式 | 改寫 | cld 的 `--danger-guard` 用 `--hook-format pretool-json`，提醒放進 `additionalContext`，Claude 才看得到（KI-262） |
+| `guard_check.py` | 沿用 | 拿掉 cld 自己的一層，直接用基板那支（KI-263） |
+| 派工單範本、`gate_check`／`prior_art_check`（KI-159、160、189） | 沿用 | cld 沒有自己的派工單範本，用基板的 |
+| 喚醒後自動開回 session（A3） | 不做 | `CLD_WAKE_NO_REOPEN`：由人判斷要不要接手 |
+| 寫 `.gitignore`（A4） | 不做 | cld 不改使用者的 `.gitignore` |
+
 ### 從 4.x 升級
 
 - 先照基板 5.0.0 的「從 4.x 升級」做（`CHANGELOG-upstream.md` 的 5.0.0 段），再做下面變體自己的步驟。

@@ -2464,7 +2464,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 4.0.1+cld.4", version == "4.0.1+cld.4", version)
+    check("identity: VERSION is 5.0.0+cld.5", version == "5.0.0+cld.5", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -2477,7 +2477,7 @@ def test_identity():
     heads = [l for l in upstream.splitlines() if l.startswith("## ")]
     def coming(l):
         return l.startswith("## Unreleased") or bool(re.match(r"## 5\.0\.0 — \d{4}-\d{2}-\d{2}$", l))
-    released = next((l for l in heads if not coming(l)), "")
+    released = next((l for l in heads if l.startswith(f"## {base} ") or not coming(l)), "")
     check("identity: CHANGELOG-upstream.md heads with BASE_VERSION (the coming 5.0.0 section or an `## Unreleased` "
           "draft above it is allowed)",
           released in heads and released.startswith(f"## {base} ")
