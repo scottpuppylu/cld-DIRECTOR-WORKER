@@ -8,7 +8,7 @@
 | 單一 PostToolUse 分派（G3） | `post_tool_hook.py` | 同上 |
 | 規格閘門 hook（R6，一般和小白模式都有） | `spec_gate_hook.py`、`GATE_RULES.json` | 同上 |
 | 對話裡核准規格（4.0.1+cld.4） | `approval_hook.py`（UserPromptSubmit） | 只有 Claude Code 有這個事件和對話紀錄格式 |
-| BOOTSTRAP 第 11 步的 `guard_check.py`（4.0.1+cld.4） | `guard_check.py`，`hooks.py apply` 放進 `<D>/tools/` | 基板沒有通用版（docs/13）；cld 的閘門擋 Claude 寫 `DIRECTOR/tools` |
+| BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放）；cld 只留一層 `<D>/adapters/claude/guard_check.py`：先跑基板的，再加 `hooks` 和換掉 `settings` 一項 | 基板的 `settings` 項把 cld 收進 `post_tool_hook.py` 的 G3 post hook 當成缺（C4V_BASE_ASKS） |
 | 和基板逐檔比對 | `BASE_SYNC.json`；`base_sync_check.py` 只是入口，檢查本身是基板的 `tools/base_sync_check.py`（3.0.0 B6） | 有變體才有得比 |
 | 轉接層自己的測試 | `selftest_claude.py`（CI：`.github/workflows/claude-adapter.yml`） | 同上 |
 
@@ -27,7 +27,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 
 這些都由代理自己跑，不用使用者開終端機。`hooks.py apply` 另外做三件事（4.0.1+cld.4；第 3 件 5.0.0）：
 
-- 把 BOOTSTRAP 第 11 步的 `guard_check.py` 放進 `<專案>/DIRECTOR/tools/`，並在 `<D>/adapters/claude/guard_check.json` 記下 repo 和模式。專案自己寫的 `guard_check.py`（第 2 行沒有 `# dw-cld-guard-check` 標記）不換掉，印 `KEPT`。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放這個檔的是受信任的安裝工具，和 `install.py` 一樣。
+- BOOTSTRAP 第 11 步：`<專案>/DIRECTOR/tools/guard_check.py` 是基板的（5.0.0 起由 `install.py` 放）；`hooks.py apply` 只在它不在、或還是舊的 cld 版（帶 `# dw-cld-guard-check` 標記）時放基板的進去，並在 `<D>/adapters/claude/guard_check.json` 記下 repo 和模式。沒有標記的（基板的或專案自己的）不動。cld 的項目在 `<D>/adapters/claude/guard_check.py`：先跑基板的，再加 `hooks`（`hooks.py check`），並把 `settings` 換成認得 G3 收合的判讀。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放檔的是受信任的安裝工具，和 `install.py` 一樣。
 - 在 UserPromptSubmit 裝 `approval_hook.py`，使用者在對話裡打「核准規格」就能核准規格（見下面 R6 一節）。
 - 寫 git 的 `post-checkout` hook（`<git 共用資料夾>/hooks/post-checkout`，標記 `dw-cld-worktree-hooks`，5.0.0 P2-9）：之後才開的 worktree（`worktree.py open`、Claude Code 自己開的、直接打 `git worktree add`）一開好，git 就照同樣的 `--tools`／`--brief`／`--beginner`／`--` 選項替它跑 `hooks.py apply`，新 worktree 一樣有閘門。這個 hook 永遠不讓 checkout 失敗。專案自己的 `post-checkout`（沒有標記）不換掉，設了 `core.hooksPath` 也不寫，兩種都印 WARN：開完 worktree 要再跑一次 `hooks.py apply`。
 
@@ -81,7 +81,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 10. 不在任何 git checkout 裡的檔、別的 repo 的檔（5.0.0 P2-3）可以寫（`.git` 資料夾裡的除外），所以可以在 checkout 外自己做一個 repo，在它的 `.git/config` 放 `core.fsmonitor`、`core.pager` 這類會跑程式的設定，再用 `git -C <那個資料夾> status` 跑起來。hook 只擋命令列上的 `git -c`，不讀 repo 自己的設定。
 11. 規格通過前放行的 `git add`／`git commit CLAUDE.md` 會照常跑 repo 自己的 git hook（`pre-commit`、`commit-msg`）和設定的 filter；那些是 repo 原本就有的，hook 不檢查。
 12. 包裝字串的 `>` 檢查是粗略的：看不懂的寫法（例如用變數組出 `>`、`printf` 產生的命令再交給 `bash`）一樣抓不到；包裝裡字串含 `>` 的唯讀命令則會被誤擋。
-13. BOOTSTRAP 第 11 步的 `DIRECTOR/tools/guard_check.py`：4.0.1+cld.4 起由 `hooks.py apply` 放進去（見「安裝」），不用使用者自己放；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
+13. BOOTSTRAP 第 11 步：Claude Code 專案跑 `python -I -X utf8 DIRECTOR/adapters/claude/guard_check.py`（先跑基板的 `DIRECTOR/tools/guard_check.py`，再加 cld 的 `hooks`、換掉 `settings`；5.0.0 起，見「安裝」），不用使用者自己放檔；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
 14. 對話裡核准（4.0.1+cld.4）防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息再配一份紀錄。閘門的 Write／Edit 擋得住，shell 擋不住。
 15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序官方文件沒寫，也沒有實測；設計不靠這個順序：紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好（下面「官方文件查到的和還沒證實的」第 3 項）。
 16. 同一句話不能核准兩份規格（用 `uuid` 記），但同一份規格裡，使用者打的任何一句完全相符的核准句都算，不管當時代理有沒有請他打。
@@ -110,7 +110,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 
 最後一行是 `CLAUDE_HOOKS: PASS|WARN|FAIL worktrees=N problems=N warnings=N`。只有 PASS 才是 exit 0。
 
-- FAIL：確定沒裝好或不會跑。例如缺 hook 項目（包括 UserPromptSubmit 的 `approval_hook.py`）、沒有 `onFailure: block`、部署的副本和來源不同（`STALE_COPY`／`NO_COPY`）、`DIRECTOR/tools/guard_check.py` 不在或是舊版（`NO_GUARD_CHECK`／`STALE_GUARD_CHECK`，專案自己的不算）、`disableAllHooks`、Claude Code 太舊（`OLD_CLAUDE`）。
+- FAIL：確定沒裝好或不會跑。例如缺 hook 項目（包括 UserPromptSubmit 的 `approval_hook.py`）、沒有 `onFailure: block`、部署的副本和來源不同（`STALE_COPY`／`NO_COPY`）、`DIRECTOR/tools/guard_check.py` 不在或還是舊的 cld 版（`NO_GUARD_CHECK`／`STALE_GUARD_CHECK`；基板的、專案自己的都算有）、`disableAllHooks`、Claude Code 太舊（`OLD_CLAUDE`）。
 - WARN：看不出來，所以不給 PASS。例如查不到 Claude Code 版本、沒裝 `DIRECTOR/tools/doctor.py`、從部署的那份 `hooks.py` 跑（沒有來源可比）、2.1.314 以前的 Monitor。
 - `hooks.py check` 測 hook 時把命令拆成字直接跑，規格換成一份不存在的（才看得出擋不擋）。
 - `hooks.py check --live`（5.0.0）：再把每個 worktree **裝好的** PreToolUse、UserPromptSubmit 命令原封不動，照 Claude Code 跑 hook 的方式交給 shell（POSIX 用 sh，Windows 用 Git Bash），在 worktree 裡跑、設好 `CLAUDE_PROJECT_DIR`、stdin 給 Claude Code 自己的 JSON。送四筆：Write `.claude/settings.local.json`（規格通過後也擋）、Read（放行）、一句普通的話（核准 hook 不回話）、有 `--danger-guard` 時 `git reset --hard`（擋）。拆字跑沒事、交給 shell 就壞的命令（引號、`%VAR%`、路徑裡的 `$` 或反斜線）報 `LIVE_FAIL`；找不到那個 shell 報 WARN。它不是 Claude Code session（不登入、不叫模型、不用 `claude -p`）：Claude Code 真的會叫這些 hook，靠上面的版本和 `disableAllHooks` 檢查，加上真實 session 的測試。

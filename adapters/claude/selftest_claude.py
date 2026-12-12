@@ -1944,39 +1944,50 @@ def test_chat_approval(tmp):
 
 
 def test_guard_check(tmp):
-    """cld.4 (WO_CLD4 P1): hooks.py apply puts BOOTSTRAP step 11's DIRECTOR/tools/guard_check.py in place (the gate
-    never lets Claude write there); it runs before the brief passes and prints OK / MISSING per item; a project's own
-    guard_check.py (no mark) is kept; hooks.py check fails without it."""
+    """BOOTSTRAP step 11. cld.4 (WO_CLD4 P1) put a cld guard_check.py into DIRECTOR/tools; 5.0.0 C4V (A10 / CLD4):
+    DIRECTOR/tools/guard_check.py is the base one (install.py, KI-162) and the cld items run from
+    DIRECTOR/adapters/claude/guard_check.py, which calls it first and adds `hooks` and the G3-aware `settings`.
+    hooks.py apply writes the base copy only when it is missing or is the old cld copy (mark); a guard_check.py
+    without the mark is left alone; hooks.py check fails without one and on the old cld copy."""
     home, managed = tmp / "gc-home", tmp / "gc-managed.json"
     (home / ".claude").mkdir(parents=True)
     repo, tools = project(tmp, "gc")
     director = repo / "DIRECTOR"
     base = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+    base_copy = (TOOLS / "guard_check.py").read_bytes()
+    old_cld = b"#!/usr/bin/env python3\n# dw-cld-guard-check (an old cld copy)\nprint('old')\n"
     code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
-    target = tools / "guard_check.py"
-    check("guard_check: hooks.py apply PASS and writes DIRECTOR/tools/guard_check.py", code == 0
-          and "CLAUDE_HOOKS: PASS" in out and "GUARD_CHECK " in out and target.is_file()
-          and target.read_bytes() == (HERE / "guard_check.py").read_bytes(), out[-600:] + err)
+    target, layer = tools / "guard_check.py", director / "adapters" / "claude" / "guard_check.py"
+    check("guard_check: hooks.py apply PASS; DIRECTOR/tools/guard_check.py is the base one, the cld layer is deployed",
+          code == 0 and "CLAUDE_HOOKS: PASS" in out and target.read_bytes() == base_copy
+          and layer.read_bytes() == (HERE / "guard_check.py").read_bytes(), out[-600:] + err)
+    check("guard_check: the cld layer is no copy of the base one (no dw-cld-guard-check mark either)",
+          layer.read_bytes() != base_copy and b"dw-cld-guard-check" not in layer.read_bytes()[:400])
     conf = json.loads((director / "adapters" / "claude" / "guard_check.json").read_text(encoding="utf-8"))
     check("guard_check: guard_check.json keeps the repo", pathlib.Path(conf["repo"]) == repo.resolve(), conf)
     data = settings(repo)
     approvals = entries_of(data, "UserPromptSubmit", "approval_hook.py")
     check("guard_check: apply also put the chat approval entry in (UserPromptSubmit)", len(approvals) == 1, approvals)
-    verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": "python DIRECTOR/tools/guard_check.py"}), repo)
-    check("guard_check: the gate lets it run before the brief passes", verdict == "allow", codes)
-    verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": "python DIRECTOR/tools/guard_check.py all"}),
-                                      repo)
-    check("guard_check: `all` (GUARDS.md commands) waits for the brief", verdict == "block", codes)
+    for command in ("python DIRECTOR/tools/guard_check.py", "python DIRECTOR/adapters/claude/guard_check.py"):
+        verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command}), repo)
+        check(f"guard_check: the gate lets {command[7:]} run before the brief passes", verdict == "allow", codes)
+        verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command + " all"}), repo)
+        check(f"guard_check: {command[7:]} all (GUARDS.md commands) waits for the brief", verdict == "block", codes)
     # hooks.py check gets the same test home / managed file / claude version as apply (no claude CLI on WSL CI)
     gc_opts = [f"--hooks-option={x}" for x in ("--home", home, "--managed", managed, "--claude-version", "2.1.320")]
-    code, out, err = run([target, *gc_opts])
+    code, out, err = run([layer, *gc_opts])
     lines = out.splitlines()
-    for name in ("hooks", "settings", "ignored", "setup"):
+    for name in ("registry", "hooks", "settings", "ignored", "setup"):
         check(f"guard_check: item {name} is printed", any(l.split()[1:2] == [name] for l in lines if l[:7] in ("OK     ", "MISSING")),
               out[-800:])
-    check("guard_check: hooks and ignored OK after apply", any(l.startswith("OK      hooks") for l in lines)
+    check("guard_check: settings is printed once (the cld item replaces the base one)",
+          sum(1 for l in lines if l[:7] in ("OK     ", "MISSING") and l.split()[1:2] == ["settings"]) == 1, out[-800:])
+    check("guard_check: hooks, settings and ignored OK after apply", any(l.startswith("OK      hooks") for l in lines)
           and any(l.startswith("OK      ignored") for l in lines) and any(l.startswith("OK      settings") for l in lines),
           out[-800:] + err)
+    code_base, out_base, _ = run([target, "--director", director, "--repo", repo])
+    check("guard_check: the base item settings alone reads the G3 collapse as MISSING (why the cld item replaces it)",
+          "MISSING settings" in out_base, out_base[-600:])
     check("guard_check: setup MISSING (no PO page yet) gives exit 1 and a rebuild line",
           code == 1 and any(l.startswith("MISSING setup") for l in lines) and "重建:" in out
           and lines[-1].startswith("GUARD_CHECK: FAIL"), out[-800:])
@@ -1984,38 +1995,44 @@ def test_guard_check(tmp):
                                         "| 壓縮設定 | 總監 | 會爆 | `run: git --version` | x |\n"
                                         "| 計時器 | 總監 | 停 | 看 Monitor | y |\n"
                                         "| 壞的 | 總監 | 停 | `run: git no-such-command` | z |\n", encoding="utf-8")
-    code, out, err = run([target, "all", *gc_opts])
+    code, out, err = run([layer, "all", *gc_opts])
     check("guard_check all: a run: row passes, a row without one is a NOTE, a failing one is MISSING",
           "OK      guard 壓縮設定" in out and "NOTE    guard 計時器" in out and "MISSING guard 壞的" in out, out[-800:])
-    # the project's own guard_check.py is kept; a missing one fails hooks.py check
+    # the project's own guard_check.py (no mark) is left alone; a missing one fails check; the old cld copy is STALE
     own = "print('own')\n"
     target.write_text(own, encoding="utf-8")
     code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
     check("guard_check: the project's own guard_check.py is KEPT by apply", "KEPT" in out
-          and target.read_text(encoding="utf-8") == own, out[-600:])
+          and target.read_text(encoding="utf-8") == own and code == 0, out[-600:])
     target.unlink()
     code, out, err = run(base + ["check", "--repo", repo, "--tools", tools])
     check("guard_check: hooks.py check fails without DIRECTOR/tools/guard_check.py", code == 1 and "NO_GUARD_CHECK" in out,
           out[-600:])
-    target.write_bytes((HERE / "guard_check.py").read_bytes().replace(b"GUARD_CHECK: ", b"GUARD_CHECK:  "))
-    code, out, err = run(base + ["check", "--repo", repo, "--tools", tools])
-    check("guard_check: a changed marked copy is STALE", code == 1 and "STALE_GUARD_CHECK" in out, out[-600:])
     code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
-    check("guard_check: apply writes the marked copy again", code == 0
-          and target.read_bytes() == (HERE / "guard_check.py").read_bytes(), out[-600:])
-    # mutation: apply that never places it is caught by check
-    mut = tmp / "gc-mutant"
+    check("guard_check: apply puts the base copy back when it is missing", code == 0 and target.read_bytes() == base_copy,
+          out[-600:])
+    target.write_bytes(old_cld)
+    code, out, err = run(base + ["check", "--repo", repo, "--tools", tools])
+    check("guard_check: the old cld copy (marked) is STALE", code == 1 and "STALE_GUARD_CHECK" in out, out[-600:])
+    code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
+    check("guard_check: apply puts the base guard_check.py in place of the old cld copy", code == 0
+          and target.read_bytes() == base_copy and "in place of the old cld copy" in out, out[-600:])
+    # mutation: apply that never places it leaves the old cld copy, and check catches it
+    mut = tmp / "gc-mutant" / "adapters" / "claude"
     path = mutant_file(HERE / "hooks.py", [("        lines += place_guard_check(tools, adapter, common, found.root, a.beginner)\n", "")],
                        mut / "hooks.py")
     if path:
         for name in FILES_OF_ADAPTER:
             if name != "hooks.py":
                 shutil.copy2(HERE / name, mut / name)
+        (mut.parent.parent / "tools").mkdir(parents=True)
+        shutil.copy2(TOOLS / "guard_check.py", mut.parent.parent / "tools" / "guard_check.py")
         repo2, tools2 = project(tmp, "gc2")
+        (tools2 / "guard_check.py").write_bytes(old_cld)
         code, out, err = run([path, "--home", home, "--managed", managed, "--claude-version", "2.1.320", "apply",
                               "--repo", repo2, "--tools", tools2, "--", "--runtime-guard"])
-        check("guard_check mutant killed: apply without place_guard_check fails check", code == 1
-              and "NO_GUARD_CHECK" in out, out[-400:])
+        check("guard_check mutant killed: apply without place_guard_check leaves the old cld copy and fails check",
+              code == 1 and "STALE_GUARD_CHECK" in out, out[-400:])
 
 
 FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py", "GATE_RULES.json",

@@ -9,10 +9,10 @@
   1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, approval_hook.py, guard_check.py, GATE_RULES.json,
      hooks.py, hook_json.py) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
      into a rules checkout that may move;
-     cld.4: puts guard_check.py into DIRECTOR/tools (BOOTSTRAP step 11; the spec gate never lets Claude write
-     there, so a trusted install step does it): written when missing or when the file there carries the
-     `dw-cld-guard-check` mark (an older copy); a guard_check.py without the mark is the project's own and is KEPT;
-     guard_check.json beside the adapter keeps REPO and the mode for it;
+     5.0.0 C4V (A10 / CLD4): DIRECTOR/tools/guard_check.py is the base one (BOOTSTRAP step 11, install.py puts it
+     there); apply writes the base copy only when it is missing or is the old cld copy (`dw-cld-guard-check` mark);
+     the cld items (hooks, the G3-aware settings) run from DIRECTOR/adapters/claude/guard_check.py, which calls the
+     base one first; guard_check.json beside the adapter keeps REPO and the mode for it;
   2. with options after `--`: runs DIRECTOR/tools/setup_project_settings.py --repo REPO --apply <options> first
      (hook_guard, audit log, inject_scan, resume_inject... exactly as the base documents them, e.g. --runtime-guard);
      with --beginner it always runs it and adds --danger-guard when it is not given (cld review P1-1): the B7
@@ -57,8 +57,8 @@ check, once (P1-6), because a hook that answers right in a test may still never 
     unknown WARN;
   - every copy in DIRECTOR/adapters/claude against its source here, by SHA-256: changed or missing is a FAIL. Run from
     the deployed copy itself, there is nothing to compare with: WARN;
-  - DIRECTOR/tools/guard_check.py: missing, or a marked copy that is not this one, is a FAIL (NO_GUARD_CHECK /
-    STALE_GUARD_CHECK); the project's own (no mark) prints KEPT;
+  - DIRECTOR/tools/guard_check.py: missing, or the old cld copy (marked), is a FAIL (NO_GUARD_CHECK /
+    STALE_GUARD_CHECK); any other (the base one, the project's own) counts;
   - the post-checkout hook of step 4: missing or pointing at other tools is a FAIL (NO_WT_HOOK / STALE_WT_HOOK); the
     project's own hook or core.hooksPath is a WARN.
 Quoting (5.0.0, KI-205): a word of a hook command that holds $, ` or a backslash is written in single quotes
@@ -141,17 +141,29 @@ def deploy(tools, common):
     return target, lines
 
 
+def base_guard_check():
+    """The base guard_check.py beside this adapter's rules checkout (<rules>/tools), or None (a deployed copy has none)."""
+    path = HERE.parent.parent / "tools" / GUARD_CHECK
+    return path if path.is_file() and GUARD_MARK not in path.read_bytes()[:400] else None
+
+
 def place_guard_check(tools, adapter, common, repo, beginner):
-    """cld.4: BOOTSTRAP step 11's DIRECTOR/tools/guard_check.py from this adapter; lines to print."""
-    src, dst = HERE / GUARD_CHECK, pathlib.Path(tools) / GUARD_CHECK
+    """BOOTSTRAP step 11 (5.0.0 C4V A10 / CLD4): DIRECTOR/tools/guard_check.py is the base one (install.py puts it
+    there, KI-162); the cld items run from DIRECTOR/adapters/claude/guard_check.py, which calls it first. apply writes
+    the base copy only where install.py could not have: when the file is missing, or when it is the old cld copy (the
+    `dw-cld-guard-check` mark, 4.0.1+cld.4 .. 5.0.0 before C4V). A guard_check.py without the mark is left alone (the
+    base one, or the project's own). Lines to print."""
+    dst, src = pathlib.Path(tools) / GUARD_CHECK, base_guard_check()
     lines = []
-    if dst.is_file() and GUARD_MARK not in dst.read_bytes()[:400]:
-        lines.append(f"KEPT        {dst.as_posix()} (the project's own guard_check.py, no {GUARD_MARK.decode()} mark)")
-    elif not dst.is_file() or sha(dst) != sha(src):
+    old = dst.is_file() and GUARD_MARK in dst.read_bytes()[:400]
+    if src is not None and src.resolve() != dst.resolve() and (old or not dst.is_file()):
         common.write_bytes_atomic(dst, src.read_bytes())
         if sha(dst) != sha(src):
             raise CannotRun(f"{dst} does not match its source after writing")
-        lines.append(f"GUARD_CHECK {dst.as_posix()} (BOOTSTRAP step 11, written by hooks.py apply)")
+        lines.append(f"GUARD_CHECK {dst.as_posix()} (the base guard_check.py{', in place of the old cld copy' if old else ''};"
+                     f" cld items: {(pathlib.Path(adapter) / GUARD_CHECK).as_posix()})")
+    elif dst.is_file() and not old and src is not None and sha(dst) != sha(src):
+        lines.append(f"KEPT        {dst.as_posix()} (not the base guard_check.py of this rules checkout; left alone)")
     conf = pathlib.Path(adapter) / "guard_check.json"
     want = {"repo": pathlib.Path(repo).as_posix(), "beginner": bool(beginner)}
     try:
@@ -164,14 +176,14 @@ def place_guard_check(tools, adapter, common, repo, beginner):
 
 
 def guard_check_state(tools):
-    """(problems, notes) for DIRECTOR/tools/guard_check.py."""
-    src, dst = HERE / GUARD_CHECK, pathlib.Path(tools) / GUARD_CHECK
+    """(problems, notes) for DIRECTOR/tools/guard_check.py (the base one, 5.0.0 C4V)."""
+    dst = pathlib.Path(tools) / GUARD_CHECK
     if not dst.is_file():
-        return [f"NO_GUARD_CHECK {dst.as_posix()} (BOOTSTRAP step 11: hooks.py apply puts it there)"], []
-    if GUARD_MARK not in dst.read_bytes()[:400]:
-        return [], [f"KEPT        {dst.as_posix()} (the project's own guard_check.py)"]
-    if sha(dst) != sha(src):
-        return [f"STALE_GUARD_CHECK {dst.as_posix()} (not this adapter's copy: hooks.py apply writes it again)"], []
+        return [f"NO_GUARD_CHECK {dst.as_posix()} (BOOTSTRAP step 11: install.py install puts the base one there; "
+                "hooks.py apply does too)"], []
+    if GUARD_MARK in dst.read_bytes()[:400]:
+        return [f"STALE_GUARD_CHECK {dst.as_posix()} (the old cld copy: hooks.py apply puts the base guard_check.py "
+                "there; the cld items run from DIRECTOR/adapters/claude/guard_check.py)"], []
     return [], []
 
 
