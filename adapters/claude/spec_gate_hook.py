@@ -286,25 +286,17 @@ APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|approval_hook
 APPROVE_SCRIPTS = ("spec_gate.py", "gate_check.py", "approval_hook.py")
 # 5.0.0 (batch 2 ruling 6): a variable in command-name position (`$PY`, `"$X"`); the script after it is still visible
 VAR_HEAD = re.compile(r'^"?\$\w')
-ENCODED = re.compile(r"""(?:^|[\s;|&(])[-/](\w+)\s+['"]?([A-Za-z0-9+/=]{8,})""")
 
 
-def encoded_texts(command):
-    """5.0.0 (batch 2 ruling 6): the text of every powershell / pwsh -EncodedCommand on the line (also -e, -ec and
-    any -en... prefix PowerShell takes), base64 UTF-16LE decoded; a value that does not decode is skipped (PowerShell
-    refuses it too)."""
-    import base64
-    import binascii
-    out = []
-    for option, value in ENCODED.findall(command):
-        low = option.lower()
-        if low not in ("e", "ec") and not (len(low) > 1 and "encodedcommand".startswith(low)):
-            continue
-        try:
-            out.append(base64.b64decode(value, validate=True).decode("utf-16-le"))
-        except (binascii.Error, ValueError, UnicodeDecodeError):
-            continue
-    return out
+def encoded_texts(command, shell_name, guard):
+    """5.0.0 C4V CLD1: the decoded text of every powershell / pwsh -EncodedCommand on the line, from the base
+    (hook_guard.encoded_commands, KI-241: only where powershell / pwsh is the command, also inside bash -c and other
+    wrappers). Until C4V cld read every `-e <base64>` on the line, so `X=1 grep -e <base64 of an approve>` was
+    blocked as an approve. Nothing when the base cannot read the line."""
+    try:
+        return list(guard.encoded_commands(command, shell_name))
+    except Exception:  # noqa: BLE001 - a line the base cannot read has no -EncodedCommand it can name
+        return []
 
 
 def approves(commands):
@@ -518,7 +510,7 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None):
         commands = simple(guard.FD_DUP.sub(" ", command), shell_name, guard, inner=inner)  # 2>&1: not a command
     except Unsplittable as error:
         rough = APPROVE_ROUGH.search(command) or next(
-            (m for m in map(APPROVE_ROUGH.search, encoded_texts(command)) if m), None)  # 5.0.0 ruling 6
+            (m for m in map(APPROVE_ROUGH.search, encoded_texts(command, shell_name, guard)) if m), None)  # C4V CLD1
         return ("approve: " + rough.group(0)[:60] if rough else None), f"shell: {error}"
     approve = approves(commands)
     if approve:

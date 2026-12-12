@@ -2631,6 +2631,29 @@ def test_dynamic_exec_approve_after_lock(tmp):
         check(f"dynexec: {command[:50]!r} runs after LOCK", code == 0, f"{code} {err[-200:]}")
 
 
+def test_c4v_cld1_encoded_from_base(tmp):
+    """5.0.0 C4V CLD1: a line cld cannot split (`X=1 ...`, env options) is read for a hidden approve through the base
+    hook_guard.encoded_commands (KI-241), which takes -e / -ec / -EncodedCommand only where powershell / pwsh is the
+    command. Before, cld read every `-e <base64>` on such a line, so `X=1 grep -e <base64 of an approve> notes.txt`
+    was blocked after LOCK as an approve (a false block). Counterexamples kept: `X=1 pwsh -e <approve>` and
+    `X=1 powershell.exe -enc <approve>` stay blocked after LOCK."""
+    import base64
+    repo, hook, gate = prelock_gate(tmp, "c4v_cld1")
+    (repo / "DIRECTOR" / "BRIEF.md").write_text(SPEC_OK, encoding="utf-8")
+    chat_approve(repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools")
+    enc = lambda text: base64.b64encode(text.encode("utf-16-le")).decode("ascii")
+    hidden = enc("python DIRECTOR/tools/spec_gate.py approve")
+    for tool, command in (("Bash", f"X=1 grep -e {hidden} notes.txt"), ("Bash", f"X=1 grep -ec {hidden} notes.txt"),
+                          ("Bash", f"X=1 sort -e {hidden}"), ("PowerShell", f"X=1 findstr -e {hidden} a.txt")):
+        code, out, err = gate(tool, {"command": command})
+        check(f"cld1: {command[:40]!r} (no powershell) is no approve after LOCK", code == 0 or "approve:" not in err,
+              f"{code} {err[-200:]}")
+    for tool, command in (("Bash", f"X=1 pwsh -e {hidden}"), ("Bash", f"X=1 powershell.exe -enc {hidden}"),
+                          ("Bash", f"X=1 bash -c 'pwsh -EncodedCommand {hidden}'")):
+        code, out, err = gate(tool, {"command": command})
+        check(f"cld1: {command[:40]!r} still blocked after LOCK", code == 2 and "approve:" in err, f"{code} {err[-200:]}")
+
+
 def test_ki_166_session_delete_cld(tmp):
     """5.0.0 KI-166 (G54, cld item of REPORT_C1A): base G54 denies deleting a session transcript, but only with the
     hook_guard --guard-profile entry (not in the beginner install) and only under ~/.claude. The cld gate now always
@@ -2996,7 +3019,8 @@ def main():
                      test_ki_117_not_verified_items, test_ki_118_dw6_bypass_permissions,
                      test_ki_066_must_read_margin_crlf_2k, test_ki_077_director_reviews_prelock,
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
-                     test_dynamic_exec_approve_after_lock, test_ki_166_session_delete_cld,
+                     test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base,
+                     test_ki_166_session_delete_cld,
                      test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed,
                      test_ki_200_other_repo_write, test_ki_201_other_python,
                      test_ki_202_unreadable_post_hook,
