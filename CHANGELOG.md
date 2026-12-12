@@ -2,7 +2,15 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
-## 5.0.0 — C4V V-cld、C4S S-cld（未發版；`+cld.N` 版號在發版時定）
+## 5.0.0+cld.5 — 2026-12-13
+
+跟上基板 DIRECTOR-WORK 5.0.0（標籤 `v5.0.0`）。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.0 段；這裡只寫 cld 自己的部分。下面分 C4S（第 3 階段）和 C4V（第 2 階段）兩段。
+
+### 從 4.x 升級
+
+- 先照基板 5.0.0 的「從 4.x 升級」做（`CHANGELOG-upstream.md` 的 5.0.0 段），再做下面變體自己的步驟。
+- 重跑一次 `hooks.py apply`（同樣的參數），再跑 `hooks.py check`：`--danger-guard` 那一筆改成基板 `hook_guard.py --hook pre-tool --hook-format pretool-json`（KI-262），`<D>/tools/guard_check.py` 換成基板那支（A10）。
+- 比對擋下訊息原文的腳本：訊息開頭改成 `[規則代號]`（`CLD_SPEC_GATE`、`CLD_SPEC_APPROVE`、`CLD_SELF_WRITE`、`CLD_SESSION_DELETE`），改看代號。
 
 ### C4S S-cld（第 3 階段）
 
@@ -92,6 +100,19 @@
 2. 不誤擋：這一版新增的都是提醒和紀錄，沒有新增任何擋下。四條既有的擋下規則補上了目的、反例和合法出口。
 3. 規則不過度工具化：KI-138 是判斷型規則，cld 只寫說明、不另外擋。A3 的喚醒不自動開回 session，由人判斷要不要接手。
 4. 成品要真的對：每一項都有紅綠紀錄（`v410/C4V_cld_REDGREEN_*`），3.11 和 3.9 都跑過。
+
+### 延後
+
+- 沒有（已知問題總表沒有未結的列）。
+
+### 經決定延後或不做（總表已關閉）
+
+5.0.0 發版時，已知問題總表 278 列中 271 列已完成並附修前失敗、修後通過的證據；下面 7 列依決定表延後或不做，在總表裡已關閉：
+
+- KI-027（P0，延到下一版）：cdx 在真實 Codex Desktop 上的實測還沒做（hook 自動信任、真實對話、Stop hook 路徑、hook 逾時加長後要不要重新信任、workspace-write 沙箱會不會擋寫設定）。目前只用合成輸入驗過。
+- KI-149、KI-150、KI-151（P2，延到下一版）：一個使用中的專案同步 4.0.x 的剩餘工作：一份提案和 BRIEF 定稿、容器登入與小工單實測、一條被引用規則的出處補寫和它的回歸測試。
+- KI-278（P2，延到 5.0.x）：實跑發現三處說明不足：`stop_gate wake --write` 會直接建立作業系統排程，指令旁沒寫明；手動刪掉 `.dw_state/wake_os.json` 後要重跑才恢復狀態；cld 的 brief 沒經過 spec_gate 時顯示 UNVERIFIED，但沒寫下一步。三項都不影響安全。
+- KI-131、KI-144（P2，不做）：`trace_report --impact` 和 OTel gen_ai 欄位，評估後決定不做。
 
 ## 4.0.1+cld.4 — 2026-12-05
 

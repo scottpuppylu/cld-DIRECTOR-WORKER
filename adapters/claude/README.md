@@ -7,7 +7,7 @@
 | hook 設定、`hook_guard`、裝好沒有的檢查 | `hooks.py` | 只有 Claude Code 讀 `.claude/settings.local.json` |
 | 單一 PostToolUse 分派（G3） | `post_tool_hook.py` | 同上 |
 | 規格閘門 hook（R6，一般和小白模式都有） | `spec_gate_hook.py`、`GATE_RULES.json` | 同上 |
-| 對話裡核准規格（4.0.1+cld.4） | `approval_hook.py`（UserPromptSubmit） | 只有 Claude Code 有這個事件和對話紀錄格式 |
+| 對話裡核准規格（5.0.0+cld.5） | `approval_hook.py`（UserPromptSubmit） | 只有 Claude Code 有這個事件和對話紀錄格式 |
 | BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放），cld 不另加一層（C4S KI-263）：`settings` 項讀 `VARIANT.json` 的 `settings_replaced`，cld 的 hooks 檢查是 `GUARDS.md` 的一列 | C4V 的 cld 包一層 `<D>/adapters/claude/guard_check.py` 已拿掉；舊安裝留下的那支 `hooks.py apply` 標 UNUSED、不刪 |
 | 和基板逐檔比對 | `BASE_SYNC.json`；`base_sync_check.py` 只是入口，檢查本身是基板的 `tools/base_sync_check.py`（3.0.0 B6） | 有變體才有得比 |
 | 轉接層自己的測試 | `selftest_claude.py`（CI：`.github/workflows/claude-adapter.yml`） | 同上 |
@@ -25,7 +25,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 
 第 4 行（`--beginner`）自己會加 `--danger-guard`：核准規格後，`git push --force`、`git reset --hard`、`rm -rf` 這類 D01～D06 危險指令照樣擋。
 
-這些都由代理自己跑，不用使用者開終端機。`hooks.py apply` 另外做三件事（4.0.1+cld.4；第 3 件 5.0.0）：
+這些都由代理自己跑，不用使用者開終端機。`hooks.py apply` 另外做三件事（5.0.0+cld.5；第 3 件 5.0.0）：
 
 - BOOTSTRAP 第 11 步：`<專案>/DIRECTOR/tools/guard_check.py` 是基板的（5.0.0 起由 `install.py` 放）；`hooks.py apply` 只在它不在、或還是舊的 cld 版（帶 `# dw-cld-guard-check` 標記）時放基板的進去。沒有標記的（基板的或專案自己的）不動。5.0.0 C4S（KI-263）起 cld 不再包一層：基板的 `settings` 項讀 `VARIANT.json` 的 `settings_replaced`（cld 把 PostToolUse／PostToolUseFailure 收進 `post_tool_hook.py`，不算缺）；`hooks.py apply` 在 `<D>/GUARDS.md` 寫一列「cld hooks（hooks.py check）」（只留一列），`run:` 是 `hooks.py check --guard-row`，`guard_check.py all` 會跑它。`--beginner` 而且有 `director_work.json` 時 apply 在裡面寫 `danger_guard: true`（CONFIG），之後基板的 `settings` 項就知道要 danger guard；沒有 `director_work.json` 時印 NO_CONFIG，`settings` 會把 danger_guard 列成 (not wanted)，這是已知限制。cld 工具會讀、但基板 `setup_check.py` 不認得的 `director_work.json` key 列在 `VARIANT.json` 的 `config_keys`（KI-273），`setup` 項不會把它們當打錯。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放檔的是受信任的安裝工具，和 `install.py` 一樣。
 - 在 UserPromptSubmit 裝 `approval_hook.py`，使用者在對話裡打「核准規格」就能核准規格（見下面 R6 一節）。
@@ -36,7 +36,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 - Claude Code ≥2.1.295：hook 項目的 `"onFailure": "block"` 從這一版起才有作用。更舊的版本 hook 壞掉時呼叫會照常執行。
 - `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
-- 對話裡核准規格（4.0.1+cld.4）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息要有 `origin.kind: "human"`。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面第 2 步），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
+- 對話裡核准規格（5.0.0+cld.5）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息要有 `origin.kind: "human"`。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面第 2 步），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
 
 ## R6 規格閘門：是護欄，不是安全邊界
 
@@ -55,7 +55,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 
 規格通過後只剩這些照擋（5.0.0 KI-114 改清楚）：從 shell 跑 `spec_gate.py approve`（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`）、`gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）和 `approval_hook.py`（執行程式寫成變數，例如 `$PY spec_gate.py approve`，或包在 PowerShell `-EncodedCommand` 裡，一樣算，5.0.0）；刪 session（`delete_session` 這類 MCP 工具，或用 rm／del／Remove-Item 刪對話紀錄資料夾裡的東西，5.0.0 KI-166，`GATE_RULES.json` 的 `session_delete`；改用封存）；用 Write／Edit 寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`）。規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣（「已知的繞過方式」第 1 點）。由 `test_ki_114_after_lock_scope` 驗。
 
-**規格只由使用者本人核准，在對話裡打一句就行（4.0.1+cld.4）**。代理先把初衷卡補成 `LOCKED`（版次、使用者確認時間和原話），再請使用者打「核准規格」（也可以是「我核准規格」、「核准規格 版次 2」、`approve spec`；整句要完全一樣，句尾可加「。」或「！」）。不用開終端機，也不用打 `!` 指令。基板文件（docs/02、docs/12a）寫的 `spec_gate.py approve --from-chat`（5.0.0）在本變體不用跑：這個 hook 已經對過使用者的原話；代理跑了會被擋，擋下的訊息寫出改法。分兩段，讓代理寫的或讀到的東西都核准不了：
+**規格只由使用者本人核准，在對話裡打一句就行（5.0.0+cld.5）**。代理先把初衷卡補成 `LOCKED`（版次、使用者確認時間和原話），再請使用者打「核准規格」（也可以是「我核准規格」、「核准規格 版次 2」、`approve spec`；整句要完全一樣，句尾可加「。」或「！」）。不用開終端機，也不用打 `!` 指令。基板文件（docs/02、docs/12a）寫的 `spec_gate.py approve --from-chat`（5.0.0）在本變體不用跑：這個 hook 已經對過使用者的原話；代理跑了會被擋，擋下的訊息寫出改法。分兩段，讓代理寫的或讀到的東西都核准不了：
 
 1. `approval_hook.py`（UserPromptSubmit，Claude Code 把使用者送出的那句話交給它）：那句話是核准句、初衷卡內容檢查通過、版次相符，就在快照資料夾寫一筆待確認紀錄 `<版次>-<sha256>.approval.json`（原話和它的 sha256、時間、session、對話紀錄路徑、初衷卡的 sha256 和版次），印 `CLD_SPEC_APPROVAL: PENDING`。它不寫快照，也不擋使用者的訊息。初衷卡還不能核准時印 `CLD_SPEC_APPROVAL: NOT_RECORDED` 和原因，代理補好後再請使用者打一次。
 2. 規格閘門在下一個要等規格的動作核對：紀錄指的對話紀錄要在 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/` 底下，裡面要有一則使用者打的訊息（`type: user`、`origin.kind: human`，不是 meta、不是子代理、不是壓縮摘要、不含工具結果），文字和原話一樣，時間差 180 秒內，而且沒被別的紀錄用過。核對通過，閘門才寫快照（`spec_gate.check approve`）並把紀錄標成已核對。
@@ -82,7 +82,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 11. 規格通過前放行的 `git add`／`git commit CLAUDE.md` 會照常跑 repo 自己的 git hook（`pre-commit`、`commit-msg`）和設定的 filter；那些是 repo 原本就有的，hook 不檢查。
 12. 包裝字串的 `>` 檢查是粗略的：看不懂的寫法（例如用變數組出 `>`、`printf` 產生的命令再交給 `bash`）一樣抓不到；包裝裡字串含 `>` 的唯讀命令則會被誤擋。
 13. BOOTSTRAP 第 11 步：Claude Code 專案和其他代理一樣跑 `python -I -X utf8 DIRECTOR/tools/guard_check.py`（基板的；cld 的 hooks 檢查是 `GUARDS.md` 的一列，見「安裝」；5.0.0 C4S 起沒有 cld 那一層），不用使用者自己放檔；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
-14. 對話裡核准（4.0.1+cld.4）防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息再配一份紀錄。閘門的 Write／Edit 擋得住，shell 擋不住。
+14. 對話裡核准（5.0.0+cld.5）防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息再配一份紀錄。閘門的 Write／Edit 擋得住，shell 擋不住。
 15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序官方文件沒寫，也沒有實測；設計不靠這個順序：紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好（下面「官方文件查到的和還沒證實的」第 3 項）。
 16. 同一句話不能核准兩份規格（用 `uuid` 記），但同一份規格裡，使用者打的任何一句完全相符的核准句都算，不管當時代理有沒有請他打。
 17. 降級核對（KI-018）比嚴格核對弱：在不寫 `origin` 的版本，別的來源送進來、又沒標 `isMeta` 的使用者訊息分不出來。補強的是待確認紀錄本身（只有 UserPromptSubmit 會寫，閘門擋代理寫快照資料夾）和「同一個 session」。
@@ -155,11 +155,11 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 | `--rules-load-log [FILE]` | InstructionsLoaded：`doctor.py --rules-load-record FILE`；有 `runtime.rules_load.sessions_log` 時，SessionStart 也記一筆 |
 | `--director-no-edit` | 要給 `--config`。只在總監的 worktree：`env.DW_SESSION_ROLE=director`，再加 `--danger-guard` 那一筆；設定檔的 `runtime.roles.director_may_write` 沒有 `**/DIRECTOR/**` 就補上。不寫 `permissions.deny`，舊版寫的 `Edit`、`Write`、`NotebookEdit` 會拿掉 |
 | `--round-guard [PATH ...]` | Stop：`hook_json.py --event Stop` 包 `round_check.py --hook stop`（PATH 變成 `--across`），排在 stop_gate 後面；不給旗標時讀設定檔的 `round_guard`（`true` 或路徑清單） |
-| `--user-snippet` | 只印出要放到使用者層級的項目，什麼都不寫；加 `--apply`（4.0.1+cld.4，使用者在對話裡同意後）由代理合併進使用者層級設定檔 |
+| `--user-snippet` | 只印出要放到使用者層級的項目，什麼都不寫；加 `--apply`（5.0.0+cld.5，使用者在對話裡同意後）由代理合併進使用者層級設定檔 |
 
 ### 每一項怎麼接（SPEC_VARIANTS §1 第 3 點）
 
-- **專案層級和使用者層級**：擋下類的 hook 只寫專案層級。安裝時用 `--user-snippet` 列出項目，在對話裡問使用者要不要也裝到使用者層級（`$CLAUDE_CONFIG_DIR/settings.json`，沒設就是 `~/.claude/settings.json`）；預設不裝。使用者同意，代理就跑同一行加 `--apply`（4.0.1+cld.4）：先把原檔備份成 `settings.json.cldw-<時間>.bak`（新建檔、fsync、讀回逐位元組比對），只合併 DW 自己的項目（同一支 DW 工具的舊項目換掉，使用者自己的 hook 和其他設定不動；statusLine 只在原本沒有、或原本就是 DW 的時候設定），寫完讀回核對，印 `CLD_USER_SNIPPET: APPLIED backup=<路徑>`。原檔不是 JSON 物件、備份或寫入失敗就印 `CLD_USER_SNIPPET: FAILED` 和原因、不動原檔、exit 1；代理照原因處理後再跑一次，不叫使用者自己貼。設定的優先順序（官方）：managed ＞ 命令列 `--settings` ＞ `settings.local.json` ＞ `settings.json` ＞ 使用者層級；deny 規則不管寫在哪一層都會擋。
+- **專案層級和使用者層級**：擋下類的 hook 只寫專案層級。安裝時用 `--user-snippet` 列出項目，在對話裡問使用者要不要也裝到使用者層級（`$CLAUDE_CONFIG_DIR/settings.json`，沒設就是 `~/.claude/settings.json`）；預設不裝。使用者同意，代理就跑同一行加 `--apply`（5.0.0+cld.5）：先把原檔備份成 `settings.json.cldw-<時間>.bak`（新建檔、fsync、讀回逐位元組比對），只合併 DW 自己的項目（同一支 DW 工具的舊項目換掉，使用者自己的 hook 和其他設定不動；statusLine 只在原本沒有、或原本就是 DW 的時候設定），寫完讀回核對，印 `CLD_USER_SNIPPET: APPLIED backup=<路徑>`。原檔不是 JSON 物件、備份或寫入失敗就印 `CLD_USER_SNIPPET: FAILED` 和原因、不動原檔、exit 1；代理照原因處理後再跑一次，不叫使用者自己貼。設定的優先順序（官方）：managed ＞ 命令列 `--settings` ＞ `settings.local.json` ＞ `settings.json` ＞ 使用者層級；deny 規則不管寫在哪一層都會擋。
 - **P-LANG**：Stop 接 `lang_check --hook stop`，回覆語言不對擋一次、要求重寫；輸入的 `stop_hook_active` 是 true 或同一則已擋過，就只提醒。UserPromptSubmit 接 `--hook prompt`，只提醒（官方：這個事件的 stdout 會加進 Claude 看得到的內容）。新 session：規則檔 `@AGENTS.md` 帶語言規則；恢復或壓縮後由 SessionStart 的 `resume_inject.py`（`--resume-inject`）把 `LANG:` 行放在第一行。子代理：不會繼承對話裡的語言要求，所以派工提示詞的第一行一定寫 `LANG: <language.user>`（`docs/05`），`dispatch_check.py --log` 沒寫會警告。
 - **R-13 重置時間**：從狀態列的 JSON 讀。`--usage-line` 讓 statusLine 跑 `usage_line.py record`，把 `rate_limits.five_hour／seven_day` 的 `used_percentage` 和 `resets_at`（Unix 秒）原樣存到 `runtime.usage.file`。官方說這些欄位只有 Pro／Max／Ultra 訂閱才有，而且要等 session 第一次回應之後；讀不到就是 `USAGE_UNKNOWN`、`RESET_AT: UNKNOWN`，改成每 30 分鐘輪詢（`reset_time.py`）。狀態列會顯示 `USAGE_RECORDED …` 這一行。
 - **N10 共同規則檔**：專案 `CLAUDE.md` 貼基板的 `templates/CLAUDE_PROJECT_SECTION.md`（cld 沒有覆寫，和基板一樣 444 B），裡面用 `@AGENTS.md` 匯入共用規則；匯入路徑以 `CLAUDE.md` 所在位置為準，不用 symlink。必讀量把 AGENTS.md 算進去（`memory_size_check.py --chain ... --rules-file`）。
