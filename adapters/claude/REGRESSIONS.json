@@ -245,6 +245,14 @@
       "expect": "the cld README says Agent subagents load ~/.claude/CLAUDE.md and have SendMessage, so the prompt says final reply only and absolute paths in a worktree (docs/05)",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_264_cld_selftest_only",
+      "ki": "KI-264",
+      "added": "5.0.0",
+      "expect": "selftest_claude.py --only NAME[,NAME] runs only those groups of main() once each and says only=N; a typo, a helper or an empty list is exit 2, never a pass of 0 groups",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }

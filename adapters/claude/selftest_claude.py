@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Self-test of the Claude Code adapter (4.0.1+cld.4). Run from anywhere:
 
-  python -I -X utf8 adapters/claude/selftest_claude.py [--keep]
+  python -I -X utf8 adapters/claude/selftest_claude.py [--keep] [--only NAME[,NAME]]
+
+5.0.0 C4S (KI-264, as the base tools/selftest.py --only): --only runs only those groups of main() (all_groups()), each
+once; the summary then ends `; only=N group(s)`. A name main() does not run or an empty list is exit 2.
 
 Everything runs in a temporary folder (git repos made there, the base tools copied in); nothing outside it is
 written. Covers post_tool_hook.py (G3), spec_gate_hook.py (R6), hooks.py (apply / check, beginner mode) and
@@ -14,7 +17,7 @@ typed approves; a forged record, a tool result, Claude's own text, a peer or sch
 are refused, with mutations), guard_check.py put in place by hooks.py apply (test_guard_check) and
 setup_project_settings.py --user-snippet --apply (test_user_snippet_apply), plus the variant's version files.
 CLAUDE_CONFIG_DIR points into the temp folder for the whole run (the real ~/.claude is never read or written). The base tools/selftest.py is a separate run; both must pass.
-Last line `SELFTEST_CLAUDE: PASS|FAIL checks=N failures=N`; exit 0 / 1. Standard library only.
+Last line `SELFTEST_CLAUDE: PASS|FAIL checks=N failures=N groups=N[; only=N group(s)]`; exit 0 / 1 (2: a bad --only). Standard library only.
 """
 import datetime
 import hashlib
@@ -3284,14 +3287,56 @@ def test_ki_020_stash_reflog(tmp):
     check("ki020 stash: wrapped in powershell -Command it runs too", code == 0, f"{code} {err[-300:]}")
 
 
-def main():
-    sys.stdout.reconfigure(encoding="utf-8")
-    keep = "--keep" in sys.argv[1:]
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="selftest_claude_"))
-    os.environ["CLAUDE_CONFIG_DIR"] = str(tmp / "claude-config")  # cld.4: transcripts and user settings stay in tmp
-    (tmp / "claude-config").mkdir()
-    try:
-        for test in (test_dispatcher, test_gate, test_general_walk, test_hooks, test_beginner_fast_path,
+SELFTEST_FILE = pathlib.Path(__file__).resolve()  # 5.0.0 C4S: the suite whose --only is tested
+
+
+def test_ki_264_cld_only_probe(tmp=None):
+    """5.0.0 C4S: one cheap check, the target of the --only test below (main() runs it only under the probe switch)."""
+    check("c4s only probe", True)
+
+
+def test_ki_264_cld_selftest_only(tmp):
+    """5.0.0 C4S (KI-264 for cld; replaces the C4V red/green loader kept outside the repo): selftest_claude.py --only
+    NAME[,NAME] runs only those groups of main(), each once, and the summary says only=N; a name main() does not run
+    (a typo, a helper) or an empty list is exit 2, never a quiet pass of 0 groups. The child runs get the probe group
+    through DW_CLD_ONLY_PROBE, so this test never starts the whole suite again."""
+    def suite(*args):
+        env = dict(os.environ, DW_CLD_ONLY_PROBE="1")
+        try:
+            done = subprocess.run([PY, "-I", "-X", "utf8", str(SELFTEST_FILE), *args], capture_output=True,
+                                  encoding="utf-8", errors="replace", timeout=120, env=env, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return None, "no end within 120s (the whole suite ran?)"
+        return done.returncode, done.stdout + done.stderr
+    code, out = suite("--only", "test_ki_264_cld_only_probe")
+    check("c4s only: one group runs alone", code == 0 and "checks=1 failures=0 groups=1; only=1 group(s)" in out,
+          f"{code}: {out[-300:]}")
+    code, out = suite("--only", "test_ki_264_cld_only_probe,test_ki_264_cld_only_probe", "--only",
+                      "test_ki_264_cld_only_probe")
+    check("c4s only: a comma list and a repeated --only; a name twice runs once",
+          code == 0 and "checks=1 failures=0 groups=1; only=1 group(s)" in out, f"{code}: {out[-300:]}")
+    code, out = suite("--only", "test_ki_264_cld_only_prob")
+    check("c4s only: a typo is exit 2, not 0 groups", code == 2 and "no such test group: test_ki_264_cld_only_prob"
+          in out and "SELFTEST_CLAUDE" not in out, f"{code}: {out[-300:]}")
+    code, out = suite("--only", "run")
+    check("c4s only: a helper main() does not run is exit 2", code == 2 and "no such test group: run" in out,
+          f"{code}: {out[-300:]}")
+    code, out = suite("--only", ",")
+    check("c4s only: an empty list is exit 2", code == 2 and "names no test group" in out, f"{code}: {out[-300:]}")
+    code, out = suite("--only", "test_identity")
+    check("c4s only: a real group of main() runs alone", code == 0 and "groups=1; only=1 group(s)" in out,
+          f"{code}: {out[-300:]}")
+    env_free = subprocess.run([PY, "-I", "-X", "utf8", str(SELFTEST_FILE), "--only", "test_ki_264_cld_only_probe"],
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=120,
+                              env={k: v for k, v in os.environ.items() if k != "DW_CLD_ONLY_PROBE"},
+                              stdin=subprocess.DEVNULL)
+    check("c4s only: without the probe switch the probe is not a group of main()", env_free.returncode == 2
+          and "no such test group" in env_free.stdout + env_free.stderr, f"{env_free.returncode}")
+
+
+def all_groups():
+    """Every test group main() runs, in order (5.0.0 C4S: one list, which --only checks names against)."""
+    return (test_dispatcher, test_gate, test_general_walk, test_hooks, test_beginner_fast_path,
                      test_base_sync, test_cld_wiring, test_review_fixes, test_cld_json, test_round_guard, test_hook_fail_expected,
                      test_chat_approval, test_ki_018_approval_without_origin_kind, test_ki_019_artifact_tools_prelock,
                      test_ki_020_readonly_git_prelock, test_ki_012_cld_guard_check_no_manual, test_user_snippet_apply,
@@ -3308,12 +3353,45 @@ def main():
                      test_ki_200_other_repo_write, test_ki_201_other_python,
                      test_ki_202_unreadable_post_hook,
                      test_ki_203_new_worktree_hooks, test_ki_204_live_shell_probe,
-                     test_ki_020_stash_reflog, test_ki_205_quoted_paths):
+                     test_ki_020_stash_reflog, test_ki_205_quoted_paths, test_ki_264_cld_selftest_only,
+                     test_identity) + ((test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE")
+                                     else ())
+
+
+def only_groups(argv):
+    """5.0.0 C4S (KI-264, as the base tools/selftest.py --only, C4B B6): (keep, the group names of --only or None).
+    argparse ends the run with exit 2 on a name main() does not run or an empty list, so a typo never becomes a pass
+    of 0 groups."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="selftest_claude.py", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--keep", action="store_true", help="keep the temp folder")
+    ap.add_argument("--only", action="append", metavar="NAME[,NAME]", help="only these test groups of main()")
+    a = ap.parse_args(argv)
+    if a.only is None:
+        return a.keep, None
+    wanted = {name.strip() for item in a.only for name in item.split(",") if name.strip()}
+    if not wanted:
+        ap.error("--only names no test group")
+    unknown = sorted(wanted - {test.__name__ for test in all_groups()})
+    if unknown:
+        ap.error("no such test group: " + ", ".join(unknown) + " (main() does not run it)")
+    return a.keep, wanted
+
+
+def main(argv=None):
+    sys.stdout.reconfigure(encoding="utf-8")
+    keep, only = only_groups(sys.argv[1:] if argv is None else argv)
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="selftest_claude_"))
+    os.environ["CLAUDE_CONFIG_DIR"] = str(tmp / "claude-config")  # cld.4: transcripts and user settings stay in tmp
+    (tmp / "claude-config").mkdir()
+    groups = [test for test in all_groups() if only is None or test.__name__ in only]
+    try:
+        for test in groups:
             try:
-                test(tmp)
+                test(tmp) if test.__code__.co_argcount else test()
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run
                 failures.append(f"{test.__name__} crashed: {type(error).__name__}: {error}")
-        test_identity()
     finally:
         if keep:
             print(f"kept {tmp}")
@@ -3321,7 +3399,8 @@ def main():
             shutil.rmtree(tmp, ignore_errors=True)
     for failure in failures:
         print(f"FAIL {failure}")
-    print(f"SELFTEST_CLAUDE: {'PASS' if not failures else 'FAIL'} checks={checks} failures={len(failures)}")
+    print(f"SELFTEST_CLAUDE: {'PASS' if not failures else 'FAIL'} checks={checks} failures={len(failures)} "
+          f"groups={len(groups)}" + (f"; only={len(groups)} group(s)" if only is not None else ""))
     return 0 if not failures else 1
 
 
