@@ -65,7 +65,7 @@
 | `docs/13_bootstrap_details.md` | 建置做到那一步時 |
 | `docs/14_user_guide.md` | 回答使用者的問題時 |
 | `docs/15_upgrading.md` | 升級時，連同 `VERSION`、`CHANGELOG.md` |
-| `templates/`（清單見 `docs/14`）、`director_work.example.json` | 建置與派工時 |
+| `templates/`（清單見 `docs/14_user_guide.md`）、`director_work.example.json` | 建置與派工時 |
 | `tools/` | 見 `tools/README.md` |
 
 ## 所屬系列
