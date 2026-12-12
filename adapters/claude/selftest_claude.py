@@ -1397,7 +1397,7 @@ def test_cld_wiring(tmp):
          ["--pause-hook", "PAUSE_FLAG"], "pause_on=0"),
         ("N3 usage stop", "usage_line.py", [('if result["state"] in ("STOP", "OVER_EXEMPT") and heavy(', 'if False and heavy(')],
          ["--usage-line"], "usage_stop=0"),
-        ("N13/N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}", fmt)\n',
+        ("N13/N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}{tail}", fmt)\n',
                                                  "    return 0\n")], ["--stop-gate"], "stop_block=0"),
         ("stop_hook_active reminds only", "stop_gate.py", [('if call.get("stop_hook_active") is True or again',
                                                             "if again")], ["--stop-gate"], "stop_again=2"),
@@ -1797,7 +1797,7 @@ def test_chat_approval(tmp):
 
     def reset():
         for path in list(folder.glob("*")) if folder.is_dir() else []:
-            path.unlink()
+            shutil.rmtree(path) if path.is_dir() else path.unlink()  # 5.0.0 base KI-233: HASHES/ is a folder
 
     def snapshot():
         return (folder / f"1-{sha}.md").is_file()
@@ -2045,7 +2045,7 @@ def test_ki_018_approval_without_origin_kind(tmp):
 
     def reset():
         for path in list(folder.glob("*")) if folder.is_dir() else []:
-            path.unlink()
+            shutil.rmtree(path) if path.is_dir() else path.unlink()  # 5.0.0 base KI-233: HASHES/ is a folder
 
     def snapshot():
         return (folder / f"1-{sha}.md").is_file()
