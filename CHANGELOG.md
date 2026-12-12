@@ -2,6 +2,52 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
+## 5.0.0 — C4V V-cld（未發版；`+cld.N` 版號在發版時定）
+
+這一段是 5.0.0 第 2 階段（C4V）cld 線做的事。基板在 v410-b3w `4144630` 已改好的部分，這裡接到 Claude Code 上。待辦是 `C3W_PHASE2_TODO.md` 的 A1～A10、CLD1～CLD4，加上總表 KI-138、159、160、161、178、189、190 的 cld 對應。
+
+### 跟上基板
+
+- 帶進基板 v410-b3w `4144630`（commit `69b039a`）。`base_sync_check --strict` 是 PASS。
+
+### 新增
+
+- `adapters/claude/VARIANT.json`（A1、A2、A5、A7），`hooks.py apply` 把它複製到 `<D>/adapters/claude/`。內容有四項：
+  - `hooks`：三支 cld hook。`doctor.py` 照這份清單查，沒裝好就印 `NOT_ENFORCED` 和修法。
+  - `block_rule_modules`：`spec_gate_hook.py`。它的四條擋下規則 `CLD_SPEC_GATE`、`CLD_SPEC_APPROVE`、`CLD_SELF_WRITE`、`CLD_SESSION_DELETE`（細化 G54），每條都寫了目的、三個反例和合法出口，基板 `rules_purpose_check.py` 查出來沒有問題。
+  - `history_writers`：`approval_hook.py`。
+  - `rule_files`：`CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules/**/*.md`、`~/.claude/CLAUDE.md`。
+- `adapters/claude/RULES_REGISTRY.json`（A9）：cld 自己的規則列，編號都用 `CLD_` 開頭（KI-192）。判斷型的列都有 `verify`。`rules_registry.py check --repo .` 是 PASS。
+- `adapters/claude/README.md` 新增一節「5.0.0 C4V：基板 5.0.0 的新接點在 Claude Code 上怎麼接」，寫 VARIANT.json、提醒、子代理交件、規則檔記錄、喚醒、核准紀錄，還有哪些項目不需要 cld 另做、為什麼。
+- `selftest_claude.py` 新增 7 個測試，都登記在 `adapters/claude/REGRESSIONS.json`：`test_c4v_cld1_encoded_from_base`、`test_c4v_variant_json`、`test_c4v_cld3_chat_approval_kept`、`test_c4v_a8_post_tool_hints`、`test_ki_178_cld_reminders_reach_claude`、`test_ki_161_cld_claude_rules_logged`、`test_ki_138_cld_reply_only_readme`。
+
+### 行為改變
+
+- 行為改變（A10、CLD4）：`<D>/tools/guard_check.py` 改用基板的那支。cld 只在 `<D>/adapters/claude/guard_check.py` 留一層：先跑基板的，再加 `hooks` 一項，並換掉 `settings` 一項的判讀（commit `3c23793`）。
+- 行為改變（CLD1、KI-241）：閘門讀 PowerShell `-EncodedCommand`、`-e`、`-ec` 的內容時，改用基板的 `guard.encoded_commands`，cld 自己那份 `ENCODED` 刪掉（commit `de93e5f`）。
+- 行為改變（A8、KI-178）：`spec_gate_hook.py` 放行一個呼叫時，會把基板 `rule_hints` 的 PreToolUse 提醒（H-178S、H-182、H-181、H-185）放進 `additionalContext`，Claude 看得到；工具照常執行。被擋下的呼叫不附提醒。KI-018 降級核對的說明以前印成純文字，Claude 看不到，現在也改走這條路。
+- 行為改變（A8）：`post_tool_hook.py` 把基板 audit_log 印的 HINT 行（例如 H-178M）轉成 `additionalContext`；以前這些是純文字，Claude 看不到。沒有 `--audit` 時，它自己問 `rule_hints`。
+- 行為改變（KI-161）：寫入 `.claude/rules/**/*.md` 的呼叫，現在也會在 audit log 記一行 `kind=rule_change`，只記檔名和雜湊。基板已經記過的檔（例如 `CLAUDE.md`）不會記第二次。
+- 行為改變（A6、CLD3、KI-185）：對話裡核准規格、經閘門核對過以後，會透過基板的 `spec_gate.keep_approval` 在 `.dw_state/approvals.json` 留一筆，`items` 是 `BRIEF.md@rev<n>`，核准只存這一份。寫核准紀錄後會呼叫 `spec_gate.record_hashes`（A5、CLD2）。
+
+### 不另做的項目（理由寫在 `adapters/claude/README.md`）
+
+- KI-159、160、189：在基板的派工單範本、`docs/06b` 和 `gate_check`／`prior_art_check` 裡。cld 沒有自己的派工單範本，也沒有自己的派工檢查。基板這幾項的測試在 cld 樹裡跑，3.11 和 3.9 都全綠（`C4V_cld_BASE_KI_7_in_cld_tree.log`）。
+- KI-190：基板的 `quota_report.py` 預設就是讀 Claude Code 的對話紀錄。
+- A3：cld 不替使用者填 `wake_os.open`（`CLD_WAKE_NO_REOPEN`）。
+- A4：cld 不寫 `.gitignore`。
+
+### 已知限制
+
+- 裝了 `--danger-guard` 時，基板的 `hook_guard.py --hook pre-tool` 印的提醒是純文字，Claude 看不到。兩支 hook 同時跑，同一輪的 H-178S 可能被它先用掉。已列進 `C4V_BASE_ASKS`。
+- cld 的四條擋下規則還沒登記成 `RULES_REGISTRY` 的列：這一版基板的 `rules_registry.purpose_ids` 只讀 `tools/` 的模組，不讀 `VARIANT.json` 的 `block_rule_modules`。已列進 `C4V_BASE_ASKS`。
+
+對齊初衷：
+1. 幫到誰：使用 cld 的人和總監。基板 5.0.0 的提醒、核准紀錄和規則檔紀錄，在 Claude Code 上真的會送到 Claude，或真的會記下來；不是只有基板有，Claude Code 上卻失效。
+2. 不誤擋：這一版新增的都是提醒和紀錄，沒有新增任何擋下。四條既有的擋下規則補上了目的、反例和合法出口。
+3. 規則不過度工具化：KI-138 是判斷型規則，cld 只寫說明、不另外擋。A3 的喚醒不自動開回 session，由人判斷要不要接手。
+4. 成品要真的對：每一項都有紅綠紀錄（`v410/C4V_cld_REDGREEN_*`），3.11 和 3.9 都跑過。
+
 ## 4.0.1+cld.4 — 2026-12-05
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 4.0.0+cld.3，合三件事：跟上基板 4.0.1（PATCH，公開發版 commit `6ed4b2d`，標籤 `v4.0.1`）；GitHub 自動測試的修正（4.0.0+cld.3 的兩個自動測試流程在 GitHub 的 Windows 測試機上失敗，本機全過）；工單 WO_CLD4_NO_MANUAL_STEPS（PO：不要讓使用者多做事）：安裝和核准不再叫使用者開終端機、打指令或手動貼。原本暫用的 `4.0.0+cld.4` 沒有發過，直接用這個版號。
