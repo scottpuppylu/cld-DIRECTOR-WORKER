@@ -32,6 +32,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import pathlib
 import re
 import sys
 
@@ -64,17 +65,68 @@ def captured(fn, raw):
     return code, out.buffer.getvalue().decode("utf-8", errors="replace")
 
 
-def answers(text):
-    """The hookSpecificOutput objects printed by a part (one JSON object per line; anything else is ignored)."""
-    found = []
+def answers(text, plain=False):
+    """The hookSpecificOutput objects printed by a part (one JSON object per line; anything else is ignored).
+    plain (5.0.0 C4V A8): the part's plain lines become one additionalContext too. The base audit_log append prints
+    its rule hints (rule_hints, H-*) as plain stdout when it has no JSON answer to send (5.0.0 C3W hook #1); Claude
+    Code shows a PostToolUse hook's plain stdout to the user only, so without this the hints never reached Claude."""
+    found, loose = [], []
     for line in text.splitlines():
         try:
             value = json.loads(line)
         except ValueError:
+            if line.strip():
+                loose.append(line.rstrip())
             continue
         if isinstance(value, dict) and isinstance(value.get("hookSpecificOutput"), dict):
             found.append(value["hookSpecificOutput"])
+        elif line.strip():
+            loose.append(line.rstrip())
+    if plain and loose:
+        found.append({"additionalContext": "\n".join(loose)})
     return found
+
+
+def own_hints(call, sibling):
+    """5.0.0 C4V A8 (base C3W hook #1): without --audit no base audit_log runs, so this hook asks rule_hints (beside
+    the installed inject_scan.py / poll_hint.py) itself for the PostToolUse reminders (H-178M, H-179, H-180D, H-183)
+    of the project in the call's cwd. Reminders only; any failure gives none."""
+    cwd = call.get("cwd")
+    if not isinstance(cwd, str) or not cwd.strip() or not pathlib.Path(cwd).is_dir():
+        return []
+    try:
+        lines = load(pathlib.Path(sibling).with_name("rule_hints.py"), "dw_cld_post_rule_hints").hook_lines(
+            "PostToolUse", call, pathlib.Path(cwd))
+    except Exception:  # noqa: BLE001 - a reminder never costs the hook its job
+        return []
+    return [{"additionalContext": "\n".join(lines)}] if lines else []
+
+
+CLAUDE_RULES = re.compile(r"(^|/)\.claude/rules/(.+/)?[^/]+\.md$", re.I)
+EDIT_TOOLS = ("Write", "Edit", "MultiEdit")
+
+
+def claude_rule_edit(audit, call, log):
+    """5.0.0 C4V KI-161 ④ (cld): Claude Code also loads every .claude/rules/**/*.md (VARIANT.json rule_files); the base
+    audit_log logs a rule file edit by name (CLAUDE.md, AGENTS.md ...) and misses these. A write of one adds the same
+    kind=rule_change line (file and a digest, never the text) after the call's own line; a file the base already
+    logged is not logged twice. Never blocks; any failure gives no extra line."""
+    try:
+        given = call.get("tool_input")
+        path = given.get("file_path") if isinstance(given, dict) else None
+        if call.get("hook_event_name", "PostToolUse") != "PostToolUse" or call.get("tool_name") not in EDIT_TOOLS \
+                or not isinstance(path, str) or not CLAUDE_RULES.search(path.replace("\\", "/")):
+            return
+        if audit.rule_edit_fields(call):
+            return
+        made = call.get("tool_name") == "Write" and isinstance(call.get("tool_response"), dict) and \
+            call["tool_response"].get("type") == "create"
+        audit.append_event(log, "rule_change", "-", f"{call['tool_name']} {pathlib.PurePath(path).name} "
+                           f"input_sha256={audit.input_digest(given)[:16]}",
+                           {"status": "added" if made else "changed", "file": path.replace("\\", "/"), "anchor": "-"},
+                           call.get("session_id") if isinstance(call.get("session_id"), str) else None)
+    except Exception as error:  # noqa: BLE001 - the call's own line is written; this one is extra
+        print(f"post_tool_hook: rule_change line not written: {type(error).__name__}: {error}", file=sys.stderr)
 
 
 def dispatch(a, raw):
@@ -93,7 +145,11 @@ def dispatch(a, raw):
         except Exception as error:  # noqa: BLE001 - shown like the classic hook's failure, never a crash
             print(f"post_tool_hook: audit part failed: {type(error).__name__}: {error}", file=sys.stderr)
             code, text = 1, ""
-        parts += answers(text)
+        parts += answers(text, plain=True)  # C4V A8: the base prints its hints as plain lines
+        if code == 0 and isinstance(call, dict):
+            claude_rule_edit(audit, call, a.log)  # C4V KI-161 (cld): .claude/rules/**/*.md
+    if not a.audit and event == "PostToolUse" and isinstance(call, dict):
+        parts += own_hints(call, a.inject or a.poll)  # C4V A8: no audit_log part, so no base hints through it
     if event == "PostToolUse" and isinstance(tool, str):
         if a.inject and INJECT_MATCHER.search(tool):  # 5.0.0 P2-11: unanchored, as Claude Code
             try:

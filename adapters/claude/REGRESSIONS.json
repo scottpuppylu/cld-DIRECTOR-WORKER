@@ -186,6 +186,65 @@
       "expect": "projects under folders with $, a space, an apostrophe (and apostrophe+$) pass check --live; a $ word is written in single quotes; the old double-quoted form is no MISSING, --live shows it broken, apply rewrites it without a duplicate hook and --live then passes",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_c4v_cld1_encoded_from_base",
+      "ki": "KI-241",
+      "added": "5.0.0",
+      "expect": "the cld gate reads PowerShell -EncodedCommand / -e / -ec through the base guard.encoded_commands; the cld ENCODED copy is gone and an encoded write still waits for the brief",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_c4v_variant_json",
+      "ki": [
+        "KI-235",
+        "KI-192"
+      ],
+      "added": "5.0.0",
+      "expect": "VARIANT.json lists the three cld hooks (doctor NOT_ENFORCED before hooks.py apply, none after), block_rule_modules with a clean rules_purpose_check and CLD_ ids, history_writers and rule_files; a broken counter-example is caught",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_c4v_cld3_chat_approval_kept",
+      "ki": "KI-185",
+      "added": "5.0.0",
+      "expect": "a chat approval the gate verified is also kept in .dw_state/approvals.json through the base keep_approval, with items BRIEF.md@rev<n>; no own approval file",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_c4v_a8_post_tool_hints",
+      "ki": "KI-178",
+      "added": "5.0.0",
+      "expect": "the base audit_log HINT lines (H-178M) reach Claude as PostToolUse additionalContext; without --audit post_tool_hook asks rule_hints itself",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_178_cld_reminders_reach_claude",
+      "ki": "KI-178",
+      "added": "5.0.0",
+      "expect": "spec_gate_hook passes the base PreToolUse reminders (H-178S, H-182) to Claude as additionalContext with exit 0; the PO's round and a blocked call get none",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_161_cld_claude_rules_logged",
+      "ki": "KI-161",
+      "added": "5.0.0",
+      "expect": "an edit of .claude/rules/**/*.md is logged as kind=rule_change (file and digest only); other files, reads and failed edits are not; CLAUDE.md is logged once",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_138_cld_reply_only_readme",
+      "ki": "KI-138",
+      "added": "5.0.0",
+      "expect": "the cld README says Agent subagents load ~/.claude/CLAUDE.md and have SendMessage, so the prompt says final reply only and absolute paths in a worktree (docs/05)",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }

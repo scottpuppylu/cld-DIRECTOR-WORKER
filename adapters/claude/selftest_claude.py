@@ -2036,7 +2036,7 @@ def test_guard_check(tmp):
 
 
 FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py", "GATE_RULES.json",
-                    "hooks.py", "hook_json.py")
+                    "hooks.py", "hook_json.py", "VARIANT.json")
 
 
 def test_ki_018_approval_without_origin_kind(tmp):
@@ -2308,11 +2308,15 @@ def test_identity():
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     base = (ROOT / "BASE_VERSION").read_text(encoding="utf-8").strip()
     log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    first = next((l for l in log.splitlines() if l.startswith("## ")), "")
+    # 5.0.0 C4V: the coming 5.0.0 section is written before the release (as in the base, KI-195 ruling C) and says
+    # 未發版 until release.py bumps VERSION; only such a section may stand above VERSION's.
+    heads = [l for l in log.splitlines() if l.startswith("## ")]
+    first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
     check("identity: VERSION is 4.0.1+cld.4", version == "4.0.1+cld.4", version)
-    check("identity: the first CHANGELOG heading is VERSION", first.startswith(f"## {version} "), first)
+    check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
+          "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
     check("identity: the first section says where it started", "起點＝DW 2.6.0 原封" in section)
     check("identity: the first section has the upstream table", "| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |" in section)
@@ -2652,6 +2656,282 @@ def test_c4v_cld1_encoded_from_base(tmp):
                           ("Bash", f"X=1 bash -c 'pwsh -EncodedCommand {hidden}'")):
         code, out, err = gate(tool, {"command": command})
         check(f"cld1: {command[:40]!r} still blocked after LOCK", code == 2 and "approve:" in err, f"{code} {err[-200:]}")
+
+
+def load_module(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_c4v_variant_json(tmp):
+    """5.0.0 C4V A1 / A2 / A5 / CLD2 / A7: adapters/claude/VARIANT.json tells the base tools about cld.
+    A1: block_rule_modules names spec_gate_hook.py; the base rules_purpose_check prints nothing for it (BLOCK_RULES
+    with purpose, why_not_remind, a way out and 3+ negatives that false_block_probe lets through), and a negative the
+    gate stops is a FAIL (mutant). A2: doctor reads `hooks`: before hooks.py apply each cld hook is NOT_ENFORCED with
+    the hooks.py apply repair line, after it none. A5 / CLD2: history_writers names approval_hook (it writes
+    brief-history and its HASHES/). A7: rule_files lists the Claude Code rule files. hooks.py apply puts VARIANT.json
+    beside the installed tools, so the installed spec_gate tells the chat way to approve (approval_how)."""
+    variant = HERE / "VARIANT.json"
+    data = json.loads(variant.read_text(encoding="utf-8")) if variant.is_file() else {}
+    check("variant: adapters/claude/VARIANT.json is there", variant.is_file())
+    events = sorted(h.get("event") for h in data.get("hooks") or [])
+    check("variant: hooks lists the three cld hooks with path, event and repair",
+          events == ["PostToolUse", "PreToolUse", "UserPromptSubmit"]
+          and all(h.get("path") and h.get("repair") and h.get("installed_as") for h in data["hooks"]), data.get("hooks"))
+    check("variant: block_rule_modules / history_writers / rule_files are there",
+          data.get("block_rule_modules") == ["adapters/claude/spec_gate_hook.py"]
+          and any("approval_hook" in w for w in data.get("history_writers") or [])
+          and "CLAUDE.md" in (data.get("rule_files") or []), data)
+    code, out, err = run([TOOLS / "rules_purpose_check.py", "check", "--tools-dir", TOOLS])
+    check("variant A1: rules_purpose_check prints nothing for the cld block rules", code == 0 and not out.strip(),
+          out[-600:] + err[-300:])
+    gate = HERE / "spec_gate_hook.py"
+    rules = getattr(load_module(gate, "cld_gate_for_variant_test"), "BLOCK_RULES", [])
+    check("variant A1: four CLD_ rules, G54 refined by the session rule",
+          [r["id"] for r in rules] == ["CLD_SPEC_GATE", "CLD_SPEC_APPROVE", "CLD_SELF_WRITE", "CLD_SESSION_DELETE"]
+          and rules[3].get("refines") == "G54", [r.get("id") for r in rules])
+    copy = tmp / "variant-mutant"
+    shutil.copytree(TOOLS, copy / "tools", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (copy / "adapters" / "claude").mkdir(parents=True)
+    for name in ("VARIANT.json", "GATE_RULES.json"):
+        if (HERE / name).is_file():
+            shutil.copy2(HERE / name, copy / "adapters" / "claude" / name)
+    if mutant_file(gate, [('"negatives": [["Bash", "git status"]', '"negatives": [["Bash", "git branch x"]')],
+                   copy / "adapters" / "claude" / "spec_gate_hook.py"):
+        code, out, err = run([copy / "tools" / "rules_purpose_check.py", "check", "--tools-dir", copy / "tools"])
+        check("variant A1 mutant killed: a negative the gate stops is a FAIL",
+              "CLD_SPEC_GATE: negative 'Bash git branch x' is stopped" in out, out[-400:] + err[-300:])
+    repo, tools = project(tmp, "variant")
+    director = repo / "DIRECTOR"
+    doctor = load_module(TOOLS / "doctor.py", "dw_doctor_variant_test")
+    gaps = [g for g in doctor.install_gaps(repo, variant=TOOLS, director=director, home=tmp / "variant-home")
+            if g[0] == "NOT_ENFORCED"]
+    check("variant A2: before apply doctor says NOT_ENFORCED for each cld hook, with the hooks.py apply repair",
+          len(gaps) == 3 and all("hooks.py apply --repo " + repo.as_posix() in (g[2] or "") for g in gaps)
+          and {g[1].split(" hook ")[0] for g in gaps} == {"PreToolUse", "UserPromptSubmit", "PostToolUse"}, gaps)
+    home, managed = tmp / "variant-home", tmp / "variant-managed.json"
+    (home / ".claude").mkdir(parents=True, exist_ok=True)
+    code, out, err = run([HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320",
+                          "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
+    gaps = [g for g in doctor.install_gaps(repo, variant=TOOLS, director=director, home=home) if g[0] == "NOT_ENFORCED"]
+    check("variant A2: after hooks.py apply no cld hook is NOT_ENFORCED", code == 0 and not gaps, f"{gaps} {out[-300:]}")
+    installed = director / "adapters" / "claude" / "VARIANT.json"
+    check("variant: hooks.py apply puts VARIANT.json beside the installed tools",
+          installed.is_file() and variant.is_file() and installed.read_bytes() == variant.read_bytes())
+    code, out, err = run(["-c", "import importlib.util,sys; s=importlib.util.spec_from_file_location('sg', sys.argv[1]); "
+                          "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+                          "print(m.approval_how('approve')); print('|'.join(m.history_writers()))",
+                          tools / "spec_gate.py"])
+    check("variant: the installed spec_gate says 「核准規格」 in the chat and names approval_hook as a brief-history writer",
+          code == 0 and "核准規格" in (out.splitlines() or [""])[0] and "approval_hook" in out, out + err)
+
+
+def test_c4v_cld3_chat_approval_kept(tmp):
+    """5.0.0 C4V A6 / CLD3 (base KI-185, R-4): a chat approval the gate verifies is also kept in
+    <repo>/.dw_state/approvals.json through the base spec_gate.keep_approval, with the brief's 使用者確認原話 and
+    items=[BRIEF.md@rev1] (what it settles). Before the gate verifies it (only PENDING): nothing kept. Mutation: with
+    the keep_in_approvals call out of settle no approvals.json is written."""
+    for label, hook_dir in (("real", HERE), ("mutant", None)):  # noqa: B007
+        repo, tools = project(tmp, f"cld3-{label}")
+        director = repo / "DIRECTOR"
+        brief = director / "BRIEF.md"
+        brief.write_text(SPEC_OK, encoding="utf-8")
+        gate_path = HERE / "spec_gate_hook.py"
+        if hook_dir is None:  # the gate runs approval_hook.settle from its own folder
+            target = tmp / "cld3-mutant"
+            if not mutant_file(HERE / "approval_hook.py",
+                               [("    keep_in_approvals(spec, folder, brief, data, rev, sha, entry, lines)  # C4V",
+                                 "    pass  # C4V")], target / "approval_hook.py"):
+                continue
+            for name in ("spec_gate_hook.py", "GATE_RULES.json", "hook_json.py"):
+                if (HERE / name).is_file():
+                    shutil.copy2(HERE / name, target / name)
+            gate_path = target / "spec_gate_hook.py"
+        kept = repo / ".dw_state" / "approvals.json"
+        code, out, err, _ = chat_approve(brief, tools)
+        pending = code == 0 and "PENDING" in out and not kept.is_file()
+        body = {"tool_name": "Write", "tool_input": {"file_path": str(repo / "src" / "a.py")}, "cwd": str(repo)}
+        gcode, _, gerr = run([gate_path, "--tools", tools, "--brief", brief, "--director", director], json.dumps(body))
+        rows = json.loads(kept.read_text(encoding="utf-8")) if kept.is_file() else []
+        if label == "real":
+            check("cld3: PENDING keeps nothing yet", pending, out + err)
+            check("cld3: the gate verifies the chat approval and lets the write run", gcode == 0, gerr[-300:])
+            check("cld3: approvals.json keeps it with the user's words and items=[BRIEF.md@rev1]",
+                  len(rows) == 1 and rows[0].get("items") == ["BRIEF.md@rev1"] and rows[0].get("words")
+                  and "rev=1" in rows[0].get("action", ""), rows)
+        else:
+            check("cld3 mutant killed: without keep_in_approvals no approvals.json", gcode == 0 and not rows,
+                  f"{gcode} {rows}")
+
+
+def test_c4v_a8_post_tool_hints(tmp):
+    """5.0.0 C4V A8: the base audit_log append prints its rule hints (H-178M, ...) as plain stdout when it has no JSON
+    answer (5.0.0 C3W hook #1). Claude Code shows a PostToolUse hook's plain stdout to the user only, so
+    post_tool_hook passes those lines on as additionalContext (what reaches Claude). The first message under the limit:
+    no answer at all; the audit line is still written for both. Mutation: answers() without plain drops the hint."""
+    folder = tmp / "a8"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "director_work.json").write_text(json.dumps({"runtime": {"hints": {"message_limit": 1}}}),
+                                               encoding="utf-8")
+    log = folder / "audit.jsonl"
+    send = {"session_id": "s-a8", "hook_event_name": "PostToolUse", "cwd": str(folder), "tool_name": "SendMessage",
+            "tool_input": {"to": "x", "message": "m"}, "tool_response": {"ok": True}}
+
+    def post(hook):
+        return run([hook, "--audit", TOOLS / "audit_log.py", "--log", log], json.dumps(send), cwd=folder)
+
+    first = post(HERE / "post_tool_hook.py")
+    second = post(HERE / "post_tool_hook.py")
+    check("a8: under the limit no answer", first[0] == 0 and not first[1].strip(), first)
+    try:
+        context = json.loads(second[1])["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        context = ""
+    check("a8: over the limit the base hint reaches Claude as additionalContext (HINT H-178M)",
+          second[0] == 0 and "HINT H-178M" in context, second)
+    written = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()] if log.is_file() else []
+    kinds = [x.get("kind") for x in written]
+    check("a8: both calls are on the audit chain", kinds.count("result") == 2, kinds)
+    mutant = mutant_file(HERE / "post_tool_hook.py", [("        parts += answers(text, plain=True)",
+                                                       "        parts += answers(text)")],
+                         tmp / "a8-mutant" / "post_tool_hook.py")
+    if mutant:
+        got = post(mutant)
+        check("a8 mutant killed: without plain the hint is lost", "H-178M" not in got[1], got)
+    only = tmp / "a8-noaudit"
+    only.mkdir(parents=True, exist_ok=True)
+    (only / "director_work.json").write_text(json.dumps({"runtime": {"hints": {"message_limit": 1}}}),
+                                             encoding="utf-8")
+    alone = dict(send, cwd=str(only), session_id="s-a8b")
+    got = [run([HERE / "post_tool_hook.py", "--inject", TOOLS / "inject_scan.py"], json.dumps(alone), cwd=only)
+           for _ in range(2)]
+    check("a8: with no --audit part the hook asks rule_hints itself (H-178M on the second message)",
+          got[0][0] == 0 and not got[0][1].strip() and got[1][0] == 0 and "H-178M" in got[1][1], got)
+
+
+def test_ki_178_cld_reminders_reach_claude(tmp):
+    """5.0.0 C4V KI-178 (layer base, cld) and A8: the base reminders reach Claude on a cld install. spec_gate_hook is
+    the cld PreToolUse hook and does not go through the base hook_guard, so it asks rule_hints itself: start_session in
+    a round a session event opened gives H-178S, an Agent prompt with no language line H-182, both as additionalContext
+    with exit 0 (a reminder, never a block); the round the PO opened: nothing. A call the gate blocks gets no reminder
+    (the block is the answer). PostToolUse: post_tool_hook passes H-178M on (test_c4v_a8_post_tool_hints). Mutation:
+    remind() without rule_hints gives no H-178S."""
+    repo, tools = project(tmp, "k178")
+    director = repo / "DIRECTOR"
+    brief = director / "BRIEF.md"
+    (repo / "director_work.json").write_text(json.dumps({"language": {"user": "zh-TW"}}), encoding="utf-8")
+    samples = TOOLS / "samples"
+
+    def call(tool, given, hook=HERE / "spec_gate_hook.py", transcript=None):
+        body = {"tool_name": tool, "tool_input": given, "cwd": str(repo), "session_id": "s-178"}
+        if transcript:
+            body["transcript_path"] = str(samples / transcript)
+        code, out, err = run([hook, "--tools", tools, "--brief", brief, "--director", director], json.dumps(body))
+        try:
+            context = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out.strip() else ""
+        except (ValueError, KeyError, TypeError):
+            context = "NOT JSON: " + out
+        return code, context, err
+
+    start = ("mcp__ccd_session__start_session", {"title": "t"})
+    code, context, err = call(*start, transcript="c3l5_round_event.jsonl")
+    check("ki178 cld: a start_session the gate blocks (brief not approved) gets no reminder", code == 2 and not context,
+          (code, context, err[-200:]))
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    code, out, err, _ = chat_approve(brief, tools)
+    code, context, err = call("Write", {"file_path": str(repo / "src" / "a.py")})
+    check("ki178 cld: the brief approved in the chat, a write goes ahead with no reminder", code == 0 and not context,
+          (code, context, err[-300:]))
+    code, context, err = call(*start, transcript="c3l5_round_event.jsonl")
+    check("ki178 cld: start_session in a round a session event opened: H-178S to Claude, exit 0",
+          code == 0 and "H-178S" in context, (code, context, err[-300:]))
+    code, context, err = call(*start, transcript="c3l5_round_po.jsonl")
+    check("ki178 cld: the round the PO opened: nothing", code == 0 and not context, (code, context))
+    code, context, err = call("Agent", {"subagent_type": "general-purpose", "prompt": "Review the pack."})
+    check("ki178 cld: an Agent prompt with no language line: H-182 to Claude, exit 0",
+          code == 0 and "H-182" in context, (code, context, err[-300:]))
+    target = tmp / "k178-mutant"
+    if mutant_file(HERE / "spec_gate_hook.py",
+                   [('        lines = load(pathlib.Path(tools) / "rule_hints.py", "dw_cld_rule_hints").hook_lines('
+                     '"PreToolUse", call, repo)', "        lines = []")], target / "spec_gate_hook.py"):
+        for name in ("approval_hook.py", "GATE_RULES.json", "hook_json.py"):
+            shutil.copy2(HERE / name, target / name)
+        state = repo / ".dw_state"
+        if state.is_dir():
+            shutil.rmtree(state)  # H-178S is shown once a round: start the round again
+        code, context, err = call(*start, hook=target / "spec_gate_hook.py", transcript="c3l5_round_event.jsonl")
+        check("ki178 cld mutant killed: without rule_hints no H-178S", code == 0 and "H-178S" not in context,
+              (code, context))
+
+
+def test_ki_161_cld_claude_rules_logged(tmp):
+    """5.0.0 C4V KI-161 ④ (layer 全部, cld): an edit of a project rule file is logged as kind=rule_change by the
+    PostToolUse audit, with no manual step. On Claude Code that audit is post_tool_hook (base audit_log in process), so
+    CLAUDE.md comes from the base; Claude Code also loads .claude/rules/**/*.md (VARIANT.json rule_files), which the
+    base matches by name and misses: post_tool_hook adds the same line for those. Counter-examples: another file under
+    .claude, a read of a rule file, a failed edit: no rule_change; CLAUDE.md: one line, not two. The chain verifies.
+    Mutation: claude_rule_edit returns at once."""
+    folder = tmp / "k161cld"
+    (folder / ".claude" / "rules" / "sub").mkdir(parents=True, exist_ok=True)
+    log = folder / "audit.jsonl"
+
+    def edit(path, tool="Edit", event="PostToolUse"):
+        return {"session_id": "s-161c", "hook_event_name": event, "cwd": str(folder), "tool_name": tool,
+                "tool_input": {"file_path": str(path), "old_string": "a", "new_string": "hunter2"},
+                "tool_response": {"filePath": str(path)}}
+
+    def post(call, hook=HERE / "post_tool_hook.py"):
+        code, out, err = run([hook, "--audit", TOOLS / "audit_log.py", "--log", log], json.dumps(call), cwd=folder)
+        lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()] if log.is_file() else []
+        return code, lines, err
+
+    code, lines, err = post(edit(folder / ".claude" / "rules" / "style.md"))
+    check("ki161 cld: an edit of .claude/rules/style.md: the call's line and a rule_change line",
+          code == 0 and [x.get("kind") for x in lines] == ["result", "rule_change"]
+          and lines[-1]["result"]["file"].endswith(".claude/rules/style.md")
+          and lines[-1]["result"]["status"] == "changed" and lines[-1]["session_id"] == "s-161c"
+          and lines[-1]["reason"].startswith("Edit style.md input_sha256="), (code, lines[-2:], err[-300:]))
+    check("ki161 cld: the rule_change line keeps no new text", "hunter2" not in json.dumps(lines[-1:], ensure_ascii=False))
+    code, lines, err = post(dict(edit(folder / ".claude" / "rules" / "sub" / "new.md", tool="Write"),
+                                 tool_response={"type": "create"}))
+    check("ki161 cld: a new .claude/rules/sub/new.md is added", lines[-1].get("kind") == "rule_change"
+          and lines[-1]["result"]["status"] == "added", lines[-1:])
+    before = len(lines)
+    for name, call in (("another file under .claude", edit(folder / ".claude" / "notes.md")),
+                       ("a read of a rule file", dict(edit(folder / ".claude" / "rules" / "style.md"), tool_name="Read")),
+                       ("a failed edit", edit(folder / ".claude" / "rules" / "style.md", event="PostToolUseFailure"))):
+        code, lines, err = post(call)
+        check(f"ki161 cld: {name}: no rule_change line", len(lines) == before + 1
+              and lines[-1].get("kind") != "rule_change", lines[-1:])
+        before = len(lines)
+    code, lines, err = post(edit(folder / "CLAUDE.md"))
+    check("ki161 cld: CLAUDE.md (the base logs it): one rule_change line, not two",
+          [x.get("kind") for x in lines[before:]] == ["result", "rule_change"], lines[before:])
+    code, out, err = run([TOOLS / "audit_log.py", "verify", "--log", log])
+    check("ki161 cld: the chain verifies", code == 0 and "OK" in out, (code, out, err[-300:]))
+    swap = ('    try:\n        given = call.get("tool_input")', '    return\n    try:\n        given = call.get("tool_input")')
+    mutant = mutant_file(HERE / "post_tool_hook.py", [swap], tmp / "k161cld-mutant" / "post_tool_hook.py")
+    if mutant:
+        size = len(post(edit(folder / "x.txt"))[1])
+        code, lines, err = post(edit(folder / ".claude" / "rules" / "style.md"), hook=mutant)
+        check("ki161 cld mutant killed: without claude_rule_edit .claude/rules is not logged",
+              len(lines) == size + 1 and lines[-1].get("kind") == "result", lines[-2:])
+
+
+def test_ki_138_cld_reply_only_readme(tmp):
+    """5.0.0 C4V KI-138 (layer base, cld): on Claude Code a subagent (Agent tool) loads ~/.claude/CLAUDE.md and the
+    project's CLAUDE.md and can call SendMessage, which is how a delivery went to another project's director; its Bash
+    working directory resets between calls, which is how a relative path ran the main line's program. The base rule is
+    docs/05 (test_ki_138_brief_reply_only); the cld README says what it means for an Agent prompt on Claude Code."""
+    readme = (HERE / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    m = re.search(r"\n### 派子代理（Agent）：交件與路徑（5\.0\.0 C4V KI-138）\n(.*?)(?=\n## |\n### |\Z)", readme, re.S)
+    part = m.group(1) if m else ""
+    missing = [w for w in ("~/.claude/CLAUDE.md", "SendMessage", "最後一則回覆", "絕對路徑", "worktree", "docs/05")
+               if w not in part]
+    check("ki138 cld: the README section on Agent prompts names the cause and the rule", m is not None and not missing,
+          missing if m else "no section")
 
 
 def test_ki_166_session_delete_cld(tmp):
@@ -3019,7 +3299,10 @@ def main():
                      test_ki_117_not_verified_items, test_ki_118_dw6_bypass_permissions,
                      test_ki_066_must_read_margin_crlf_2k, test_ki_077_director_reviews_prelock,
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
-                     test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base,
+                     test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
+                     test_c4v_cld3_chat_approval_kept, test_c4v_a8_post_tool_hints,
+                     test_ki_178_cld_reminders_reach_claude, test_ki_161_cld_claude_rules_logged,
+                     test_ki_138_cld_reply_only_readme,
                      test_ki_166_session_delete_cld,
                      test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed,
                      test_ki_200_other_repo_write, test_ki_201_other_python,

@@ -99,7 +99,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 FILES = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py", "GATE_RULES.json", "hooks.py",
-         "hook_json.py")
+         "hook_json.py", "VARIANT.json")  # 5.0.0 C4V: VARIANT.json beside the installed tools (doctor hooks, approval_how)
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 CLASSIC = ("audit_log.py", "inject_scan.py", "poll_hint.py")
 DISPATCHER, GATE, APPROVAL, GUARD_CHECK = "post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py"

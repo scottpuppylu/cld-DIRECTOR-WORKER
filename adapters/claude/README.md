@@ -186,6 +186,62 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
   6. 兩支 Stop hook 同時擋時 Claude 收到幾個理由：**官方沒寫**合併方式（同一事件的 hook 同時跑，`additionalContext` 會全部給 Claude）。cld 不靠這個：兩支各自判斷、各自擋。
   7. Desktop 版畫面上怎麼顯示 hook 的提醒：**沒實測**（要真的 Desktop session）。只影響顯示，不影響擋不擋。
 
+## 5.0.0 C4V：基板 5.0.0 的新接點在 Claude Code 上怎麼接
+
+### VARIANT.json（A1、A2、A5、A7）
+
+`adapters/claude/VARIANT.json`（`hooks.py apply` 把它和 hook 一起複製到 `<D>/adapters/claude/`）讓基板工具知道 cld 怎麼接：
+
+- `hooks`：三支 cld hook：`spec_gate_hook.py`（PreToolUse）、`approval_hook.py`（UserPromptSubmit）、`post_tool_hook.py`（PostToolUse）。`doctor.py` 照這份清單查；沒裝好印 `NOT_ENFORCED`，修法是再跑一次 `hooks.py apply`。
+- `block_rule_modules`：`spec_gate_hook.py`。它的四條擋下規則（`CLD_SPEC_GATE`、`CLD_SPEC_APPROVE`、`CLD_SELF_WRITE`、`CLD_SESSION_DELETE`）每條都寫了目的、三個反例和合法出口，由基板 `rules_purpose_check.py` 查。
+- `history_writers`：`approval_hook.py`。它寫核准紀錄後會呼叫基板 `spec_gate.record_hashes`，`spec_gate check` 才不會把這筆紀錄報成稽核缺口（KI-235）。
+- `rule_files`：Claude Code 每輪會載入的規則檔，包括 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules/**/*.md` 和 `~/.claude/CLAUDE.md`。
+- `approval_how`：在對話裡打「核准規格」（見上面 R6 一節）。
+
+### 規則提醒送到 Claude（A8、KI-178）
+
+Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，Claude 看不到（上面「官方文件」第 5 點）。所以基板 `rule_hints` 的提醒要改放進 `additionalContext`，Claude 才看得到。這些都只是提醒，工具照常執行，不改擋或不擋。
+
+- PreToolUse：`spec_gate_hook.py` 放行一個呼叫時，自己問 `rule_hints`，有提醒就放進 `additionalContext`。目前的提醒有：
+  - H-178S：這一輪不是 PO 開口的，卻要開新 session（`start_session`）；
+  - H-182：子代理提示詞沒寫語言；
+  - H-181：看板上沒有 GO 卻要跑重度指令；
+  - H-185：引用了核准。
+
+  被擋下的呼叫只回擋下的理由，不附提醒。KI-018 降級核對的說明也改走這條路；以前印成純文字，Claude 看不到。
+- PostToolUse：`post_tool_hook.py` 把基板 audit_log 印的 HINT 行（例如跨 session 訊息超過上限的 H-178M）轉成 `additionalContext`。沒有 `--audit` 時，它自己問 `rule_hints`。
+- Stop：經 `hook_json.py` 跑基板的 `stop_gate`，提醒已經轉好，cld 不另接。
+- 已知限制：裝了 `--danger-guard` 時，基板的 `hook_guard.py --hook pre-tool` 也會問 `rule_hints`。它印的是純文字（沒有經過 `hook_json.py`），Claude 看不到。兩支 hook 同時跑，「一輪只提醒一次」的紀錄可能先被它用掉；這時同一輪的 H-178S 就不會從 `spec_gate_hook.py` 再出來。已列進 `C4V_BASE_ASKS`。
+
+由 `test_ki_178_cld_reminders_reach_claude` 和 `test_c4v_a8_post_tool_hints` 驗。
+
+### 派子代理（Agent）：交件與路徑（5.0.0 C4V KI-138）
+
+基板的規則寫在 `docs/05`：子代理交件只用最後一則回覆；在 worktree 裡一律用絕對路徑。這一節寫的是在 Claude Code 上為什麼要這樣做、要怎麼做：
+
+- 子代理（Agent 工具）也會載入 `~/.claude/CLAUDE.md` 和專案的 `CLAUDE.md`，而且可以用 `SendMessage`。全域規則寫了「有事問某個 session」時，子代理曾照著做，把交件送到別的專案的總監。所以派工提示詞要寫明：交件只用最後一則回覆，不用 `SendMessage`，也不用其他跨工作階段訊息。
+- 子代理每次呼叫 Bash，工作目錄都會重設。子代理用 `isolation: "worktree"` 或在 worktree 裡工作時，提示詞要給絕對路徑：worktree 根目錄、要跑的程式、輸出位置。子代理跑之前先印出解析後的路徑。
+- 這是判斷型規則（基板的 J-138）：hook 看不到子代理最後怎麼交件，所以 cld 不另外擋。
+
+### 規則檔改動自動記錄（5.0.0 C4V KI-161）
+
+基板的 audit_log 在 PostToolUse 時，把寫入 `CLAUDE.md`、`AGENTS.md` 這類規則檔的呼叫記成一行 `kind=rule_change`，只記檔名和雜湊，不記內容。基板是照檔名比對的，所以會漏掉 Claude Code 也會載入的 `.claude/rules/**/*.md`。cld 的補法：`post_tool_hook.py` 寫完那次呼叫的紀錄後，再替這些檔補一行同樣的 `rule_change`。基板已經記過的檔不會記第二次。這只是記錄，不擋。由 `test_ki_161_cld_claude_rules_logged` 驗。
+
+### 喚醒：不自動開回 Claude Code session（5.0.0 C4V A3）
+
+基板 5.0.0 的 `runtime.stop_gate.wake_os` 可以填 `{"open": "<命令或檔案>"}`，喚醒時間到就開那個東西；不填的話，只記下「已觸發」。cld 不替使用者填這一項，因為目前還沒有驗證過、能把同一個 Claude Code 對話安全開回來的命令。開出空白的新對話或開錯 session，比不開更糟。所以喚醒時間到，基板照樣寫提醒，可以用 `wake_os.py wakes` 查有沒有觸發，再由使用者或總監接手。使用者自己填了 `open`，開什麼由使用者決定。這是判斷型規則 `CLD_WAKE_NO_REOPEN`。上面「CronCreate 只在 session 活著時有效」那一點仍然適用。
+
+### 對話核准也記進 approvals.json（A6、CLD3）
+
+`approval_hook.py` 核對過對話裡的「核准規格」後，會呼叫基板的 `spec_gate.keep_approval`。它透過 `rule_hints.record_approval` 在 `.dw_state/approvals.json` 留一筆，`items` 寫出核准的是哪一版初衷卡（`BRIEF.md@rev<n>`）。核准只存這一份，cld 不另寫自己的核准檔。由 `test_c4v_cld3_chat_approval_kept` 驗。
+
+### 不需要 cld 另做的 5.0.0 項目
+
+- KI-159（先找現成的）、KI-160（測試原則）、KI-189（程式／AI 分工）：都在基板的 `templates/WORK_ORDER.md` 和 `docs/06b`，派工檢查在基板的 `gate_check.py`／`prior_art_check.py`。cld 沒有自己的派工單範本，也沒有自己的派工檢查，`install.py` 直接裝基板的這些檔。
+- KI-190（額度去向報告）：基板的 `quota_report.py` 預設就是讀 Claude Code 的對話紀錄（含子代理），cld 不必另寫讀取程式。
+- A4（`.gitignore`）：cld 的安裝和設定程式不寫 `.gitignore`。
+- A10（防護表）：cld 的 `guard_check` 是在基板那支上面加一層（見上面「安裝」）。本 README 沒有「防護：哪些真的擋」表，擋下規則都登記在 `VARIANT.json` 的 `block_rule_modules`，所以沒有要登記到 GUARD_CLAIMS 的項目。
+
 ## 和基板同步
 
 `base_sync_check.py --base <基板 checkout>` 逐檔比對。`BASE_SYNC.json` 記：

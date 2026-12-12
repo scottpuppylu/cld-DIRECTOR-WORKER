@@ -287,11 +287,25 @@ def settle(spec, common, brief, folder, status):
             return False, lines
     mark_verified(common, path, record, entry, spec)
     lines = [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
+    keep_in_approvals(spec, folder, brief, data, rev, sha, entry, lines)  # C4V A6 / CLD3
     if entry.get("dw_mode") == "degraded":
         lines.append("CHAT_APPROVAL: DEGRADED reason=no_origin_kind (this Claude Code writes no origin on transcript "
                      "lines; approved on the UserPromptSubmit record: same session, same words, within "
                      f"{WINDOW} s)")
     return True, lines
+
+
+def keep_in_approvals(spec, folder, brief, data, rev, sha, entry, lines):
+    """5.0.0 C4V A6 / CLD3 (base KI-185, R-4): a verified chat approval is also kept where the base keeps every
+    approval, <repo>/.dw_state/approvals.json, through the base spec_gate.keep_approval (rule_hints.record_approval
+    with items=[<brief>@rev<n>]), so an H-185 reminder cites the user's words and names what the approval settles.
+    An older base without keep_approval: nothing (the chat record above is what counts)."""
+    keep = getattr(spec, "keep_approval", None)
+    if keep is None:
+        return
+    text = data.decode("utf-8-sig", errors="replace")
+    evidence = {"kind": "chat", "message_time": entry.get("timestamp") or ""}
+    keep(pathlib.Path(folder), pathlib.Path(brief), text, rev, sha, evidence, lines)
 
 
 def base_fields(spec, text):

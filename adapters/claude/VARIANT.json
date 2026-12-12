@@ -1,0 +1,22 @@
+{
+  "approval_how": "ask the user to type 「核准規格」 in the chat (no terminal, no `!`); the UserPromptSubmit hook approval_hook.py records the line and the spec gate approves at the next tool call (CHAT_APPROVAL)",
+  "_why_approval_how": "5.0.0 C4V (base KI-214): how a Claude Code install approves a spec, for the base tools that print it (spec_gate, gate_check, dispatch_check); the cld gate blocks spec_gate.py approve for Claude, so the base way would send the agent to a command it may not run",
+  "hooks": [
+    {"name": "spec_gate_hook", "event": "PreToolUse", "path": "adapters/claude/spec_gate_hook.py",
+     "installed_as": "{director}/adapters/claude/spec_gate_hook.py",
+     "repair": "python -I -X utf8 <DW rules checkout>/adapters/claude/hooks.py apply --repo {repo} --tools {director}/tools"},
+    {"name": "approval_hook", "event": "UserPromptSubmit", "path": "adapters/claude/approval_hook.py",
+     "installed_as": "{director}/adapters/claude/approval_hook.py",
+     "repair": "python -I -X utf8 <DW rules checkout>/adapters/claude/hooks.py apply --repo {repo} --tools {director}/tools"},
+    {"name": "post_tool_hook", "event": "PostToolUse", "path": "adapters/claude/post_tool_hook.py",
+     "installed_as": "{director}/adapters/claude/post_tool_hook.py",
+     "repair": "python -I -X utf8 <DW rules checkout>/adapters/claude/hooks.py apply --repo {repo} --tools {director}/tools"}
+  ],
+  "_why_hooks": "5.0.0 C4V A2 (base KI-240): doctor reads this list and prints NOT_ENFORCED with the repair line when a cld hook file is not where the settings run it from; hooks.py apply copies them into DIRECTOR/adapters/claude (and this file too, so the installed DIRECTOR/tools see it); whether the settings entries are there is hooks.py check's job (guard_check item hooks)",
+  "block_rule_modules": ["adapters/claude/spec_gate_hook.py"],
+  "_why_block_rule_modules": "5.0.0 C4V A1 (base KI-249 / KI-251): rules_purpose_check.py check reads BLOCK_RULES and runs each negative through spec_gate_hook.false_block_probe",
+  "history_writers": ["approval_hook.py (cld: writes the CHAT_APPROVAL record and the HASHES of brief-history after the user's 「核准規格」)"],
+  "_why_history_writers": "5.0.0 C4V A5 / CLD2 (base KI-247 / KI-235): approval_hook.write_record writes brief-history and calls spec_gate.record_hashes, so spec_gate check names it as an allowed writer",
+  "rule_files": ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md", "~/.claude/CLAUDE.md"],
+  "_why_rule_files": "5.0.0 C4V A7 (DISPATCH_BATCH3 rule_files): the rule files Claude Code loads into every turn (project memory, local memory, .claude rules folder, user memory); the reader is base S7"
+}

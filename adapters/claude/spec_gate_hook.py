@@ -690,6 +690,26 @@ def main(argv=None):
                        ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下；跑 `hooks.py check` 找原因。"])
 
 
+def remind(call, tools, director, first=()):
+    """5.0.0 C4V A8 (base C3W hook #1): this PreToolUse hook does not go through the base hook_guard, so it asks the
+    base rule_hints itself for the reminders of a call that goes ahead (H-178S start_session outside a PO round, H-182
+    a subagent prompt with no language line, H-181, H-185 ...) and gives them to Claude as additionalContext, after
+    the gate's own notes (first; KI-018 CHAT_APPROVAL: DEGRADED). Claude Code reads stdout as JSON only when it is one
+    JSON object, so nothing else is printed. Only a reminder: exit 0 either way, and any failure gives none (a broken
+    reminder never blocks)."""
+    try:
+        cwd = call.get("cwd") if isinstance(call.get("cwd"), str) and call.get("cwd") else None
+        repo = pathlib.Path(cwd) if cwd and pathlib.Path(cwd).is_dir() else pathlib.Path(director).parent
+        lines = load(pathlib.Path(tools) / "rule_hints.py", "dw_cld_rule_hints").hook_lines("PreToolUse", call, repo)
+    except Exception:  # noqa: BLE001 - see the docstring
+        lines = []
+    lines = [*first, *lines]
+    if lines:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                 "additionalContext": "\n".join(lines)}}, ensure_ascii=False))
+    return 0
+
+
 def gate(call, argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tools", required=True, help="the installed DIRECTOR/tools (spec_gate.py, hook_guard.py, _common.py)")
@@ -713,7 +733,7 @@ def gate(call, argv):
                                 "這是規格閘門自己的檔（或 Claude Code 的 hook 設定、對話紀錄），Write / Edit 一律不改；"
                                 "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:
-        return 0
+        return remind(call, tools, a.director)
     spec = load(tools / "spec_gate.py", "spec_gate")
     folder = a.snapshot_dir or spec.default_folder(a.brief)
     status, lines = spec.check(a.brief, folder)
@@ -721,15 +741,74 @@ def gate(call, argv):
     if status == "PASS" or status == "FAIL" and all(re.match(r"\s*- (?:NOT_APPROVED|CHANGED):", p) for p in problems):
         approval = load(HERE / "approval_hook.py", "dw_cld_approval")  # cld.4: only the user's chat line approves
         ok, more = approval.settle(spec, common, a.brief, folder, status)
-        if ok:
-            for line in more:  # 5.0.0 KI-018: say so when the approval took the degraded path
-                if line.startswith("CHAT_APPROVAL: DEGRADED"):
-                    print(line)
-            return 0
+        if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
+            return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: DEGRADED")])
         status, lines = "FAIL", [*lines, *more]
     return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*lines[:6],
                    "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間和原話），再請使用者在對話裡打一句"
                    "「核准規格」（不用開終端機），然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"])
+
+
+
+
+# ---- 5.0.0 C4V (A1, KI-251): what this gate stops, why, and the normal work it must let through ----------------------
+# rules_purpose_check.py check --tools-dir <DW>/tools reads this table (VARIANT.json block_rule_modules) and runs each
+# negative through false_block_probe: a negative it stops is a FAIL (no false blocks, PO 12-11).
+BLOCK_RULES = [
+    {"id": "CLD_SPEC_GATE",
+     "purpose": "no product code, branch, worktree or worker dispatch before the user approved the brief (R6)",
+     "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
+     "exit": "read files, look things up and write DIRECTOR state files; ask the user to type 「核准規格」 in the chat",
+     "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
+                   ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"]]},
+    {"id": "CLD_SPEC_APPROVE",
+     "purpose": "only the user approves the brief: the approve commands never run from Claude, before or after LOCK",
+     "why_not_remind": "an approval Claude gives itself is no approval; afterwards nobody can tell who approved",
+     "exit": "ask the user to type 「核准規格」 in the chat; spec_gate.py check and other spec_gate commands still run",
+     "negatives": [["Bash", "python DIRECTOR/tools/spec_gate.py check"], ["Bash", "$PY tools/other.py approve"],
+                   ["Bash", "X=1 grep -e cAB5AHQAaABvAG4AIABEAEkAUgBFAEMAVABPAFIALwB0AG8AbwBsAHMALwBzAHAAZQBjAF8A"
+                            "ZwBhAHQAZQAuAHAAeQAgAGEAcABwAHIAbwB2AGUA notes.txt"],
+                   ["Bash", "powershell -EncodedCommand RwBlAHQALQBEAGEAdABlAA=="]]},
+    {"id": "CLD_SELF_WRITE",
+     "purpose": "the gate's own files (DIRECTOR/tools, DIRECTOR/adapters, approved snapshots, Claude Code settings, "
+                "session transcripts) are not changed by Claude's Write / Edit",
+     "why_not_remind": "a changed gate file or hook setting switches the gate off for every later call",
+     "exit": "hooks.py apply updates the gate files (the agent runs it after the brief passes); report other changes "
+             "to the Director",
+     "negatives": [["Write", "DIRECTOR/RESUME_STATE.md"], ["Edit", ".claude/CLAUDE.md"], ["Write", "docs/tools/notes.md"]]},
+    {"id": "CLD_SESSION_DELETE", "refines": "G54",
+     "purpose": "a session transcript is evidence: it is archived, never deleted (docs/11)",
+     "why_not_remind": "a deleted transcript cannot be restored; a reminder comes after the loss",
+     "exit": "archive the session (mcp__ccd_session_mgmt__archive_session) or mv the file into an archive folder",
+     "negatives": [["mcp__ccd_session_mgmt__archive_session", ""], ["Bash", "rm notes/projects/abc.jsonl"],
+                   ["Bash", "ls ~/.claude/projects"]]},
+]
+PROBE_KINDS = {"CLD_SPEC_APPROVE": "approve:", "CLD_SELF_WRITE": "self:", "CLD_SESSION_DELETE": "session:"}
+
+
+def false_block_probe(rule_id, negative):
+    """True when rule RULE_ID would stop NEGATIVE ([tool, command or path]) in a new git project (a temp folder with
+    DIRECTOR/) with no approved brief (CLD_SPEC_GATE) or at any time (the others), with the gate rules beside this
+    file and the base hook_guard / _common of this checkout (../../tools) or of the install (DIRECTOR/tools beside
+    DIRECTOR/adapters/claude): both sit two folders above this file."""
+    import tempfile
+    tool, value = negative[0], negative[1] if len(negative) > 1 else ""
+    if tool in READ_TOOLS:
+        return False  # main() answers a read before anything else
+    tools = HERE.parent.parent / "tools"
+    common, guard = load(tools / "_common.py", "dw_common_probe"), load(tools / "hook_guard.py", "hook_guard_probe")
+    rules = load_rules(HERE / "GATE_RULES.json")
+    with tempfile.TemporaryDirectory(prefix="cld_probe_") as folder:
+        import subprocess
+        subprocess.run(["git", "init", "-q", folder], capture_output=True, check=False)  # product code is in a repo
+        director = pathlib.Path(folder) / "DIRECTOR"
+        a = argparse.Namespace(tools=str(director / "tools"), brief=str(director / "BRIEF.md"), director=str(director),
+                               snapshot_dir=None)
+        given = ({"file_path": value} if tool in WRITE_TOOLS else {"command": value} if tool in SHELL_TOOLS else {})
+        always, why = reasons({"tool_name": tool, "tool_input": given, "cwd": folder}, a, rules, common, guard)
+    if rule_id == "CLD_SPEC_GATE":
+        return bool(always or why)
+    return bool(always and always.startswith(PROBE_KINDS.get(rule_id, "?")))
 
 
 if __name__ == "__main__":

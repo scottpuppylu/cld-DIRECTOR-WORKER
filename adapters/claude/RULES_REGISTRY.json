@@ -1,0 +1,82 @@
+{
+  "schema": "dw-rules-registry/1",
+  "about": "The cld variant's rules (5.0.0 C4V A9): how each normative sentence of adapters/claude/README.md is put into practice. tools/rules_registry.py check reads tools/RULES_REGISTRY.json plus this file. The four block rules (CLD_SPEC_GATE, CLD_SPEC_APPROVE, CLD_SELF_WRITE, CLD_SESSION_DELETE) are not rows here yet: this base's rules_registry.purpose_ids reads only tools/ modules, not VARIANT.json block_rule_modules, so a cld block row would be RULE_NO_PURPOSE although rules_purpose_check.py checks its purpose table (C4V_BASE_ASKS).",
+  "rules": [
+    {
+      "id": "CLD_POST_HINTS",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#規則提醒送到 Claude（A8、KI-178）",
+      "sentence": "基板 audit_log 印出的規則提醒（HINT H-*）要變成 additionalContext 交給 Claude，不能只留在使用者畫面",
+      "form": "remind",
+      "purpose": "PostToolUse 的純文字輸出 Claude 看不到；提醒要送到 Claude 才有用",
+      "trigger": "PostToolUse，基板 audit_log append 印出 HINT 行時",
+      "enforced_by": [
+        "adapters/claude/post_tool_hook.py:answers",
+        "test_c4v_a8_post_tool_hints"
+      ],
+      "added": "5.0.0"
+    },
+    {
+      "id": "CLD_CHAT_APPROVAL_KEPT",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#對話核准也記進 approvals.json（A6、CLD3）",
+      "sentence": "閘門核對過的對話核准也記進 .dw_state/approvals.json（使用者原話、核准的是哪一版初衷卡）",
+      "form": "test",
+      "enforced_by": [
+        "adapters/claude/approval_hook.py:keep_in_approvals",
+        "test_c4v_cld3_chat_approval_kept"
+      ],
+      "added": "5.0.0"
+    },
+    {
+      "id": "CLD_WAKE_NO_REOPEN",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#喚醒：不自動開回 Claude Code session（5.0.0 C4V A3）",
+      "sentence": "到了喚醒時間，cld 不自動重開 Claude Code session；由使用者或總監接手（wake_os open 預設不開）",
+      "form": "judgment",
+      "judgment_reason": "目前沒有驗證過、能把同一個 Claude Code 對話安全開回來的方法；開錯 session 或開新對話比不開更糟，要不要接手由人判斷",
+      "verify": "R-7 情境：排一個 2 分鐘後的喚醒，關掉 Claude Code；有這條：時間到只寫提醒、不開程式，使用者回來看到提醒；沒有這條：看是否開出新的空白對話或錯的 session",
+      "enforced_by": [],
+      "added": "5.0.0"
+    },
+    {
+      "id": "CLD_PRE_HINTS",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#規則提醒送到 Claude（A8、KI-178）",
+      "sentence": "spec_gate_hook 放行一個呼叫時，基板 rule_hints 的 PreToolUse 提醒（H-178S、H-182、H-181、H-185）放進 additionalContext 交給 Claude；擋下的呼叫不附提醒",
+      "form": "remind",
+      "purpose": "PreToolUse 的純文字輸出 Claude 看不到；cld 的閘門不經基板 hook_guard，提醒要自己送到 Claude 才有用（KI-178）",
+      "trigger": "PreToolUse，spec_gate_hook 放行而 rule_hints 有提醒時",
+      "enforced_by": [
+        "adapters/claude/spec_gate_hook.py:remind",
+        "test_ki_178_cld_reminders_reach_claude"
+      ],
+      "added": "5.0.0"
+    },
+    {
+      "id": "CLD_CLAUDE_RULES_LOGGED",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#規則檔改動自動記錄（5.0.0 C4V KI-161）",
+      "sentence": "寫入 .claude/rules/**/*.md 的呼叫也記一行 kind=rule_change（只記檔名和雜湊），基板已記的不重記",
+      "form": "test",
+      "enforced_by": [
+        "adapters/claude/post_tool_hook.py:claude_rule_edit",
+        "test_ki_161_cld_claude_rules_logged"
+      ],
+      "added": "5.0.0"
+    },
+    {
+      "id": "CLD_AGENT_REPLY_ONLY",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#派子代理（Agent）：交件與路徑（5.0.0 C4V KI-138）",
+      "sentence": "派 Claude Code 子代理的提示詞寫明交件只用最後一則回覆、不用 SendMessage；在 worktree 給絕對路徑",
+      "form": "judgment",
+      "enforced_by": [
+        "test_ki_138_cld_reply_only_readme"
+      ],
+      "judgment_reason": "寫在派工提示詞裡的要求；hook 看不到子代理最後怎麼交件（基板 J-138 的 cld 寫法）",
+      "verify": "R-7 情境：在裝了全域 CLAUDE.md（寫著「有事問某個 session」）的機器上派一個 Agent 子代理到 worktree；有這條：子代理只用最後一則回覆交件、指令用絕對路徑；沒有這條：看是否用 SendMessage 送到別的 session，或用相對路徑跑到主線的程式",
+      "added": "5.0.0"
+    }
+  ]
+}
