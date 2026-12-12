@@ -1,7 +1,60 @@
 {
   "schema": "dw-rules-registry/1",
-  "about": "The cld variant's rules (5.0.0 C4V A9): how each normative sentence of adapters/claude/README.md is put into practice. tools/rules_registry.py check reads tools/RULES_REGISTRY.json plus this file. The four block rules (CLD_SPEC_GATE, CLD_SPEC_APPROVE, CLD_SELF_WRITE, CLD_SESSION_DELETE) are not rows here yet: this base's rules_registry.purpose_ids reads only tools/ modules, not VARIANT.json block_rule_modules, so a cld block row would be RULE_NO_PURPOSE although rules_purpose_check.py checks its purpose table (C4V_BASE_ASKS).",
+  "about": "The cld variant's rules (5.0.0 C4V A9): how each normative sentence of adapters/claude/README.md is put into practice. tools/rules_registry.py check reads tools/RULES_REGISTRY.json plus this file. 5.0.0 C4S: the four block rules (CLD_SPEC_GATE, CLD_SPEC_APPROVE, CLD_SELF_WRITE, CLD_SESSION_DELETE) are rows here; their purpose, why not only remind, legal exit and counter-examples are the BLOCK_RULES table of adapters/claude/spec_gate_hook.py, which VARIANT.json block_rule_modules names and which rules_registry (base C4B B1) and rules_purpose_check.py read.",
   "rules": [
+    {
+      "id": "CLD_SPEC_GATE",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
+      "sentence": "初衷卡沒有核准（或核准後又改過）時，Claude 不能改產品檔、不能派工、不能動 git 分支",
+      "form": "block",
+      "enforced_by": [
+        "adapters/claude/spec_gate_hook.py:shell_reasons",
+        "adapters/claude/spec_gate_hook.py:write_reasons",
+        "test_gate"
+      ],
+      "added": "4.0.0",
+      "changed": "5.0.0"
+    },
+    {
+      "id": "CLD_SPEC_APPROVE",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
+      "sentence": "Claude 自己不能核准初衷卡（spec_gate.py approve、gate_check --snapshot、approval_hook.py 從 shell 跑都擋）；只有使用者在對話打「核准規格」才算",
+      "form": "block",
+      "enforced_by": [
+        "adapters/claude/spec_gate_hook.py:shell_reasons",
+        "test_gate",
+        "test_c4v_cld1_encoded_from_base"
+      ],
+      "added": "4.0.0",
+      "changed": "5.0.0"
+    },
+    {
+      "id": "CLD_SELF_WRITE",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
+      "sentence": "Claude 不能用 Write／Edit 改 DIRECTOR/tools、DIRECTOR/adapters、快照資料夾、.claude 設定和 session 紀錄（閘門自己的檔）",
+      "form": "block",
+      "enforced_by": [
+        "adapters/claude/spec_gate_hook.py:write_reasons",
+        "test_gate"
+      ],
+      "added": "4.0.0",
+      "changed": "5.0.0"
+    },
+    {
+      "id": "CLD_SESSION_DELETE",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
+      "sentence": "刪除 Claude Code session 紀錄的工具呼叫一律擋下，要封存或由使用者自己在介面上刪（基板 G54 的 cld 版）",
+      "form": "block",
+      "enforced_by": [
+        "adapters/claude/spec_gate_hook.py:session_delete",
+        "test_ki_166_session_delete_cld"
+      ],
+      "added": "5.0.0"
+    },
     {
       "id": "CLD_POST_HINTS",
       "layer": "cld",
@@ -57,13 +110,14 @@
       "id": "CLD_CLAUDE_RULES_LOGGED",
       "layer": "cld",
       "source": "adapters/claude/README.md#規則檔改動自動記錄（5.0.0 C4V KI-161）",
-      "sentence": "寫入 .claude/rules/**/*.md 的呼叫也記一行 kind=rule_change（只記檔名和雜湊），基板已記的不重記",
+      "sentence": "寫入 .claude/rules/**/*.md 的呼叫也記一行 kind=rule_change（只記檔名和雜湊）：VARIANT.json 的 rule_files 列了它，基板的 rule_change 讀進來（C4S 起 cld 不另記）",
       "form": "test",
       "enforced_by": [
-        "adapters/claude/post_tool_hook.py:claude_rule_edit",
+        "tools/rule_change.py:rule_files",
         "test_ki_161_cld_claude_rules_logged"
       ],
-      "added": "5.0.0"
+      "added": "5.0.0",
+      "changed": "5.0.0"
     },
     {
       "id": "CLD_AGENT_REPLY_ONLY",
