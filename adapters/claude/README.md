@@ -8,7 +8,7 @@
 | 單一 PostToolUse 分派（G3） | `post_tool_hook.py` | 同上 |
 | 規格閘門 hook（R6，一般和小白模式都有） | `spec_gate_hook.py`、`GATE_RULES.json` | 同上 |
 | 對話裡核准規格（4.0.1+cld.4） | `approval_hook.py`（UserPromptSubmit） | 只有 Claude Code 有這個事件和對話紀錄格式 |
-| BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放）；cld 只留一層 `<D>/adapters/claude/guard_check.py`：先跑基板的，再加 `hooks` 和換掉 `settings` 一項 | 基板的 `settings` 項把 cld 收進 `post_tool_hook.py` 的 G3 post hook 當成缺（C4V_BASE_ASKS） |
+| BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放），cld 不另加一層（C4S KI-263）：`settings` 項讀 `VARIANT.json` 的 `settings_replaced`，cld 的 hooks 檢查是 `GUARDS.md` 的一列 | C4V 的 cld 包一層 `<D>/adapters/claude/guard_check.py` 已拿掉；舊安裝留下的那支 `hooks.py apply` 標 UNUSED、不刪 |
 | 和基板逐檔比對 | `BASE_SYNC.json`；`base_sync_check.py` 只是入口，檢查本身是基板的 `tools/base_sync_check.py`（3.0.0 B6） | 有變體才有得比 |
 | 轉接層自己的測試 | `selftest_claude.py`（CI：`.github/workflows/claude-adapter.yml`） | 同上 |
 
@@ -27,7 +27,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 
 這些都由代理自己跑，不用使用者開終端機。`hooks.py apply` 另外做三件事（4.0.1+cld.4；第 3 件 5.0.0）：
 
-- BOOTSTRAP 第 11 步：`<專案>/DIRECTOR/tools/guard_check.py` 是基板的（5.0.0 起由 `install.py` 放）；`hooks.py apply` 只在它不在、或還是舊的 cld 版（帶 `# dw-cld-guard-check` 標記）時放基板的進去，並在 `<D>/adapters/claude/guard_check.json` 記下 repo 和模式。沒有標記的（基板的或專案自己的）不動。cld 的項目在 `<D>/adapters/claude/guard_check.py`：先跑基板的，再加 `hooks`（`hooks.py check`），並把 `settings` 換成認得 G3 收合的判讀。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放檔的是受信任的安裝工具，和 `install.py` 一樣。
+- BOOTSTRAP 第 11 步：`<專案>/DIRECTOR/tools/guard_check.py` 是基板的（5.0.0 起由 `install.py` 放）；`hooks.py apply` 只在它不在、或還是舊的 cld 版（帶 `# dw-cld-guard-check` 標記）時放基板的進去。沒有標記的（基板的或專案自己的）不動。5.0.0 C4S（KI-263）起 cld 不再包一層：基板的 `settings` 項讀 `VARIANT.json` 的 `settings_replaced`（cld 把 PostToolUse／PostToolUseFailure 收進 `post_tool_hook.py`，不算缺）；`hooks.py apply` 在 `<D>/GUARDS.md` 寫一列「cld hooks（hooks.py check）」（只留一列），`run:` 是 `hooks.py check --guard-row`，`guard_check.py all` 會跑它。`--beginner` 而且有 `director_work.json` 時 apply 在裡面寫 `danger_guard: true`（CONFIG），之後基板的 `settings` 項就知道要 danger guard；沒有 `director_work.json` 時印 NO_CONFIG，`settings` 會把 danger_guard 列成 (not wanted)，這是已知限制。cld 工具會讀、但基板 `setup_check.py` 不認得的 `director_work.json` key 列在 `VARIANT.json` 的 `config_keys`（KI-273），`setup` 項不會把它們當打錯。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放檔的是受信任的安裝工具，和 `install.py` 一樣。
 - 在 UserPromptSubmit 裝 `approval_hook.py`，使用者在對話裡打「核准規格」就能核准規格（見下面 R6 一節）。
 - 寫 git 的 `post-checkout` hook（`<git 共用資料夾>/hooks/post-checkout`，標記 `dw-cld-worktree-hooks`，5.0.0 P2-9）：之後才開的 worktree（`worktree.py open`、Claude Code 自己開的、直接打 `git worktree add`）一開好，git 就照同樣的 `--tools`／`--brief`／`--beginner`／`--` 選項替它跑 `hooks.py apply`，新 worktree 一樣有閘門。這個 hook 永遠不讓 checkout 失敗。專案自己的 `post-checkout`（沒有標記）不換掉，設了 `core.hooksPath` 也不寫，兩種都印 WARN：開完 worktree 要再跑一次 `hooks.py apply`。
 
@@ -81,7 +81,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 10. 不在任何 git checkout 裡的檔、別的 repo 的檔（5.0.0 P2-3）可以寫（`.git` 資料夾裡的除外），所以可以在 checkout 外自己做一個 repo，在它的 `.git/config` 放 `core.fsmonitor`、`core.pager` 這類會跑程式的設定，再用 `git -C <那個資料夾> status` 跑起來。hook 只擋命令列上的 `git -c`，不讀 repo 自己的設定。
 11. 規格通過前放行的 `git add`／`git commit CLAUDE.md` 會照常跑 repo 自己的 git hook（`pre-commit`、`commit-msg`）和設定的 filter；那些是 repo 原本就有的，hook 不檢查。
 12. 包裝字串的 `>` 檢查是粗略的：看不懂的寫法（例如用變數組出 `>`、`printf` 產生的命令再交給 `bash`）一樣抓不到；包裝裡字串含 `>` 的唯讀命令則會被誤擋。
-13. BOOTSTRAP 第 11 步：Claude Code 專案跑 `python -I -X utf8 DIRECTOR/adapters/claude/guard_check.py`（先跑基板的 `DIRECTOR/tools/guard_check.py`，再加 cld 的 `hooks`、換掉 `settings`；5.0.0 起，見「安裝」），不用使用者自己放檔；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
+13. BOOTSTRAP 第 11 步：Claude Code 專案和其他代理一樣跑 `python -I -X utf8 DIRECTOR/tools/guard_check.py`（基板的；cld 的 hooks 檢查是 `GUARDS.md` 的一列，見「安裝」；5.0.0 C4S 起沒有 cld 那一層），不用使用者自己放檔；閘門照舊擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`。`guard_check.py`（等於 `fixed`）只讀，規格通過前就能跑；`guard_check.py all` 會跑 `GUARDS.md` 裡寫的 `` `run: 指令` ``，要等規格。第 7.5 步的 `context_probe.py`（會啟動 claude CLI）、第 8 步的 `usage_report.py`、第 9 步的 `claude plugin list`／`details` 不在唯讀清單上，規格通過前會等：**規格通過後代理自己跑**，不用使用者開終端機。
 14. 對話裡核准（4.0.1+cld.4）防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息再配一份紀錄。閘門的 Write／Edit 擋得住，shell 擋不住。
 15. 時間窗是 180 秒，以 hook 寫紀錄的時間和對話紀錄那一行的時間比。UserPromptSubmit 和 Claude Code 寫對話紀錄的先後順序官方文件沒寫，也沒有實測；設計不靠這個順序：紀錄是在下一個要等規格的動作才核對，那時兩邊都已寫好（下面「官方文件查到的和還沒證實的」第 3 項）。
 16. 同一句話不能核准兩份規格（用 `uuid` 記），但同一份規格裡，使用者打的任何一句完全相符的核准句都算，不管當時代理有沒有請他打。
@@ -149,7 +149,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 |---|---|
 | `--lang-hook` | Stop：`lang_check.py --hook stop`；UserPromptSubmit：`lang_check.py --hook prompt` |
 | `--stop-gate` | Stop：`hook_json.py --event Stop` 包 `stop_gate.py --hook stop`，排在 lang_check 後面 |
-| `--danger-guard` | PreToolUse（matcher `*`）：`hook_guard.py --hook pre-tool`。舊的 hook_guard 項目（`--hooks`、`--guard-profile`）是另一筆，不動。`hooks.py apply --beginner` 自動加這個旗標 |
+| `--danger-guard` | PreToolUse（matcher `*`）：`hook_guard.py --hook pre-tool --hook-format pretool-json`（5.0.0 C4S KI-262：提醒放進 `additionalContext` 才到得了 Claude，擋下是 `permissionDecision: deny`）。舊的 hook_guard 項目（`--hooks`、`--guard-profile`）是另一筆，不動。`hooks.py apply --beginner` 自動加這個旗標 |
 | `--usage-line` | PreToolUse（matcher `*`）：`hook_json.py --event PreToolUse` 包 `usage_line.py --hook pre-tool`；statusLine：`usage_line.py record`。已經有別的 statusLine 就不換掉，印 `STATUSLINE` |
 | `--pause-hook FLAG` | PreToolUse（matcher `*`）：`pause_ctl.py hook pre-tool --flag FLAG`，總監的 worktree 不裝 |
 | `--rules-load-log [FILE]` | InstructionsLoaded：`doctor.py --rules-load-record FILE`；有 `runtime.rules_load.sessions_log` 時，SessionStart 也記一筆 |
@@ -211,9 +211,9 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
   被擋下的呼叫只回擋下的理由，不附提醒。KI-018 降級核對的說明也改走這條路；以前印成純文字，Claude 看不到。
 - PostToolUse：`post_tool_hook.py` 把基板 audit_log 印的 HINT 行（例如跨 session 訊息超過上限的 H-178M）轉成 `additionalContext`。沒有 `--audit` 時，它自己問 `rule_hints`。
 - Stop：經 `hook_json.py` 跑基板的 `stop_gate`，提醒已經轉好，cld 不另接。
-- 已知限制：裝了 `--danger-guard` 時，基板的 `hook_guard.py --hook pre-tool` 也會問 `rule_hints`。它印的是純文字（沒有經過 `hook_json.py`），Claude 看不到。兩支 hook 同時跑，「一輪只提醒一次」的紀錄可能先被它用掉；這時同一輪的 H-178S 就不會從 `spec_gate_hook.py` 再出來。已列進 `C4V_BASE_ASKS`。
+- 裝了 `--danger-guard` 時，基板的 `hook_guard.py` 也會問 `rule_hints`。5.0.0 C4S（KI-262）起它用 `--hook-format pretool-json`，提醒和 `spec_gate_hook.py` 一樣放進 `additionalContext`；`spec_gate_hook.py` 也改用和 hook_guard 同一個「已提醒」紀錄資料夾（設定檔 `stop_gate.state_dir`，預設 `.dw_state`，相對設定檔所在資料夾），而且印出去之後才記「已提醒」。所以兩支誰先跑，同一個提醒都只到 Claude 一次。（C4V 時這裡是已知限制：hook_guard 印純文字 Claude 看不到，卻先把紀錄用掉。）
 
-由 `test_ki_178_cld_reminders_reach_claude` 和 `test_c4v_a8_post_tool_hints` 驗。
+由 `test_ki_178_cld_reminders_reach_claude`、`test_ki_262_cld_pretool_reminder_once` 和 `test_c4v_a8_post_tool_hints` 驗。
 
 ### 派子代理（Agent）：交件與路徑（5.0.0 C4V KI-138）
 
@@ -240,7 +240,7 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 - KI-159（先找現成的）、KI-160（測試原則）、KI-189（程式／AI 分工）：都在基板的 `templates/WORK_ORDER.md` 和 `docs/06b`，派工檢查在基板的 `gate_check.py`／`prior_art_check.py`。cld 沒有自己的派工單範本，也沒有自己的派工檢查，`install.py` 直接裝基板的這些檔。
 - KI-190（額度去向報告）：基板的 `quota_report.py` 預設就是讀 Claude Code 的對話紀錄（含子代理），cld 不必另寫讀取程式。
 - A4（`.gitignore`）：cld 的安裝和設定程式不寫 `.gitignore`。
-- A10（防護表）：cld 的 `guard_check` 是在基板那支上面加一層（見上面「安裝」）。本 README 沒有「防護：哪些真的擋」表，擋下規則都登記在 `VARIANT.json` 的 `block_rule_modules`，所以沒有要登記到 GUARD_CLAIMS 的項目。
+- A10（防護表）：cld 用基板的 `guard_check.py`，不另加一層（5.0.0 C4S KI-263，見上面「安裝」）。本 README 沒有「防護：哪些真的擋」表，擋下規則都登記在 `VARIANT.json` 的 `block_rule_modules`，所以沒有要登記到 GUARD_CLAIMS 的項目。
 
 ## 和基板同步
 

@@ -2,17 +2,25 @@
 """Claude Code adapter (4.0.1+cld.4): put the Claude hooks of one repo in place and check them, per worktree.
 
   python -I -X utf8 adapters/claude/hooks.py check --repo REPO --tools DIRECTOR/tools [--beginner] [--only-this]
+                                                   [--guard-row]
   python -I -X utf8 adapters/claude/hooks.py apply --repo REPO --tools DIRECTOR/tools [--beginner] [--only-this]
                                                    [-- <setup_project_settings.py options>]
 
 --tools is the project's installed base tools (install.py install --to DIRECTOR/tools). apply:
-  1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, approval_hook.py, guard_check.py, GATE_RULES.json,
-     hooks.py, hook_json.py) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
+  1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, approval_hook.py, GATE_RULES.json, hooks.py,
+     hook_json.py, VARIANT.json) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
      into a rules checkout that may move;
      5.0.0 C4V (A10 / CLD4): DIRECTOR/tools/guard_check.py is the base one (BOOTSTRAP step 11, install.py puts it
      there); apply writes the base copy only when it is missing or is the old cld copy (`dw-cld-guard-check` mark);
-     the cld items (hooks, the G3-aware settings) run from DIRECTOR/adapters/claude/guard_check.py, which calls the
-     base one first; guard_check.json beside the adapter keeps REPO and the mode for it;
+     5.0.0 C4S (KI-263): there is no cld guard_check layer any more. The base guard_check reads VARIANT.json
+     settings_replaced (hooks.PostToolUse / PostToolUseFailure are done by post_tool_hook.py, the G3 collapse), and
+     apply keeps one row of DIRECTOR/GUARDS.md, `cld hooks（hooks.py check）`, whose 怎麼檢查 cell is
+     `run: ... hooks.py check --guard-row --repo REPO --tools DIRECTOR/tools [--beginner]`, so `guard_check.py all`
+     runs this check (fixed does not run GUARDS.md rows). With --beginner, or --danger-guard after `--`, apply writes
+     danger_guard: true into the director_work.json setup_project_settings.py reads (find_config), so its report mode
+     sees the B7 entry as wanted; with no director_work.json it says so (NO_CONFIG: report mode shows that entry as
+     "(not wanted)", a known limit). An old DIRECTOR/adapters/claude/guard_check.py / guard_check.json is no longer
+     used: apply names it (UNUSED) and leaves it;
   2. with options after `--`: runs DIRECTOR/tools/setup_project_settings.py --repo REPO --apply <options> first
      (hook_guard, audit log, inject_scan, resume_inject... exactly as the base documents them, e.g. --runtime-guard);
      with --beginner it always runs it and adds --danger-guard when it is not given (cld review P1-1): the B7
@@ -59,6 +67,8 @@ check, once (P1-6), because a hook that answers right in a test may still never 
     the deployed copy itself, there is nothing to compare with: WARN;
   - DIRECTOR/tools/guard_check.py: missing, or the old cld copy (marked), is a FAIL (NO_GUARD_CHECK /
     STALE_GUARD_CHECK); any other (the base one, the project's own) counts;
+  - --guard-row (the GUARDS.md row of apply runs check from the deployed copy): the copies cannot be compared there,
+    so that line is a NOTE, not a WARN (5.0.0 C4S); every other check is the same;
   - the post-checkout hook of step 4: missing or pointing at other tools is a FAIL (NO_WT_HOOK / STALE_WT_HOOK); the
     project's own hook or core.hooksPath is a WARN.
 Quoting (5.0.0, KI-205): a word of a hook command that holds $, ` or a backslash is written in single quotes
@@ -98,8 +108,10 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-FILES = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py", "GATE_RULES.json", "hooks.py",
+FILES = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "GATE_RULES.json", "hooks.py",
          "hook_json.py", "VARIANT.json")  # 5.0.0 C4V: VARIANT.json beside the installed tools (doctor hooks, approval_how)
+# 5.0.0 C4S (KI-263): the C4V cld guard_check.py layer is gone (base settings_replaced + the GUARDS.md row below)
+GUARDS_ROW = "cld hooks（hooks.py check）"
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 CLASSIC = ("audit_log.py", "inject_scan.py", "poll_hint.py")
 DISPATCHER, GATE, APPROVAL, GUARD_CHECK = "post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py"
@@ -147,12 +159,12 @@ def base_guard_check():
     return path if path.is_file() and GUARD_MARK not in path.read_bytes()[:400] else None
 
 
-def place_guard_check(tools, adapter, common, repo, beginner):
+def place_guard_check(tools, adapter, common):
     """BOOTSTRAP step 11 (5.0.0 C4V A10 / CLD4): DIRECTOR/tools/guard_check.py is the base one (install.py puts it
-    there, KI-162); the cld items run from DIRECTOR/adapters/claude/guard_check.py, which calls it first. apply writes
-    the base copy only where install.py could not have: when the file is missing, or when it is the old cld copy (the
-    `dw-cld-guard-check` mark, 4.0.1+cld.4 .. 5.0.0 before C4V). A guard_check.py without the mark is left alone (the
-    base one, or the project's own). Lines to print."""
+    there, KI-162). apply writes the base copy only where install.py could not have: when the file is missing, or when
+    it is the old cld copy (the `dw-cld-guard-check` mark, 4.0.1+cld.4 .. 5.0.0 before C4V). A guard_check.py without
+    the mark is left alone (the base one, or the project's own). 5.0.0 C4S (KI-263): no cld layer beside it; an old
+    adapters/claude/guard_check.py / guard_check.json is named, not used and not deleted. Lines to print."""
     dst, src = pathlib.Path(tools) / GUARD_CHECK, base_guard_check()
     lines = []
     old = dst.is_file() and GUARD_MARK in dst.read_bytes()[:400]
@@ -160,19 +172,69 @@ def place_guard_check(tools, adapter, common, repo, beginner):
         common.write_bytes_atomic(dst, src.read_bytes())
         if sha(dst) != sha(src):
             raise CannotRun(f"{dst} does not match its source after writing")
-        lines.append(f"GUARD_CHECK {dst.as_posix()} (the base guard_check.py{', in place of the old cld copy' if old else ''};"
-                     f" cld items: {(pathlib.Path(adapter) / GUARD_CHECK).as_posix()})")
+        lines.append(f"GUARD_CHECK {dst.as_posix()} (the base guard_check.py{', in place of the old cld copy' if old else ''})")
     elif dst.is_file() and not old and src is not None and sha(dst) != sha(src):
         lines.append(f"KEPT        {dst.as_posix()} (not the base guard_check.py of this rules checkout; left alone)")
-    conf = pathlib.Path(adapter) / "guard_check.json"
-    want = {"repo": pathlib.Path(repo).as_posix(), "beginner": bool(beginner)}
-    try:
-        have = json.loads(conf.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        have = None
-    if have != want:
-        common.write_json_atomic(conf, want)
+    for name in (GUARD_CHECK, "guard_check.json"):
+        if (pathlib.Path(adapter) / name).is_file():
+            lines.append(f"UNUSED      {(pathlib.Path(adapter) / name).as_posix()} (the cld guard_check layer of 5.0.0 C4V; "
+                         "since C4S the base guard_check is the only one: nothing runs it, you may delete it)")
     return lines
+
+
+def guard_row_text(director, tools, repo, beginner):
+    """The GUARDS.md row of the cld hooks check (5.0.0 C4S, KI-263). No | inside a cell."""
+    adapter = pathlib.Path(director) / "adapters" / "claude"
+    words = (f'"{PY}" -I -X utf8 "{(adapter / "hooks.py").as_posix()}" check --guard-row --repo '
+             f'"{pathlib.Path(repo).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}"{" --beginner" if beginner else ""}')
+    rebuild = (f"python -I -X utf8 <rules>/adapters/claude/hooks.py apply --repo {pathlib.Path(repo).as_posix()} "
+               f"--tools {pathlib.Path(tools).as_posix()}{' --beginner' if beginner else ''} [-- <setup options>]")
+    return (f"| {GUARDS_ROW} | Claude Code adapter（hooks.py apply 寫這一列） | spec gate、對話核准、post 合併或 danger guard "
+            f"在某個 worktree 沒生效：寫產品碼、危險指令不再被擋，動作紀錄少一行或多一行 | `run: {words}` | `{rebuild}` |")
+
+
+def place_guard_row(director, tools, repo, beginner, common):
+    """Keep exactly one GUARDS_ROW row in DIRECTOR/GUARDS.md (base guard_check `all` runs its `run:`). Lines to print."""
+    path = pathlib.Path(director) / "GUARDS.md"
+    row = guard_row_text(director, tools, repo, beginner)
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raw = "# GUARDS（docs/06、docs/06b）\n| 機制 | 擁有者 | 中斷會怎樣 | 怎麼檢查 | 重建指令 |\n|---|---|---|---|---|\n"
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    lines = raw.replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    mine = [i for i, line in enumerate(lines) if line.lstrip().startswith(f"| {GUARDS_ROW} |")]
+    if [lines[i] for i in mine] == [row]:
+        return []
+    for i in reversed(mine[1:]):
+        del lines[i]
+    if mine:
+        lines[mine[0]] = row
+    else:
+        lines.append(row)
+    common.write_text_atomic(path, "\n".join(lines) + "\n", newline=newline)
+    return [f"GUARDS_ROW  {path.as_posix()} ({GUARDS_ROW}: guard_check.py all runs hooks.py check --guard-row)"]
+
+
+def want_danger_config(setup, common, repo, passthrough):
+    """--beginner / --danger-guard: danger_guard true in the director_work.json setup reads, so its report mode sees
+    the B7 entry as wanted (5.0.0 C4S, KI-263). Lines to print."""
+    explicit = passthrough[passthrough.index("--config") + 1] if "--config" in passthrough[:-1] else None
+    path = setup.find_config(pathlib.Path(repo), explicit)
+    if path is None or not pathlib.Path(path).is_file():
+        return ["NO_CONFIG   no director_work.json: setup_project_settings.py report mode (and the base guard_check "
+                "settings item) shows hooks.PreToolUse danger_guard as (not wanted); add one with danger_guard: true"]
+    try:
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        return [f"NO_CONFIG   {pathlib.Path(path).as_posix()} is not JSON ({error}); left alone"]
+    if not isinstance(data, dict) or data.get("danger_guard") is True:
+        return []
+    data["danger_guard"] = True
+    common.write_json_atomic(path, data)
+    return [f"CONFIG      {pathlib.Path(path).as_posix()} danger_guard: true (the --danger-guard entry is wanted)"]
 
 
 def guard_check_state(tools):
@@ -183,7 +245,7 @@ def guard_check_state(tools):
                 "hooks.py apply does too)"], []
     if GUARD_MARK in dst.read_bytes()[:400]:
         return [f"STALE_GUARD_CHECK {dst.as_posix()} (the old cld copy: hooks.py apply puts the base guard_check.py "
-                "there; the cld items run from DIRECTOR/adapters/claude/guard_check.py)"], []
+                "there)"], []
     return [], []
 
 
@@ -670,6 +732,8 @@ def main(argv=None):
     ap.add_argument("--only-this", action="store_true", help="only the worktree given by --repo")
     ap.add_argument("--live", action="store_true", help="check: also run each installed PreToolUse / UserPromptSubmit "
                     "command through the shell Claude Code uses for hooks, with Claude Code's own input")
+    ap.add_argument("--guard-row", action="store_true", help="check, run by the DIRECTOR/GUARDS.md row (guard_check.py "
+                    "all): from the deployed copy, the copies cannot be compared; that line is a NOTE, not a WARN")
     ap.add_argument("--new-worktree", action="store_true", help=argparse.SUPPRESS)  # the post-checkout hook (P2-9)
     ap.add_argument("--home", help=argparse.SUPPRESS)  # tests: another user folder
     ap.add_argument("--managed", help=argparse.SUPPRESS)  # tests: another managed-settings.json
@@ -701,7 +765,10 @@ def run(a, passthrough):
     adapter = director / "adapters" / "claude"
     if a.action == "apply":
         adapter, lines = deploy(tools, common)
-        lines += place_guard_check(tools, adapter, common, found.root, a.beginner)
+        lines += place_guard_check(tools, adapter, common)
+        lines += place_guard_row(director, tools, found.root, a.beginner, common)
+        if a.beginner or "--danger-guard" in passthrough:
+            lines += want_danger_config(setup, common, found.root, passthrough)
         for line in lines:
             print(line)
         if passthrough:
@@ -721,6 +788,10 @@ def run(a, passthrough):
     stale, more = copies(adapter)
     if a.new_worktree:
         more = []  # run by the post-checkout hook from the deployed copy: nothing to compare with, as expected
+    elif a.guard_row and more:
+        for line in more:  # 5.0.0 C4S: the GUARDS.md row runs the deployed copy, as expected
+            print("NOTE" + line[4:])
+        more = []
     fails, warns = fails + stale, warns + more
     if not a.new_worktree:
         wt_fails, wt_warns, wt_lines = worktree_hook(found, setup, common, adapter, tools, a, passthrough,

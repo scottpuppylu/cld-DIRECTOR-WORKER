@@ -12,11 +12,18 @@
      "installed_as": "{director}/adapters/claude/post_tool_hook.py",
      "repair": "python -I -X utf8 <DW rules checkout>/adapters/claude/hooks.py apply --repo {repo} --tools {director}/tools"}
   ],
-  "_why_hooks": "5.0.0 C4V A2 (base KI-240): doctor reads this list and prints NOT_ENFORCED with the repair line when a cld hook file is not where the settings run it from; hooks.py apply copies them into DIRECTOR/adapters/claude (and this file too, so the installed DIRECTOR/tools see it); whether the settings entries are there is hooks.py check's job (guard_check item hooks)",
+  "_why_hooks": "5.0.0 C4V A2 (base KI-240): doctor reads this list and prints NOT_ENFORCED with the repair line when a cld hook file is not where the settings run it from; hooks.py apply copies them into DIRECTOR/adapters/claude (and this file too, so the installed DIRECTOR/tools see it); whether the settings entries are there is hooks.py check's job (5.0.0 C4S: the GUARDS.md row that guard_check all runs)",
   "block_rule_modules": ["adapters/claude/spec_gate_hook.py"],
   "_why_block_rule_modules": "5.0.0 C4V A1 (base KI-249 / KI-251): rules_purpose_check.py check reads BLOCK_RULES and runs each negative through spec_gate_hook.false_block_probe",
   "history_writers": ["approval_hook.py (cld: writes the CHAT_APPROVAL record and the HASHES of brief-history after the user's 「核准規格」)"],
   "_why_history_writers": "5.0.0 C4V A5 / CLD2 (base KI-247 / KI-235): approval_hook.write_record writes brief-history and calls spec_gate.record_hashes, so spec_gate check names it as an allowed writer",
+  "settings_replaced": [{"item": "hooks.PostToolUse", "by": "post_tool_hook.py"},
+                        {"item": "hooks.PostToolUseFailure", "by": "post_tool_hook.py"}],
+  "_why_settings_replaced": "5.0.0 C4S (base KI-263, C4B B5): the cld G3 collapse runs audit_log / inject_scan / poll_hint inside ONE PostToolUse / PostToolUseFailure entry of post_tool_hook.py, so setup_project_settings.py report mode names the classic entries MISSING; the base guard_check settings item does not count those while post_tool_hook.py is there (by: relative to this folder). Whether the dispatcher entry itself is right is hooks.py check's job (the GUARDS.md row `cld hooks（hooks.py check）`, guard_check all); the C4V cld guard_check.py layer is gone",
+  "config_keys": ["danger_guard", "director_no_edit", "guard_only", "inject_scan", "loop_config", "loop_guard",
+                  "pause_hook", "resume_inject", "resume_max_bytes", "round_guard", "rules_load_hook", "stop_gate_hook",
+                  "usage_line_hook"],
+  "_why_config_keys": "5.0.0 C4S (base KI-273): the director_work.json keys the cld setup_project_settings.py override reads (cfg.get) that the base setup_check CONFIG_KEYS does not list, so setup_check does not call them keys no tool reads; hooks.py apply --beginner writes danger_guard. guard_only, inject_scan, loop_config, loop_guard, resume_inject and resume_max_bytes are read by the base setup_project_settings.py too (a base CONFIG_KEYS gap, reported); selftest_claude test_ki_273_cld_config_keys keeps this list equal to what the code reads",
   "rule_files": ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md", "~/.claude/CLAUDE.md"],
   "_why_rule_files": "5.0.0 C4V A7 (DISPATCH_BATCH3 rule_files): the rule files Claude Code loads into every turn (project memory, local memory, .claude rules folder, user memory); the reader is base S7"
 }

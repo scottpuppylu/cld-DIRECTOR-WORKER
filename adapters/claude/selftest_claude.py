@@ -14,7 +14,8 @@ hook_json.py (block and allow, Stop and PreToolUse) and --round-guard, each with
 (test_review_fixes: danger rules after approval in beginner and general installs, Director state writes,
 onFailure block on every cld PreToolUse entry), the cld.4 chat approval (test_chat_approval: only a line the user
 typed approves; a forged record, a tool result, Claude's own text, a peer or scheduled message, a PostToolUse event
-are refused, with mutations), guard_check.py put in place by hooks.py apply (test_guard_check) and
+are refused, with mutations), the base guard_check.py put in place by hooks.py apply and the cld GUARDS.md row
+(test_guard_check; no cld guard_check layer since 5.0.0 C4S KI-263) and
 setup_project_settings.py --user-snippet --apply (test_user_snippet_apply), plus the variant's version files.
 CLAUDE_CONFIG_DIR points into the temp folder for the whole run (the real ~/.claude is never read or written). The base tools/selftest.py is a separate run; both must pass.
 Last line `SELFTEST_CLAUDE: PASS|FAIL checks=N failures=N groups=N[; only=N group(s)]`; exit 0 / 1 (2: a bad --only). Standard library only.
@@ -1264,7 +1265,7 @@ def test_cld_wiring(tmp):
           and all(w in out for w in ("stop_block=2", "stop_again=0", "danger_allow=0", "danger_block=2",
                                      "director_write=2", "director_state=0", "usage_low=0", "usage_stop=2", "pause_off=0", "pause_on=2",
                                      "rules_load=0", "sessions_load=0", "status_line=0")), out + err)
-    check("cld wiring: says user level is not installed", "USER_LEVEL: not installed" in out, out)
+    check("cld wiring: says user level is not installed", "USER_LEVEL not installed" in out, out)
     check("cld wiring: nothing written at user level (~ stays empty)", not any(home.rglob("*")),
           [str(p) for p in home.rglob("*")])
     check("cld wiring: only the git-ignored project file is written (no .claude/settings.json)",
@@ -1946,61 +1947,102 @@ def test_chat_approval(tmp):
           err[-300:])
 
 
+def guard_row_test_opts(director, home, managed):
+    """The GUARDS.md row hooks.py apply writes runs `hooks.py check --guard-row`; a test install has no claude CLI and
+    no real user home, so the row gets the same test options as apply (the role the C4V --hooks-option had)."""
+    guards = director / "GUARDS.md"
+    text = guards.read_text(encoding="utf-8")
+    opts = " ".join(f'"{pathlib.Path(x).as_posix() if isinstance(x, pathlib.PurePath) else x}"'
+                    for x in ("--home", home, "--managed", managed, "--claude-version", "2.1.320"))
+    guards.write_text(text.replace(" check --guard-row", f" {opts} check --guard-row"), encoding="utf-8")
+
+
+def po_page_state(director):
+    """BOOTSTRAP step 6 writes DIRECTOR_STATE.md with the PO page line; a test install has no PO page."""
+    (director / "DIRECTOR_STATE.md").write_text("PO_PAGE_URL: NONE reason=test install, no Artifact tool\n",
+                                                encoding="utf-8")
+
+
+def item_lines(out):
+    return [l for l in out.splitlines() if l[:7] in ("OK     ", "MISSING", "NOTE   ")]
+
+
 def test_guard_check(tmp):
-    """BOOTSTRAP step 11. cld.4 (WO_CLD4 P1) put a cld guard_check.py into DIRECTOR/tools; 5.0.0 C4V (A10 / CLD4):
-    DIRECTOR/tools/guard_check.py is the base one (install.py, KI-162) and the cld items run from
-    DIRECTOR/adapters/claude/guard_check.py, which calls it first and adds `hooks` and the G3-aware `settings`.
-    hooks.py apply writes the base copy only when it is missing or is the old cld copy (mark); a guard_check.py
-    without the mark is left alone; hooks.py check fails without one and on the old cld copy."""
+    """BOOTSTRAP step 11. cld.4 (WO_CLD4 P1) put a cld guard_check.py into DIRECTOR/tools; 5.0.0 C4V (A10 / CLD4)
+    wrapped the base one in DIRECTOR/adapters/claude/guard_check.py for the cld `hooks` and G3-aware `settings` items.
+    5.0.0 C4S (KI-263): that layer is gone. DIRECTOR/tools/guard_check.py is the base one and is all there is:
+    its settings item reads VARIANT.json settings_replaced (the G3 collapse: hooks.PostToolUse /
+    PostToolUseFailure are post_tool_hook.py), and the cld hooks check is a GUARDS.md row (`run: ... hooks.py check
+    --guard-row`) that hooks.py apply keeps, once, which `guard_check.py all` runs. hooks.py apply writes the base
+    copy only when it is missing or is the old cld copy (mark); a guard_check.py without the mark is left alone;
+    hooks.py check fails without one and on the old cld copy. An old C4V layer file is named UNUSED, not deleted.
+    Mutations: VARIANT.json without settings_replaced gives MISSING settings; apply without place_guard_check leaves
+    the old cld copy."""
     home, managed = tmp / "gc-home", tmp / "gc-managed.json"
     (home / ".claude").mkdir(parents=True)
     repo, tools = project(tmp, "gc")
     director = repo / "DIRECTOR"
+    po_page_state(director)
     base = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
     base_copy = (TOOLS / "guard_check.py").read_bytes()
     old_cld = b"#!/usr/bin/env python3\n# dw-cld-guard-check (an old cld copy)\nprint('old')\n"
+    layer = director / "adapters" / "claude" / "guard_check.py"
+    layer.parent.mkdir(parents=True, exist_ok=True)
+    layer.write_text("print('the C4V layer')\n", encoding="utf-8")  # left by a C4V install
     code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
-    target, layer = tools / "guard_check.py", director / "adapters" / "claude" / "guard_check.py"
-    check("guard_check: hooks.py apply PASS; DIRECTOR/tools/guard_check.py is the base one, the cld layer is deployed",
-          code == 0 and "CLAUDE_HOOKS: PASS" in out and target.read_bytes() == base_copy
-          and layer.read_bytes() == (HERE / "guard_check.py").read_bytes(), out[-600:] + err)
-    check("guard_check: the cld layer is no copy of the base one (no dw-cld-guard-check mark either)",
-          layer.read_bytes() != base_copy and b"dw-cld-guard-check" not in layer.read_bytes()[:400])
-    conf = json.loads((director / "adapters" / "claude" / "guard_check.json").read_text(encoding="utf-8"))
-    check("guard_check: guard_check.json keeps the repo", pathlib.Path(conf["repo"]) == repo.resolve(), conf)
+    target = tools / "guard_check.py"
+    check("guard_check: hooks.py apply PASS; DIRECTOR/tools/guard_check.py is the base one",
+          code == 0 and "CLAUDE_HOOKS: PASS" in out and target.read_bytes() == base_copy, out[-600:] + err)
+    check("guard_check: the old C4V layer is named UNUSED and left alone, no cld layer is deployed",
+          "UNUSED" in out and layer.read_text(encoding="utf-8") == "print('the C4V layer')\n"
+          and not (director / "adapters" / "claude" / "guard_check.json").exists()
+          and "guard_check.py" not in FILES_OF_ADAPTER, out[-600:])
+    layer.unlink()
+    guards = director / "GUARDS.md"
+    row = lambda: [l for l in guards.read_text(encoding="utf-8").splitlines() if "cld hooks（hooks.py check）" in l]
+    check("guard_check: apply writes the cld hooks row in GUARDS.md once, with a run: command",
+          guards.is_file() and len(row()) == 1 and "`run: " in row()[0] and "check --guard-row" in row()[0],
+          guards.read_text(encoding="utf-8")[-600:] if guards.is_file() else "no GUARDS.md")
+    run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
+    check("guard_check: a second apply keeps one row", len(row()) == 1, row())
     data = settings(repo)
     approvals = entries_of(data, "UserPromptSubmit", "approval_hook.py")
     check("guard_check: apply also put the chat approval entry in (UserPromptSubmit)", len(approvals) == 1, approvals)
-    for command in ("python DIRECTOR/tools/guard_check.py", "python DIRECTOR/adapters/claude/guard_check.py"):
-        verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command}), repo)
-        check(f"guard_check: the gate lets {command[7:]} run before the brief passes", verdict == "allow", codes)
-        verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command + " all"}), repo)
-        check(f"guard_check: {command[7:]} all (GUARDS.md commands) waits for the brief", verdict == "block", codes)
-    # hooks.py check gets the same test home / managed file / claude version as apply (no claude CLI on WSL CI)
-    gc_opts = [f"--hooks-option={x}" for x in ("--home", home, "--managed", managed, "--claude-version", "2.1.320")]
-    code, out, err = run([layer, *gc_opts])
-    lines = out.splitlines()
-    for name in ("registry", "hooks", "settings", "ignored", "setup"):
-        check(f"guard_check: item {name} is printed", any(l.split()[1:2] == [name] for l in lines if l[:7] in ("OK     ", "MISSING")),
+    command = "python DIRECTOR/tools/guard_check.py"
+    verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command}), repo)
+    check("guard_check: the gate lets tools/guard_check.py run before the brief passes", verdict == "allow", codes)
+    verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command + " all"}), repo)
+    check("guard_check: tools/guard_check.py all (GUARDS.md commands) waits for the brief", verdict == "block", codes)
+    guard_row_test_opts(director, home, managed)
+    gc = [target, "--director", director, "--repo", repo]
+    code, out, err = run(gc)
+    lines = item_lines(out)
+    for name in ("registry", "settings", "ignored", "setup"):
+        check(f"guard_check: item {name} is printed once", sum(1 for l in lines if l.split()[1:2] == [name]) == 1,
               out[-800:])
-    check("guard_check: settings is printed once (the cld item replaces the base one)",
-          sum(1 for l in lines if l[:7] in ("OK     ", "MISSING") and l.split()[1:2] == ["settings"]) == 1, out[-800:])
-    check("guard_check: hooks, settings and ignored OK after apply", any(l.startswith("OK      hooks") for l in lines)
-          and any(l.startswith("OK      ignored") for l in lines) and any(l.startswith("OK      settings") for l in lines),
+    check("guard_check: settings OK through VARIANT.json settings_replaced (the G3 collapse), setup and ignored OK",
+          any(l.startswith("OK      settings") and "settings_replaced" in l for l in lines)
+          and any(l.startswith("OK      setup") for l in lines) and any(l.startswith("OK      ignored") for l in lines),
           out[-800:] + err)
-    code_base, out_base, _ = run([target, "--director", director, "--repo", repo])
-    check("guard_check: the base item settings alone reads the G3 collapse as MISSING (why the cld item replaces it)",
-          "MISSING settings" in out_base, out_base[-600:])
-    check("guard_check: setup MISSING (no PO page yet) gives exit 1 and a rebuild line",
-          code == 1 and any(l.startswith("MISSING setup") for l in lines) and "重建:" in out
-          and lines[-1].startswith("GUARD_CHECK: FAIL"), out[-800:])
-    (director / "GUARDS.md").write_text("| 機制 | 擁有者 | 中斷會怎樣 | 怎麼檢查 | 重建指令 |\n|---|---|---|---|---|\n"
-                                        "| 壓縮設定 | 總監 | 會爆 | `run: git --version` | x |\n"
-                                        "| 計時器 | 總監 | 停 | 看 Monitor | y |\n"
-                                        "| 壞的 | 總監 | 停 | `run: git no-such-command` | z |\n", encoding="utf-8")
-    code, out, err = run([layer, "all", *gc_opts])
-    check("guard_check all: a run: row passes, a row without one is a NOTE, a failing one is MISSING",
-          "OK      guard 壓縮設定" in out and "NOTE    guard 計時器" in out and "MISSING guard 壞的" in out, out[-800:])
+    code, out, err = run([target, "all", "--director", director, "--repo", repo])
+    check("guard_check all: the cld hooks row runs hooks.py check: OK",
+          "OK      guard cld hooks（hooks.py check）" in out and "CLAUDE_HOOKS: PASS" in out, out[-800:])
+    installed = director / "adapters" / "claude" / "spec_gate_hook.py"
+    keep = installed.read_bytes()
+    installed.unlink()
+    code, out, err = run([target, "all", "--director", director, "--repo", repo])
+    check("guard_check all: the spec gate file gone, the cld hooks row is MISSING",
+          "MISSING guard cld hooks（hooks.py check）" in out and code == 1, out[-800:])
+    installed.write_bytes(keep)
+    variant = director / "adapters" / "claude" / "VARIANT.json"
+    text = variant.read_text(encoding="utf-8")
+    data_v = json.loads(text)
+    data_v.pop("settings_replaced", None)
+    variant.write_text(json.dumps(data_v), encoding="utf-8")
+    code, out, err = run(gc)
+    check("guard_check mutant killed: VARIANT.json without settings_replaced gives MISSING settings",
+          any(l.startswith("MISSING settings") for l in item_lines(out)), out[-800:])
+    variant.write_text(text, encoding="utf-8")
     # the project's own guard_check.py (no mark) is left alone; a missing one fails check; the old cld copy is STALE
     own = "print('own')\n"
     target.write_text(own, encoding="utf-8")
@@ -2022,7 +2064,7 @@ def test_guard_check(tmp):
           and target.read_bytes() == base_copy and "in place of the old cld copy" in out, out[-600:])
     # mutation: apply that never places it leaves the old cld copy, and check catches it
     mut = tmp / "gc-mutant" / "adapters" / "claude"
-    path = mutant_file(HERE / "hooks.py", [("        lines += place_guard_check(tools, adapter, common, found.root, a.beginner)\n", "")],
+    path = mutant_file(HERE / "hooks.py", [("        lines += place_guard_check(tools, adapter, common)\n", "")],
                        mut / "hooks.py")
     if path:
         for name in FILES_OF_ADAPTER:
@@ -2038,7 +2080,112 @@ def test_guard_check(tmp):
               code == 1 and "STALE_GUARD_CHECK" in out, out[-400:])
 
 
-FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "guard_check.py", "GATE_RULES.json",
+def test_ki_263_cld_guard_check_modes(tmp):
+    """5.0.0 C4S KI-263 (layer base, cld; with KI-270 and KI-273): with the cld guard_check layer gone, the base
+    `guard_check.py --director` of a real cld install gives settings OK and setup OK in the three install modes:
+    general (`-- --runtime-guard`, no config), beginner (`--beginner`, a director_work.json: apply writes
+    danger_guard: true into it, CONFIG) and general with the danger guard (`-- --runtime-guard --danger-guard`, a
+    config: danger_guard: true written). The setup report line `USER_LEVEL not installed` (no colon) is the word the
+    base settings item skips (a `USER_LEVEL:` line was a problem line). Known limit, counterexample: --beginner with
+    no director_work.json prints NO_CONFIG and settings shows danger_guard (not wanted)."""
+    home, managed = tmp / "gm-home", tmp / "gm-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    base = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+    for name, extra, cfg in (("general", ["--", "--runtime-guard"], None),
+                             ("beginner", ["--beginner"], {"mode": "beginner"}),
+                             ("danger", ["--", "--runtime-guard", "--danger-guard"], {"mode": "general"}),
+                             ("nocfg", ["--beginner"], None)):
+        repo, tools = project(tmp, f"gm-{name}")
+        director = repo / "DIRECTOR"
+        po_page_state(director)
+        config = director / "director_work.json"
+        if cfg is not None:
+            config.write_text(json.dumps(cfg), encoding="utf-8")
+        code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, *extra])
+        check(f"ki263 {name}: hooks.py apply PASS", code == 0 and "CLAUDE_HOOKS: PASS" in out, (out + err)[-600:])
+        if cfg is not None:
+            written = json.loads(config.read_text(encoding="utf-8"))
+            check(f"ki263 {name}: apply wrote danger_guard: true into director_work.json (CONFIG)",
+                  written.get("danger_guard") is True and "CONFIG" in out
+                  and {k: v for k, v in written.items() if k != "danger_guard"} == cfg, (written, out[-400:]))
+        code, out, err = run([tools / "setup_project_settings.py", "--repo", repo])
+        user_level = [l for l in out.splitlines() if l.startswith("USER_LEVEL")]
+        check(f"ki263 {name}: the setup report USER_LEVEL line has no colon (the word guard_check skips)",
+              all(l.split(" ", 1)[0] == "USER_LEVEL" for l in user_level), user_level)
+        guard_row_test_opts(director, home, managed)
+        code, out, err = run([tools / "guard_check.py", "all", "--director", director, "--repo", repo])
+        lines = item_lines(out)
+        if name == "nocfg":
+            check("ki263 nocfg (known limit): NO_CONFIG; settings names danger_guard (not wanted)",
+                  any(l.startswith("MISSING settings") and "danger_guard (not wanted)" in l for l in lines),
+                  out[-800:])
+            continue
+        check(f"ki263 {name}: guard_check --director: settings OK (settings_replaced)",
+              any(l.startswith("OK      settings") and "settings_replaced" in l for l in lines), out[-900:])
+        check(f"ki263 {name}: guard_check --director: setup OK (cld config keys declared, KI-273)",
+              any(l.startswith("OK      setup") for l in lines) and "keys no tool reads" not in out, out[-900:])
+        check(f"ki263 {name}: guard_check all: the cld hooks row OK",
+              "OK      guard cld hooks（hooks.py check）" in out, out[-900:])
+
+
+def config_keys_read(paths, known):
+    """director_work.json keys the code reads as cfg.get("x") / cfg["x"], less those the base already lists."""
+    found = set()
+    for path in paths:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+        found |= set(re.findall(r'\bcfg\.get\("([a-z_]+)"', text)) | set(re.findall(r'\bcfg\["([a-z_]+)"\]', text))
+    return found - set(known)
+
+
+def test_ki_273_cld_config_keys(tmp):
+    """5.0.0 C4S KI-273 (layer base, cld): VARIANT.json config_keys lists the director_work.json keys the cld tools
+    read that the base setup_check CONFIG_KEYS does not: exactly those (none missing, none the code does not read;
+    the cld setup_project_settings.py override and the adapter files are scanned). On an install (hooks.py apply)
+    setup_check does not call a declared key (danger_guard, round_guard, stop_gate_hook ...) a key no tool reads, and
+    still reports a typo (danger_gaurd). Mutation: the installed VARIANT.json without config_keys reports
+    danger_guard again."""
+    data = json.loads((HERE / "VARIANT.json").read_text(encoding="utf-8"))
+    declared = data.get("config_keys")
+    known = load_module(TOOLS / "setup_check.py", "cld_st_setup_check").CONFIG_KEYS
+    reads = config_keys_read([TOOLS / "setup_project_settings.py",
+                              *[p for p in sorted(HERE.glob("*.py")) if p.name != "selftest_claude.py"]], known)
+    check("ki273: config_keys is a list of names, exactly the keys the cld code reads beyond the base list",
+          isinstance(declared, list) and set(declared) == reads and len(declared) == len(set(declared)),
+          (sorted(reads - set(declared or [])), sorted(set(declared or []) - reads)))
+    check("ki273: danger_guard (hooks.py apply --beginner writes it) is declared", "danger_guard" in (declared or []))
+    home, managed = tmp / "ck-home", tmp / "ck-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    repo, tools = project(tmp, "ck")
+    director = repo / "DIRECTOR"
+    po_page_state(director)
+    config = director / "director_work.json"
+    config.write_text(json.dumps({"mode": "general", "danger_guard": True, "round_guard": False,
+                                  "stop_gate_hook": False}), encoding="utf-8")
+    code, out, err = run([HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320",
+                          "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
+    check("ki273: hooks.py apply PASS", code == 0, (out + err)[-400:])
+    code, out, err = run([tools / "setup_check.py", director])
+    check("ki273: declared cld keys are no `keys no tool reads` note; setup_check OK",
+          code == 0 and "keys no tool reads" not in out, out[-600:])
+    config.write_text(json.dumps({"mode": "general", "danger_guard": True, "danger_gaurd": True}), encoding="utf-8")
+    code, out, err = run([tools / "setup_check.py", director])
+    note = [l for l in out.splitlines() if "keys no tool reads" in l]
+    check("ki273 counterexample: a typo is still reported, the declared key is not",
+          len(note) == 1 and "danger_gaurd" in note[0] and "danger_guard," not in note[0]
+          and not note[0].rstrip().endswith("danger_guard (a typo?)"), out[-600:])
+    variant = director / "adapters" / "claude" / "VARIANT.json"
+    text = variant.read_text(encoding="utf-8")
+    mutant = json.loads(text)
+    mutant.pop("config_keys", None)
+    variant.write_text(json.dumps(mutant), encoding="utf-8")
+    config.write_text(json.dumps({"mode": "general", "danger_guard": True}), encoding="utf-8")
+    code, out, err = run([tools / "setup_check.py", director])
+    check("ki273 mutant killed: without config_keys danger_guard is a key no tool reads again",
+          "keys no tool reads: danger_guard" in out, out[-600:])
+    variant.write_text(text, encoding="utf-8")
+
+
+FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "GATE_RULES.json",
                     "hooks.py", "hook_json.py", "VARIANT.json")
 
 
@@ -2857,8 +3004,8 @@ def test_ki_178_cld_reminders_reach_claude(tmp):
           code == 0 and "H-182" in context, (code, context, err[-300:]))
     target = tmp / "k178-mutant"
     if mutant_file(HERE / "spec_gate_hook.py",
-                   [('        lines = load(pathlib.Path(tools) / "rule_hints.py", "dw_cld_rule_hints").hook_lines('
-                     '"PreToolUse", call, repo)', "        lines = []")], target / "spec_gate_hook.py"):
+                   [('        lines = hints.hook_lines("PreToolUse", call, repo, state_dir=state, pending=pending)',
+                     "        lines = []")], target / "spec_gate_hook.py"):
         for name in ("approval_hook.py", "GATE_RULES.json", "hook_json.py"):
             shutil.copy2(HERE / name, target / name)
         state = repo / ".dw_state"
@@ -2867,6 +3014,73 @@ def test_ki_178_cld_reminders_reach_claude(tmp):
         code, context, err = call(*start, hook=target / "spec_gate_hook.py", transcript="c3l5_round_event.jsonl")
         check("ki178 cld mutant killed: without rule_hints no H-178S", code == 0 and "H-178S" not in context,
               (code, context))
+
+
+def test_ki_262_cld_pretool_reminder_once(tmp):
+    """5.0.0 C4S KI-262 (layer base, cld; base C4B B4): the --danger-guard entry (hook_guard --hook pre-tool) printed
+    its rule_hints reminders as plain stdout, which Claude Code drops for an exit-0 PreToolUse hook, and marked them
+    shown, so the once-a-round state was used up before the cld spec_gate_hook (which answers in JSON) could hand the
+    reminder on: H-182 never reached Claude. Now setup_project_settings.py writes the entry with --hook-format
+    pretool-json (a reminder is additionalContext, a block is permissionDecision deny) and spec_gate_hook keeps the
+    same once-a-round state as that entry (runtime.stop_gate.state_dir of the config it was given) and marks a reminder
+    only after printing it. Installed with hooks.py apply, an Agent prompt with no language line gives H-182 to Claude
+    exactly once a round whichever hook runs first; a new round gives it again. Counterexamples: the guard still
+    denies `git reset --hard` (as JSON), and a read-only Agent stays a quiet read in spec_gate_hook. Mutation:
+    spec_gate_hook with its own state folder (<repo>/.dw_state, the C4V way) hands H-182 out a second time."""
+    repo, tools = project(tmp, "k262")
+    director = repo / "DIRECTOR"
+    brief = director / "BRIEF.md"
+    (director / "director_work.json").write_text(json.dumps({"mode": "general", "danger_guard": True,
+                                                             "language": {"user": "zh-TW"}}), encoding="utf-8")
+    home, managed = tmp / "k262-home", tmp / "k262-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    code, out, err = run([HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320",
+                          "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard", "--danger-guard"])
+    check("ki262: hooks.py apply --danger-guard", code == 0, (out + err)[-400:])
+    pre = [str(h.get("command")) for e in settings(repo)["hooks"]["PreToolUse"] for h in e.get("hooks") or []]
+    danger = [c for c in pre if 'hook_guard.py" --hook pre-tool' in c]
+    spec = [c for c in pre if "spec_gate_hook.py" in c]
+    check("ki262: the danger guard entry answers in PreToolUse JSON (--hook-format pretool-json)",
+          len(danger) == 1 and "--hook-format pretool-json" in danger[0] and len(spec) == 1, pre)
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    chat_approve(brief, tools)
+
+    def fire(command, session, given=None, tool="Agent"):
+        """(exit, H-182 lines Claude Code hands the model, the answer): only an exit-0 JSON answer reaches it."""
+        body = {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": tool, "cwd": str(repo),
+                "tool_input": given or {"subagent_type": "general-purpose", "prompt": "Review the pack."}}
+        done = subprocess.run(shlex.split(command), input=json.dumps(body), capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120, cwd=repo)
+        out = done.stdout.strip()
+        try:
+            inner = json.loads(out)["hookSpecificOutput"] if out else {}
+        except (ValueError, KeyError, TypeError):
+            inner = {"plain": out}
+        seen = str(inner.get("additionalContext") or "") if done.returncode == 0 else ""
+        return done.returncode, seen.count("H-182"), inner
+
+    if danger and spec:
+        for label, order in (("guard first", (danger[0], spec[0])), ("spec gate first", (spec[0], danger[0]))):
+            session = "s-262-" + label.replace(" ", "-")
+            got = [fire(c, session) for c in order]
+            check(f"ki262 {label}: H-182 reaches Claude once this round, exit 0",
+                  [g[0] for g in got] == [0, 0] and sum(g[1] for g in got) == 1 and got[0][1] == 1, got)
+        code, seen, inner = fire(danger[0], "s-262-deny", {"command": "git reset --hard"}, "Bash")
+        check("ki262 counterexample: the guard still blocks git reset --hard (permissionDecision deny, exit 0)",
+              code == 0 and inner.get("permissionDecision") == "deny", (code, inner))
+        code, seen, inner = fire(spec[0], "s-262-read", {"subagent_type": "Explore", "prompt": "Review the pack."})
+        check("ki262 counterexample: a read-only Agent is a quiet read in spec_gate_hook", code == 0 and not inner,
+              (code, inner))
+        installed = director / "adapters" / "claude" / "spec_gate_hook.py"
+        target = tmp / "k262-mutant"
+        if mutant_file(installed, [("        state = guard_state_dir(tools, repo)\n",
+                                    '        state = repo / ".dw_state"\n')], target / "spec_gate_hook.py"):
+            for name in ("approval_hook.py", "GATE_RULES.json", "hook_json.py", "VARIANT.json"):
+                shutil.copy2(installed.parent / name, target / name)
+            mutant = spec[0].replace(installed.as_posix(), (target / "spec_gate_hook.py").as_posix())
+            got = [fire(c, "s-262-mutant") for c in (mutant, danger[0])]
+            check("ki262 mutant killed: a state folder of its own gives H-182 twice in one round",
+                  sum(g[1] for g in got) == 2 and mutant != spec[0], (got, mutant[-120:]))
 
 
 def test_ki_161_cld_claude_rules_logged(tmp):
@@ -3354,7 +3568,9 @@ def all_groups():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
                      test_c4v_cld3_chat_approval_kept, test_c4v_a8_post_tool_hints,
-                     test_ki_178_cld_reminders_reach_claude, test_ki_161_cld_claude_rules_logged,
+                     test_ki_178_cld_reminders_reach_claude, test_ki_262_cld_pretool_reminder_once, test_ki_263_cld_guard_check_modes,
+                     test_ki_273_cld_config_keys,
+                     test_ki_161_cld_claude_rules_logged,
                      test_ki_138_cld_reply_only_readme,
                      test_ki_166_session_delete_cld,
                      test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed,

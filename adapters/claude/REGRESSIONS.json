@@ -253,6 +253,30 @@
       "expect": "selftest_claude.py --only NAME[,NAME] runs only those groups of main() once each and says only=N; a typo, a helper or an empty list is exit 2, never a pass of 0 groups",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_262_cld_pretool_reminder_once",
+      "ki": "KI-262",
+      "added": "5.0.0",
+      "expect": "hooks.py apply --danger-guard writes the danger guard with --hook-format pretool-json and spec_gate_hook reminds with the hook_guard state folder (runtime stop_gate.state_dir): an H-182 reminder reaches Claude (additionalContext) exactly once whether the danger guard or the spec gate runs first; git reset --hard is still denied, an Explore agent stays a quiet read; a spec gate on repo/.dw_state (mutant) gives it twice",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_263_cld_guard_check_modes",
+      "ki": "KI-263",
+      "added": "5.0.0",
+      "expect": "with no cld guard_check layer the base guard_check.py --director of a cld install gives settings OK (VARIANT.json settings_replaced) and setup OK in general, beginner (apply writes danger_guard: true into director_work.json) and general --danger-guard; the cld hooks GUARDS.md row runs OK under all; the setup report line USER_LEVEL has no colon; beginner without a config is the known limit (danger_guard (not wanted))",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_273_cld_config_keys",
+      "ki": "KI-273",
+      "added": "5.0.0",
+      "expect": "cld VARIANT.json config_keys equals the director_work.json keys the cld code reads beyond the base setup_check CONFIG_KEYS; on an install declared keys are no 'keys no tool reads' note, a typo (danger_gaurd) still is; without config_keys danger_guard is reported again (mutant)",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
     }
   ]
 }

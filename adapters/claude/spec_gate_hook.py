@@ -696,18 +696,46 @@ def remind(call, tools, director, first=()):
     a subagent prompt with no language line, H-181, H-185 ...) and gives them to Claude as additionalContext, after
     the gate's own notes (first; KI-018 CHAT_APPROVAL: DEGRADED). Claude Code reads stdout as JSON only when it is one
     JSON object, so nothing else is printed. Only a reminder: exit 0 either way, and any failure gives none (a broken
-    reminder never blocks)."""
+    reminder never blocks).
+    5.0.0 C4S (KI-262, base C4B B4): the once-a-round state is the one the danger guard (hook_guard --hook pre-tool
+    --config <repo>/director_work.json) uses, runtime.stop_gate.state_dir of that config, and a reminder is marked
+    shown only after it was printed (pending, then rule_hints.delivered), as hook_guard does."""
+    pending, hints, state = [], None, None
     try:
+        tools = pathlib.Path(tools)
         cwd = call.get("cwd") if isinstance(call.get("cwd"), str) and call.get("cwd") else None
         repo = pathlib.Path(cwd) if cwd and pathlib.Path(cwd).is_dir() else pathlib.Path(director).parent
-        lines = load(pathlib.Path(tools) / "rule_hints.py", "dw_cld_rule_hints").hook_lines("PreToolUse", call, repo)
+        state = guard_state_dir(tools, repo)
+        hints = load(tools / "rule_hints.py", "dw_cld_rule_hints")
+        lines = hints.hook_lines("PreToolUse", call, repo, state_dir=state, pending=pending)
     except Exception:  # noqa: BLE001 - see the docstring
         lines = []
     lines = [*first, *lines]
     if lines:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                  "additionalContext": "\n".join(lines)}}, ensure_ascii=False))
+        sys.stdout.flush()
+        if hints is not None:
+            hints.delivered(pending, state)
     return 0
+
+
+def guard_state_dir(tools, repo):
+    """5.0.0 C4S (KI-262): the folder of the rule_hints once-a-round state, the same as hook_guard.rule_hint_lines
+    finds it for the danger guard entry: runtime.stop_gate.state_dir (relative to the config's folder) of the config
+    setup_project_settings.py wrote into that entry (find_config: <repo>/director_work.json, <repo>/DIRECTOR/...,
+    <repo>/../DIRECTOR/...), else <repo>/.dw_state. A config that cannot be read gives the default (a reminder never
+    fails the hook)."""
+    config = next((c for c in (repo / "director_work.json", repo / "DIRECTOR" / "director_work.json",
+                               repo.parent / "DIRECTOR" / "director_work.json") if c.is_file()), None)
+    if config is None:
+        return repo / ".dw_state"
+    try:
+        settings, base = load(tools / "_runtime.py", "dw_cld_runtime").load_runtime(config)
+    except Exception:  # noqa: BLE001 - see the docstring
+        return repo / ".dw_state"
+    state = pathlib.Path((settings.get("stop_gate") or {}).get("state_dir") or ".dw_state")
+    return state if state.is_absolute() else base / state
 
 
 def gate(call, argv):

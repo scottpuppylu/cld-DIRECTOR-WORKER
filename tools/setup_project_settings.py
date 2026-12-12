@@ -111,7 +111,8 @@ file is backed up first), and report mode shows it as "(not wanted)". Each is te
         Stop: stop_gate.py --hook stop --config CFG (N2, N13, N16, N17; blocks once, then reminds), placed after the
         lang_check.py Stop entry; run through adapters/claude/hook_json.py (below)
   --danger-guard (config danger_guard: true)
-        PreToolUse matcher *: hook_guard.py --hook pre-tool [--config CFG] (N7 D01-D06 and DW6 runtime.roles); the
+        PreToolUse matcher *: hook_guard.py --hook pre-tool --hook-format pretool-json [--config CFG] (N7 D01-D06 and
+        DW6 runtime.roles; 5.0.0 C4S KI-262: reminders reach Claude as additionalContext, a block is a deny); the
         classic hook_guard entry (--hooks, --guard-profile) is a separate entry and is not touched. adapters/claude/
         hooks.py apply --beginner adds this flag itself (cld review P1-1: force push, reset --hard, rm -rf blocked)
   --usage-line (config usage_line_hook: true; needs runtime.usage.file in CFG)
@@ -283,6 +284,9 @@ USAGE = GUARD.parent / "usage_line.py"
 DOCTOR = GUARD.parent / "doctor.py"
 PAUSE_CTL = GUARD.parent / "pause_ctl.py"
 B7_HOOK = "--hook pre-tool"  # hook_guard.py in this mode is the B7 runtime hook, not the classic guard entry
+# 5.0.0 C4S (KI-262, base C4B B4): Claude Code hands a PreToolUse hook's reminder to the model only as JSON
+# additionalContext (plain stdout of an exit-0 hook is dropped); pretool-json also makes a block permissionDecision deny
+PRETOOL_JSON = " --hook-format pretool-json"
 ROLE_ENV = "DW_SESSION_ROLE"
 OLD_DIRECTOR_DENY = ("Edit", "Write", "NotebookEdit")  # cld.2 first fence; taken out again (cld review P1-2)
 DIRECTOR_MAY_WRITE = "**/DIRECTOR/**"  # --director-no-edit: the Director keeps writing its own state (docs/15)
@@ -321,7 +325,7 @@ def cld_wants(opts, director):
         want["round_guard"] = cld_entry(ROUND, "--hook stop" + cfg + (" --across" + across if across else ""),
                                         event="Stop")
     if opts.get("danger_guard") or (director and opts.get("director_no_edit")):
-        want["danger_guard"] = cld_entry(GUARD, B7_HOOK + cfg, "*")
+        want["danger_guard"] = cld_entry(GUARD, B7_HOOK + PRETOOL_JSON + cfg, "*")
     if opts.get("usage_line"):
         want["usage_line"] = cld_entry(USAGE, "--hook pre-tool" + cfg, "*", event="PreToolUse")
     if opts.get("pause_hook") and not director:
@@ -619,17 +623,19 @@ def cld_works(want, status, director):
                                {"swap": ("--config", str(tmp / sub / "director_work.json")), "cut": "--across"},
                                expect))
         if "danger_guard" in want:
-            checks.append(("danger_allow", want["danger_guard"], allow, {}, 0))
+            # KI-262: pretool-json: a block is exit 0 + permissionDecision deny, a reminder exit 0 + additionalContext
+            checks.append(("danger_allow", want["danger_guard"], allow, {}, (0, "0(json)")))
             checks.append(("danger_block", want["danger_guard"], dict(allow, tool_input={"command": "git reset --hard"}),
-                           {}, 2))
+                           {}, "2(json)"))
             if director:
                 checks.append(("director_write", want["danger_guard"], {"hook_event_name": "PreToolUse",
                                "tool_name": "Write", "tool_input": {"file_path": str(tmp / "product" / "app.py"),
-                                                                    "content": "x"}}, {"env_role": "director"}, 2))
+                                                                    "content": "x"}}, {"env_role": "director"}, "2(json)"))
                 checks.append(("director_state", want["danger_guard"], {"hook_event_name": "PreToolUse",
                                "tool_name": "Write", "tool_input": {"file_path": str(tmp / "DIRECTOR" /
                                                                                      "RESUME_STATE.md"),
-                                                                    "content": "x"}}, {"env_role": "director"}, 0))
+                                                                    "content": "x"}}, {"env_role": "director"},
+                               (0, "0(json)")))
         if "usage_line" in want and status:
             heavy = dict(allow, tool_input={"command": "python tools/selftest.py"})
             usage = tmp / "usage-hook.json"
@@ -660,8 +666,8 @@ def cld_works(want, status, director):
             if got == 0 and name == "status_line" and not (tmp / "usage.json").is_file():
                 got = "no-usage-file"
             results.append(f"{name}={got}")
-            wanted.append(f"{name}={expect}")
-            ok = ok and got == expect
+            wanted.append(f"{name}={'|'.join(map(str, expect)) if isinstance(expect, tuple) else expect}")
+            ok = ok and (got in expect if isinstance(expect, tuple) else got == expect)
     return ok, " ".join(results), " ".join(wanted)
 
 
@@ -1516,7 +1522,8 @@ def main():
           f"{' cld=' + ','.join(cld['names']) if cld['names'] else ''} "
           f"mode={'APPLY' if a.apply else 'REPORT'}")
     if cld["names"]:
-        print("USER_LEVEL: not installed (default; after the user agrees in the chat the agent runs --user-snippet "
+        # 5.0.0 C4S (KI-263): "USER_LEVEL " (no colon) is the word the base guard_check settings item skips
+        print("USER_LEVEL not installed (default; after the user agrees in the chat the agent runs --user-snippet "
               "--apply, which merges them into the user settings file, backup first)")
     home = pathlib.Path.home().resolve()
     targets = [repo] if a.only_this else list(worktrees(repo))
