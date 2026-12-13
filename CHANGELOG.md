@@ -19,7 +19,7 @@
 
 ### 從 4.x 升級
 
-- KI-279（發版後）：帶入只改測試的基板提交 `d7c0ef5`：`tools/selftest.py` 的時間測試在 UTC 機器（GitHub CI）也成立；KI-113 測試在沒有公開基板提交 `a046408` 的變體不再跳過，改查手上有的 `80942a9` 的樹。`BASE_COMMIT` 跟著改成 `d7c0ef5`。
+- KI-279（發版後）：帶入只改測試的基板提交 `60bf7b9`：`tools/selftest.py` 的時間測試在 UTC 機器（GitHub CI）也成立；KI-113 測試在沒有公開基板提交 `a046408` 的變體不再跳過，改查手上有的 `80942a9` 的樹；兩個 KI-014 測試在 Linux 不再跳過（改跑同一情況的 POSIX 版）。`BASE_COMMIT` 跟著改成 `60bf7b9`。
 - 先照基板 5.0.0 的「從 4.x 升級」做（`CHANGELOG-upstream.md` 的 5.0.0 段），再做下面變體自己的步驟。
 - 重跑一次 `hooks.py apply`（同樣的參數），再跑 `hooks.py check`：`--danger-guard` 那一筆改成基板 `hook_guard.py --hook pre-tool --hook-format pretool-json`（KI-262），`<D>/tools/guard_check.py` 換成基板那支（A10）。
 - 比對擋下訊息原文的腳本：訊息開頭改成 `[規則代號]`（`CLD_SPEC_GATE`、`CLD_SPEC_APPROVE`、`CLD_SELF_WRITE`、`CLD_SESSION_DELETE`），改看代號。
