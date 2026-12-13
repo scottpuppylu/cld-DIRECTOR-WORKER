@@ -2464,7 +2464,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 5.0.0+cld.5", version == "5.0.0+cld.5", version)
+    check("identity: VERSION is 5.0.1+cld.6", version == "5.0.1+cld.6", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -3077,7 +3077,11 @@ def test_ki_262_cld_pretool_reminder_once(tmp):
                                     '        state = repo / ".dw_state"\n')], target / "spec_gate_hook.py"):
             for name in ("approval_hook.py", "GATE_RULES.json", "hook_json.py", "VARIANT.json"):
                 shutil.copy2(installed.parent / name, target / name)
-            mutant = spec[0].replace(installed.as_posix(), (target / "spec_gate_hook.py").as_posix())
+            # 5.0.1 (KI-279): the hook command may hold the long name of tmp while tmp is a Windows short name
+            # (the CI runner's RUNNER~1), so both spellings of the installed path are swapped for the mutant
+            mutant = spec[0]
+            for form in dict.fromkeys((installed.as_posix(), installed.resolve().as_posix())):
+                mutant = mutant.replace(form, (target / "spec_gate_hook.py").as_posix())
             got = [fire(c, "s-262-mutant") for c in (mutant, danger[0])]
             check("ki262 mutant killed: a state folder of its own gives H-182 twice in one round",
                   sum(g[1] for g in got) == 2 and mutant != spec[0], (got, mutant[-120:]))

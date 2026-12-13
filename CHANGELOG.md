@@ -2,6 +2,33 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
+## 5.0.1+cld.6 — 2026-12-13
+
+跟上基板 DIRECTOR-WORK 5.0.1（標籤 `v5.0.1`，commit `955c64c`）。PATCH：只修 bug，規則不變，舊檔案和舊設定照樣通過。5.0.0 在 GitHub 的自動測試（CI）上有測試失敗或跑到一半被切斷（本機全過），原因是 GitHub 測試機和本機的環境不同。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.1 段；這裡只寫 cld 自己的部分。
+
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.0.0+cld.5。
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| 基板 5.0.1 的檔案（`tools/transcript_audit.py`、`tools/selftest.py`、`tools/REGRESSIONS.json`、`.github/workflows/selftest.yml`） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| 5.0.0 之後只改測試的基板提交（KI-279：`d7c0ef5`、`60bf7b9`、`392fbed`） | 沿用 | 已包含在 5.0.1 裡，`BASE_COMMIT` 改指 `955c64c` |
+
+### 行為改變
+
+- `selftest_claude.py`（KI-279）：Spec Gate 的變異測試把已安裝 hook 的兩種寫法（短檔名和長檔名）都換掉。GitHub Windows 測試機的暫存資料夾是短檔名 `RUNNER~1`，hook 指令裡卻是長檔名，原本換不到，變異測試因此失敗。
+- 基板 5.0.1 帶進來的：盲審檢查在 Windows 短檔名下不再把包裡的讀取判成包外（KI-280）；CI 時限 Windows 120 分鐘、Linux 60 分鐘；共用測試在 UTC 時區和沒有 git 的步驟也成立（KI-279）。
+- 版號、說明頁系列表、`VARIANT_SYNC.md`、`BASE_SYNC.json` 換成這一批：基板 `5.0.1`、本變體 `5.0.1+cld.6`。
+
+### 從 5.0.0 升級
+
+- 不用做任何事，換上這一版的檔案即可；設定和 hook 不用重新套用。
+
+### 延後
+
+- 沒有新的延後。
+
+對齊初衷：初衷 5（成品要真的對：測試在 GitHub 自動測試和本機都要真的測到，不放寬比對）；不誤擋（短檔名不再讓檢查判錯）。
+
 ## 5.0.0+cld.5 — 2026-12-13
 
 跟上基板 DIRECTOR-WORK 5.0.0（標籤 `v5.0.0`）。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.0 段；這裡只寫 cld 自己的部分。下面分 C4S（第 3 階段）和 C4V（第 2 階段）兩段。
