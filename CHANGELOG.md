@@ -18,6 +18,7 @@
 - `selftest_claude.py`（KI-279）：Spec Gate 的變異測試把已安裝 hook 的兩種寫法（短檔名和長檔名）都換掉。GitHub Windows 測試機的暫存資料夾是短檔名 `RUNNER~1`，hook 指令裡卻是長檔名，原本換不到，變異測試因此失敗。
 - 基板 5.0.1 帶進來的：盲審檢查在 Windows 短檔名下不再把包裡的讀取判成包外（KI-280）；CI 時限 Windows 120 分鐘、Linux 60 分鐘；共用測試在 UTC 時區和沒有 git 的步驟也成立（KI-279）。
 - 版號、說明頁系列表、`VARIANT_SYNC.md`、`BASE_SYNC.json` 換成這一批：基板 `5.0.1`、本變體 `5.0.1+cld.5`。
+- `adapters/claude/spec_gate_hook.py`（KI-283）：規則檢查用的 `false_block_probe` 先在暫存資料夾跑 `git init`；電腦上沒有 git 時這一步直接出錯，規則檢查就報 FAIL（GitHub 自動測試裡「拿掉 git」那一段就是這樣失敗的）。現在沒有 git 時跳過這一步，資料夾當一般資料夾測；擋下的規則本身沒有改。
 
 ### 從 5.0.0 升級
 

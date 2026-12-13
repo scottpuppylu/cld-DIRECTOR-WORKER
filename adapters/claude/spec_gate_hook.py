@@ -828,7 +828,10 @@ def false_block_probe(rule_id, negative):
     rules = load_rules(HERE / "GATE_RULES.json")
     with tempfile.TemporaryDirectory(prefix="cld_probe_") as folder:
         import subprocess
-        subprocess.run(["git", "init", "-q", folder], capture_output=True, check=False)  # product code is in a repo
+        try:  # product code is in a repo; with no git on PATH the folder stays a plain folder (KI-283)
+            subprocess.run(["git", "init", "-q", folder], capture_output=True, check=False)
+        except OSError:
+            pass
         director = pathlib.Path(folder) / "DIRECTOR"
         a = argparse.Namespace(tools=str(director / "tools"), brief=str(director / "BRIEF.md"), director=str(director),
                                snapshot_dir=None)
