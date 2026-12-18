@@ -192,7 +192,7 @@ def literal_reflog(command, shell):
     return "".join(out)
 
 
-# 5.0.2 KI-311: what a PowerShell script block may hold and still only read: variables and their properties (no method
+# 5.1.0 KI-311: what a PowerShell script block may hold and still only read: variables and their properties (no method
 # call), comparisons, plain strings, numbers, arithmetic, [math] / [datetime] and the like, (Get-Date).AddDays(...).
 READ_WORD = "DW_READ_BLOCK"
 READ_TOKEN = (r"""(?:[ \t]|'[^']*'|"[^"$`]*"|\$\w+(?:\.\w+)*(?![\w.(:\[])|\(Get-Date\)(?:\.\w+\(?)?"""
@@ -204,7 +204,7 @@ READ_BLOCKS = re.compile(rf"@\{{\s*(?:\w+\s*=\s*(?:'[^']*'|\"[^\"$`]*\"|\w+|{REA
 
 
 def read_blocks(command):
-    """5.0.2 KI-311: the PowerShell line with every script block that only reads ({ $_.Length -gt 5 }, and the calculated
+    """5.1.0 KI-311: the PowerShell line with every script block that only reads ({ $_.Length -gt 5 }, and the calculated
     column @{n='MB';e={$_.Length/1MB}}) as one word, so a filter does not look like a command named $_.Length. A block
     with anything else in it (a command, a method call, an assignment, | ; &) stays and is judged part by part. A line
     this cannot follow for certain (comments, here-strings, backticks, curly quotes) comes back as it was.
@@ -583,7 +583,7 @@ def transcripts():
 
 
 def transcript_roots(projects):
-    """5.0.2 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
+    """5.1.0 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
     folder in it that is a link or junction (a user may move one project's transcripts to another drive and leave a
     junction). A link to a whole drive is left out. The same function is in approval_hook.py (each hook runs alone)."""
     roots = [os.path.realpath(projects)]
@@ -752,13 +752,13 @@ def main(argv=None):
         return gate(call, argv)
     except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
         if off_already(argv):
-            return 0  # 5.0.2 KI-286: the user switched the gate off; its own error is no reason to stop the work
+            return 0  # 5.1.0 KI-286: the user switched the gate off; its own error is no reason to stop the work
         return blocked(f"hook error: {type(error).__name__}: {str(error)[:300]}",
                        ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下；跑 `hooks.py check` 找原因。"])
 
 
 def off_already(argv):
-    """5.0.2 KI-286: True when an earlier call verified the user's line that switches the gate off."""
+    """5.1.0 KI-286: True when an earlier call verified the user's line that switches the gate off."""
     try:
         path = pathlib.Path(argv_values(argv, "--director")[-1]) / "adapters" / "claude" / "SPEC_GATE_SWITCH.json"
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -840,7 +840,7 @@ def gate(call, argv):
     if why is None:
         return remind(call, tools, a.director)
     approval = load(HERE / "approval_hook.py", "dw_cld_approval")
-    off, switch = approval.switched_off(common, a.director, tools)  # 5.0.2 KI-286: the user's own decision
+    off, switch = approval.switched_off(common, a.director, tools)  # 5.1.0 KI-286: the user's own decision
     if off:
         return remind(call, tools, a.director, switch)
     spec = load(tools / "spec_gate.py", "spec_gate")
@@ -870,8 +870,8 @@ BLOCK_RULES = [
      "purpose": "no product code, branch, worktree or worker dispatch before the user approved the brief (R6)",
      "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
      "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
-             "(使用者確認原話, 5.0.2 KI-310) or ask the user to type 「核准規格」 in the chat; "
-             "a user who does not want this gate types 「關閉規格閘門」 (5.0.2 KI-286)",
+             "(使用者確認原話, 5.1.0 KI-310) or ask the user to type 「核准規格」 in the chat; "
+             "a user who does not want this gate types 「關閉規格閘門」 (5.1.0 KI-286)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"]]},
     {"id": "CLD_SPEC_APPROVE",

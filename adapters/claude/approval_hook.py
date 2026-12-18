@@ -28,20 +28,20 @@ Only the user's own words count. The flow has two halves, so that nothing Claude
      or tool result), the SAME session id, within WINDOW, the same words, not used before. The gate then prints
      `CHAT_APPROVAL: DEGRADED reason=no_origin_kind` and the record keeps verified_mode degraded. As soon as any
      user line of the transcript carries `origin`, the strict rule holds (a line without it is refused).
-     5.0.2 KI-284: a project folder under projects/ may be a link or junction to another drive; its target counts as
+     5.1.0 KI-284: a project folder under projects/ may be a link or junction to another drive; its target counts as
      part of projects/ (transcript_roots).
-     5.0.2 KI-285: when the transcript is not there or cannot be read (moved away, cleaned, locked, not written yet)
+     5.1.0 KI-285: when the transcript is not there or cannot be read (moved away, cleaned, locked, not written yet)
      there is nothing to check the record against, and typing the line again would not help. The record then counts
      when this hook wrote it: its hash is in brief-history/HASHES/ (only DW's own tools write there) and it names the
      session, whose id is the transcript's file name. The gate prints `CHAT_APPROVAL: DEGRADED reason=no_transcript`.
      A transcript that can be read and holds no such line is evidence against the record, and one outside projects/
      is not Claude Code's: both stay refused.
-5.0.2 KI-310: the fixed line is a shortcut, not a duty. With no record, the gate takes the words the card quotes as the
+5.1.0 KI-310: the fixed line is a shortcut, not a duty. With no record, the gate takes the words the card quotes as the
 user's yes (使用者確認原話) when the base spec_gate.chat_evidence finds them in a line the user typed in this session
 (origin human; or the option the user picked) after the spec part of the card was last written, and the user's last
 mention is not a no or a question (card_words). The record keeps via "card-words" and the line's uuid. No transcript,
 a host without origin, words from Claude, another session or a scheduled task: the gate asks for 「核准規格」 as before.
-5.0.2 KI-286: the user may also decide to work without the gate, with one line in the chat and nothing to run:
+5.1.0 KI-286: the user may also decide to work without the gate, with one line in the chat and nothing to run:
   關閉規格閘門 / 我要關閉規格關卡 / turn off the spec gate      and back:  開啟規格閘門 / turn on the spec gate
 This hook keeps it in <director>/adapters/claude/SPEC_GATE_SWITCH.json; the gate takes an "off" only when the same
 transcript check finds the line the user typed (switched_off). From then on nothing waits for the brief, in every
@@ -64,7 +64,7 @@ import sys
 KIND = "dw-cld-spec-approval"
 WINDOW = 180  # seconds between the hook's record and the transcript line of the same prompt
 APPROVE_ZH = re.compile(r"(?:我)?(?:同意並)?核准(?:這份)?規格(?:\s*[(（]?\s*版次\s*(\d+)\s*[)）]?)?\s*[。.!！]?")
-SWITCH_KIND, SWITCH = "dw-cld-spec-gate-switch", "SPEC_GATE_SWITCH.json"  # 5.0.2 KI-286
+SWITCH_KIND, SWITCH = "dw-cld-spec-gate-switch", "SPEC_GATE_SWITCH.json"  # 5.1.0 KI-286
 SWITCH_ZH = re.compile(r"(?:我要|我想|請|幫我)?(?:(關閉|關掉|停用)|開啟|打開|恢復|啟用)(?:這個|這道)?規格(?:閘門|關卡)\s*[。.!！]?")
 SWITCH_EN = re.compile(r"(?:please )?turn (?:(off)|on) the spec gate\s*[.!]?", re.I)
 APPROVE_EN = re.compile(r"(?:i )?approve (?:the )?spec(?:\s+rev\s*(\d+))?\s*[.!]?", re.I)
@@ -93,7 +93,7 @@ def config_dir():
 
 
 def transcript_roots(projects):
-    """5.0.2 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
+    """5.1.0 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
     folder in it that is a link or junction (a user may move one project's transcripts to another drive and leave a
     junction). A link to a whole drive is left out. The same function is in spec_gate_hook.py (each hook runs alone)."""
     roots = [os.path.realpath(projects)]
@@ -258,7 +258,7 @@ def same_session(record):
 
 
 def hook_wrote(spec, record, path):
-    """5.0.2 KI-285: True when this record is the one approval_hook.py wrote: its content is listed in
+    """5.1.0 KI-285: True when this record is the one approval_hook.py wrote: its content is listed in
     brief-history/HASHES/ and it names a session, the one the transcript's file name carries."""
     listed, sha_of = getattr(spec, "read_hash_list", None), getattr(spec, "file_sha", None)
     if listed is None or sha_of is None or not same_session(record):
@@ -402,7 +402,7 @@ def typed_at(transcript, when, words, squash):
 
 
 def card_words(spec, call, brief, folder, data, rev, sha):
-    """5.0.2 KI-310: (record, entry, None) when the words the card quotes are a yes the user typed in this session,
+    """5.1.0 KI-310: (record, entry, None) when the words the card quotes are a yes the user typed in this session,
     else (None, None, why). why None: nothing to check with (an older base, or no transcript)."""
     transcript = call.get("transcript_path") if isinstance(call, dict) else None
     parts = ("chat_evidence", "approved_since", "load_transcript_reader", "field", "squash", "strip_comments")
@@ -491,7 +491,7 @@ def switch_path(director):
 
 
 def switched_off(common, director, tools):
-    """5.0.2 KI-286: (True, lines) when the user switched the spec gate off with a line typed in the chat. The first
+    """5.1.0 KI-286: (True, lines) when the user switched the spec gate off with a line typed in the chat. The first
     gated call checks it against the transcript (typed_line, as an approval; KI-285: with no transcript to read, the
     hook's own record of that session counts) and marks it verified. (False, lines) else; lines say why a switch
     that was asked for does not count."""

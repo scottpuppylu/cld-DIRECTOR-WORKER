@@ -18,7 +18,7 @@
      `run: ... hooks.py check --guard-row --repo REPO --tools DIRECTOR/tools [--beginner]`, so `guard_check.py all`
      runs this check (fixed does not run GUARDS.md rows). With --beginner, or --danger-guard after `--`, apply writes
      danger_guard: true into the director_work.json setup_project_settings.py reads (find_config), so its report mode
-     sees the B7 entry as wanted; with no director_work.json it says so (NO_CONFIG: the entry stays, 5.0.2 KI-287,
+     sees the B7 entry as wanted; with no director_work.json it says so (NO_CONFIG: the entry stays, 5.1.0 KI-287,
      but nothing asks for it by name). An old DIRECTOR/adapters/claude/guard_check.py / guard_check.json is no longer
      used: apply names it (UNUSED) and leaves it;
   2. with options after `--`: runs DIRECTOR/tools/setup_project_settings.py --repo REPO --apply <options> first
@@ -33,14 +33,14 @@
        put in those entries stay;
      - R6: adds the spec gate PreToolUse entry (matcher *, onFailure block) that runs spec_gate_hook.py --brief
        DIRECTOR/BRIEF.md (--brief to change it): no product-code write, branch, worktree or worker dispatch before
-       the brief passes spec_gate. It is added in general AND beginner mode, without asking. 5.0.2 KI-286: a user
+       the brief passes spec_gate. It is added in general AND beginner mode, without asking. 5.1.0 KI-286: a user
        who typed 「關閉規格閘門」 in the chat (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py) keeps
        that choice: the entry stays but nothing waits for the brief, and every run here says R6_OFF;
      - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief /
        --director: the user approves the brief by typing 「核准規格」 in the chat (no terminal, no `!`);
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
      `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,
-     a plain git command), and it gives that one new worktree the hooks the main folder has NOW (5.0.2 KI-309: copied
+     a plain git command), and it gives that one new worktree the hooks the main folder has NOW (5.1.0 KI-309: copied
      from its settings.local.json with the deny / ask rules and our statusLine, never its allow rules or env; before,
      it installed again with the options of the first apply, so a gate taken out came back and later hooks were
      missing). It writes nothing but that worktree's settings.local.json: no GUARDS.md row, no copies. It never fails

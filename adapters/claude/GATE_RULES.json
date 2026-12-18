@@ -25,7 +25,7 @@
     "allow_words": ["search", "fetch", "read", "get", "list", "find", "query", "describe", "info", "status", "view"]
   },
   "shell": {
-    "about": "Bash / PowerShell / Monitor before the brief passes: every simple command of the line (bash -c, sh -c, cmd /c, powershell -Command, pwsh -c, eval and env opened) must be one of these, and no output may go to a file, also inside a wrapped command string. Blocked options match as OPTION, OPTION=VALUE, any prefix of a --long option (--snap = --snapshot) and a one-letter option inside a bundle (-ofile, -ro); short_values: the letters whose value follows in the same word, where reading a bundle stops (date -Iseconds). 5.0.2 KI-311: a PowerShell script block that only reads ({ $_.Length -gt 5 }) counts as one word, also after ForEach-Object.",
+    "about": "Bash / PowerShell / Monitor before the brief passes: every simple command of the line (bash -c, sh -c, cmd /c, powershell -Command, pwsh -c, eval and env opened) must be one of these, and no output may go to a file, also inside a wrapped command string. Blocked options match as OPTION, OPTION=VALUE, any prefix of a --long option (--snap = --snapshot) and a one-letter option inside a bundle (-ofile, -ro); short_values: the letters whose value follows in the same word, where reading a bundle stops (date -Iseconds). 5.1.0 KI-311: a PowerShell script block that only reads ({ $_.Length -gt 5 }) counts as one word, also after ForEach-Object.",
     "commands": ["ls", "dir", "cat", "type", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "findstr", "find", "pwd", "cd",
                  "echo", "date", "which", "where", "true", "get-content", "gc", "get-childitem", "gci", "select-string", "sls",
                  "get-location", "gl", "set-location", "sl", "write-output", "write-host", "test-path", "get-item", "gi",
@@ -104,7 +104,7 @@
     "names": ["CLAUDE.md", ".gitignore", "CLAUDE.local.md"]
   },
   "session_delete": {
-    "about": "5.0.0 KI-166 (G54 of guard_rules.json, cld form): always blocked, before and after the brief: an MCP tool whose last name part is one of mcp_tools (delete_session...), and a delete command (commands) with a path in the session transcripts folder <CLAUDE_CONFIG_DIR or ~/.claude>/projects (5.0.2 KI-284: also the folder it, or a project folder in it, links to). G54 itself is only active with the hook_guard --guard-profile entry (--runtime-guard); this one also covers the beginner install and a CLAUDE_CONFIG_DIR folder.",
+    "about": "5.0.0 KI-166 (G54 of guard_rules.json, cld form): always blocked, before and after the brief: an MCP tool whose last name part is one of mcp_tools (delete_session...), and a delete command (commands) with a path in the session transcripts folder <CLAUDE_CONFIG_DIR or ~/.claude>/projects (5.1.0 KI-284: also the folder it, or a project folder in it, links to). G54 itself is only active with the hook_guard --guard-profile entry (--runtime-guard); this one also covers the beginner install and a CLAUDE_CONFIG_DIR folder.",
     "purpose": "a session transcript is evidence: it is archived, never deleted (docs/11; resume, audits and the chat approval read it)",
     "why_not_remind": "a deleted transcript cannot be restored; a reminder comes after the loss",
     "exit": "archive the session (mcp__ccd_session_mgmt__archive_session) or move the file into an archive folder (mv), and report it to the Director",

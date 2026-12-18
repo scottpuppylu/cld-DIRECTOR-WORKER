@@ -2317,7 +2317,7 @@ def junction(link, target):
 
 
 def test_ki_284_transcripts_behind_a_junction(tmp):
-    """5.0.2 KI-284: a user moved one project's transcripts to another drive and left a junction in projects/. The
+    """5.1.0 KI-284: a user moved one project's transcripts to another drive and left a junction in projects/. The
     approval was refused every time ("not under projects"), and the same transcripts were no longer protected from
     Write / Edit and delete commands by their real path. Expected: the junction's target counts as projects/ in both
     hooks; a folder no link in projects/ points at does not; work beside the target is not blocked."""
@@ -2375,7 +2375,7 @@ def test_ki_284_transcripts_behind_a_junction(tmp):
 
 
 def test_ki_285_no_transcript_degrades(tmp):
-    """5.0.2 KI-285: the transcript the record names is gone or cannot be read: the user's 「核准規格」 was refused and
+    """5.1.0 KI-285: the transcript the record names is gone or cannot be read: the user's 「核准規格」 was refused and
     typing it again did not help (nothing to check against). Expected: the record the UserPromptSubmit hook wrote
     (listed in brief-history/HASHES, session id = the transcript's file name) is enough, said as DEGRADED; a record
     the hook did not write, one for another session, a readable transcript without the line and a path outside
@@ -2454,7 +2454,7 @@ def test_ki_285_no_transcript_degrades(tmp):
 
 
 def test_ki_311_read_only_filters_run(tmp):
-    """5.0.2 KI-311: before the brief passes, Get-ChildItem | Where-Object { $_.Length -gt 5 } was blocked: the filter
+    """5.1.0 KI-311: before the brief passes, Get-ChildItem | Where-Object { $_.Length -gt 5 } was blocked: the filter
     looked like a command named $_.Length, and Where-Object, Select-Object, Sort-Object, Format-Table were not on the
     read-only list. Expected: filters that only read run; a block that holds a command or a method call waits."""
     repo, hook, _ = prelock_gate(tmp, "ki311")
@@ -2492,7 +2492,7 @@ def test_ki_311_read_only_filters_run(tmp):
 
 
 def test_ki_310_the_users_own_yes_approves(tmp):
-    """5.0.2 KI-310: a user who answered the finished card with 「對，就是這樣，開始做」 was still asked for the fixed
+    """5.1.0 KI-310: a user who answered the finished card with 「對，就是這樣，開始做」 was still asked for the fixed
     line 「核准規格」. Expected: the words quoted on the card approve it when the user typed them in this session after
     the card was written. Words of Claude, another session, an earlier card, a no, a question, or a host that keeps no
     origin approve nothing, and the block still names the fixed line."""
@@ -2574,7 +2574,7 @@ def test_ki_310_the_users_own_yes_approves(tmp):
 
 
 def test_ki_286_chat_line_switches_the_gate(tmp):
-    """5.0.2 KI-286: a user who does not want the spec gate had to run a command in a terminal, and the gate came back
+    """5.1.0 KI-286: a user who does not want the spec gate had to run a command in a terminal, and the gate came back
     with the next hooks.py apply. Expected: one line typed in the chat switches it off, checked against the transcript
     like an approval; it stays off through apply, check and a new worktree, and every hooks.py run says so; one more
     line switches it on again. What only the user may do stays blocked: approving by shell, changing the gate's own
@@ -2854,7 +2854,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 5.0.2+cld.6", version == "5.0.2+cld.6", version)
+    check("identity: VERSION is 5.1.0+cld.6", version == "5.1.0+cld.6", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -3788,7 +3788,7 @@ def test_ki_203_new_worktree_hooks(tmp):
 
 
 def test_ki_309_new_worktree_copies_main(tmp):
-    """5.0.2 KI-309 (a project on 5.0.1): opening a scratch worktree ran apply again with the options of the first
+    """5.1.0 KI-309 (a project on 5.0.1): opening a scratch worktree ran apply again with the options of the first
     install: the spec gate came back though the main folder had none, hooks added later were missing, and the row in
     DIRECTOR/GUARDS.md was rewritten to the scratch folder (gone an hour later). Now the new worktree gets what the
     main folder has at that moment, and nothing else is written."""

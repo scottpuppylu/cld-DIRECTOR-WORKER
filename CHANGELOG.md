@@ -2,16 +2,16 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
-## 5.0.2+cld.6 — 2026-12-19
+## 5.1.0+cld.6 — 2026-12-19
 
-跟上基板 DIRECTOR-WORK 5.0.2（標籤 `v5.0.2`，commit `400347f`）。PATCH：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.2 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 5.1.0（標籤 `v5.1.0`，commit `cec4ab0`）。MINOR：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.1.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.0.1+cld.5。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 5.0.2 的檔案（KI-288～339） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
-| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 5.0.2 的改動都收進來，保留 Claude Code 自己的旗標；`--director-worktree` 搭配 `--director-no-edit` 時算有作用，不印 `NO_EFFECT` |
+| 基板 5.1.0 的檔案（KI-288～339） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 5.1.0 的改動都收進來，保留 Claude Code 自己的旗標；`--director-worktree` 搭配 `--director-no-edit` 時算有作用，不印 `NO_EFFECT` |
 
 ### 行為改變
 
@@ -24,7 +24,7 @@
 - KI-337：專案安裝的狀態列不再蓋掉使用者自己的狀態列，兩個都會顯示。
 - KI-328：使用者在對話裡點名同意後，代理可以刪分支、推標籤；主分支和已發布的標籤仍然不能刪。
 - 基板另外帶進來的：跨指令顯示密鑰會擋（KI-327）、對話紀錄資料夾是連結也讀得到（KI-329）、`selftest.py --quick`（KI-331）、`migrate_check.py` 升級前先列出要改的地方（KI-332）。
-- 基板 5.0.2 帶進來的：使用者同意過的 `git push` 和移除工作樹由代理執行（KI-299），完成宣告、機密檢查、刪檔提醒的誤擋減少，裝了沒用到的工具會被列出來（KI-319）。
+- 基板 5.1.0 帶進來的：使用者同意過的 `git push` 和移除工作樹由代理執行（KI-299），完成宣告、機密檢查、刪檔提醒的誤擋減少，裝了沒用到的工具會被列出來（KI-319）。
 
 ### 規則檔改動
 
@@ -34,7 +34,7 @@
 
 ### 從 5.0.1 升級
 
-- 先照 `CHANGELOG-upstream.md` 5.0.2 段的「遷移」做：沒有斜線的路徑範圍變大（只指根目錄就寫 `/src`、`/README.md`），`setup_project_settings.py` 的參數沒作用時結束碼是 1。
+- 先照 `CHANGELOG-upstream.md` 5.1.0 段的「遷移」做：沒有斜線的路徑範圍變大（只指根目錄就寫 `/src`、`/README.md`），`setup_project_settings.py` 的參數沒作用時結束碼是 1。
 - 重跑一次 `adapters/claude/hooks.py apply` 和專案原本的 `setup_project_settings.py` 指令。專案自己的 hook、狀態列和權限設定會留著；`permissions.deny` 裡的 `git push *` 會自動拿掉，改由 hook 判斷。
 
 ### 延後

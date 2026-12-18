@@ -282,7 +282,7 @@
     {
       "name": "test_ki_284_transcripts_behind_a_junction",
       "ki": "KI-284",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "transcripts moved to another drive behind a junction still verify a chat approval, and deleting them at the real place is blocked",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -290,7 +290,7 @@
     {
       "name": "test_ki_285_no_transcript_degrades",
       "ki": "KI-285",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "an approval whose transcript is gone degrades like a host without origin instead of failing",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -298,7 +298,7 @@
     {
       "name": "test_ki_286_chat_line_switches_the_gate",
       "ki": "KI-286",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "the user's line 關閉規格閘門 / 開啟規格閘門 switches the spec gate; kept through apply and new worktrees; an agent's line does not count",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -306,7 +306,7 @@
     {
       "name": "test_cld_wiring",
       "ki": "KI-287",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "a re-run of setup_project_settings.py without the flags keeps the entries installed before (KEPT) and the project's own hooks and status line; only a false key or --remove-cld-hooks takes one out",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -314,7 +314,7 @@
     {
       "name": "test_ki_309_new_worktree_copies_main",
       "ki": "KI-309",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "a new worktree gets the hooks the main folder has now; a removed one does not come back; --no-worktree-hook switches it off",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -322,7 +322,7 @@
     {
       "name": "test_ki_310_the_users_own_yes_approves",
       "ki": "KI-310",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "the user's own yes quoted on the card approves when it is found in a line the user typed after the card; a no, a question, an old line, an agent's line or a short word inside another sentence does not",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -330,7 +330,7 @@
     {
       "name": "test_ki_311_read_only_filters_run",
       "ki": "KI-311",
-      "added": "5.0.2",
+      "added": "5.1.0",
       "expect": "before the brief passes, filter blocks that only read run; a block with a command, a method call or an assignment is blocked",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
