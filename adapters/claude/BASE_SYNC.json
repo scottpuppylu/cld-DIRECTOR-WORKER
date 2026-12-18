@@ -22,6 +22,8 @@
   },
   "not_ported": {},
   "variant_files": {
+    "interim_5.1.0/README.md": "Interim for KI-347 / KI-348 until the next version has it built in: a project check and its steps, the same in all five repos",
+    "interim_5.1.0/request_ledger.py": "Interim for KI-347 / KI-348 until the next version has it built in: a project check and its steps, the same in all five repos",
     "BASE_VERSION": "the base release this variant carries (base_sync_check compares it with the base VERSION)",
     "CHANGELOG-upstream.md": "byte copy of the base CHANGELOG.md at BASE_VERSION",
     "VARIANT_SYNC.md": "4.0.0 B8a variant version sync ledger (BASE_VERSION=4.0.1, BASE_COMMIT=6d4730d, MAX_BEHIND_MINOR=1) checked by base_sync_check.py --sync (cld review P2-5)",
