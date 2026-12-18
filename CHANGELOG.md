@@ -2,6 +2,36 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
+## 5.0.2+cld.6 — 2026-12-18
+
+跟上基板 DIRECTOR-WORK 5.0.2（標籤 `v5.0.2`，commit `ad8ebdd`）。PATCH：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.2 段；這裡只寫 cld 自己的部分。
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| 基板 5.0.2 的檔案（KI-288～320） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 5.0.2 的改動都收進來，保留 Claude Code 自己的旗標；`--director-worktree` 搭配 `--director-no-edit` 時算有作用，不印 `NO_EFFECT` |
+
+### 行為改變
+
+- KI-286：使用者在對話裡打一句「關閉規格閘門」就關、「開啟規格閘門」就開，不用改設定。重新套用、升級、開新的 worktree 都保留。只認使用者本人打的整句話。
+- KI-310：使用者看過初衷卡後說的同意（例如「照這樣做」）就算核准，不必一定要打「核准規格」。
+- KI-311：規格還沒核准時，接在後面的唯讀過濾指令（例如 `| head`、`| sort`）不再被擋。
+- KI-287：重新安裝會保留專案自己寫的 hook 和狀態列；要拿掉才用 `--remove-*` 旗標。
+- KI-309：新 worktree 照抄主資料夾現在的 DW hook，專案拿掉的不會被裝回來。
+- KI-284、KI-285：對話紀錄搬到別的磁碟、原位置留捷徑時，照樣找得到；原本那份紀錄不在了，已經核對過的核准仍然有效。
+- 基板 5.0.2 帶進來的：使用者同意過的 `git push` 和移除工作樹由代理執行（KI-299），完成宣告、機密檢查、刪檔提醒的誤擋減少，裝了沒用到的工具會被列出來（KI-319）。
+
+### 從 5.0.1 升級
+
+- 先照 `CHANGELOG-upstream.md` 5.0.2 段的「遷移」做：沒有斜線的路徑範圍變大（只指根目錄就寫 `/src`、`/README.md`），`setup_project_settings.py` 的參數沒作用時結束碼是 1。
+- 重跑一次 `adapters/claude/hooks.py apply` 和專案原本的 `setup_project_settings.py` 指令。專案自己的 hook、狀態列和權限設定會留著；`permissions.deny` 裡的 `git push *` 會自動拿掉，改由 hook 判斷。
+
+### 延後
+
+- 基板延後的項目見 `CHANGELOG-upstream.md`；cld 自己沒有新的延後。
+
+對齊初衷：初衷 5（成品要真的對：沒有跑過的不能說跑過，裝了沒用的會被指出）；不誤擋；使用者不用多做事。
+
 ## 5.0.1+cld.5 — 2026-12-13
 
 跟上基板 DIRECTOR-WORK 5.0.1（標籤 `v5.0.1`，commit `14483cb`）。PATCH：只修 bug，規則不變，舊檔案和舊設定照樣通過。5.0.0 在 GitHub 的自動測試（CI）上有測試失敗或跑到一半被切斷（本機全過），原因是 GitHub 測試機和本機的環境不同。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.1 段；這裡只寫 cld 自己的部分。
