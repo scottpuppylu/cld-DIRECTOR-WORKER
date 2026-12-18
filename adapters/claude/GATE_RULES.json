@@ -104,7 +104,7 @@
     "names": ["CLAUDE.md", ".gitignore", "CLAUDE.local.md"]
   },
   "session_delete": {
-    "about": "5.0.0 KI-166 (G54 of guard_rules.json, cld form): always blocked, before and after the brief: an MCP tool whose last name part is one of mcp_tools (delete_session...), and a delete command (commands) with a path in the session transcripts folder <CLAUDE_CONFIG_DIR or ~/.claude>/projects. G54 itself is only active with the hook_guard --guard-profile entry (--runtime-guard); this one also covers the beginner install and a CLAUDE_CONFIG_DIR folder.",
+    "about": "5.0.0 KI-166 (G54 of guard_rules.json, cld form): always blocked, before and after the brief: an MCP tool whose last name part is one of mcp_tools (delete_session...), and a delete command (commands) with a path in the session transcripts folder <CLAUDE_CONFIG_DIR or ~/.claude>/projects (5.0.2 KI-284: also the folder it, or a project folder in it, links to). G54 itself is only active with the hook_guard --guard-profile entry (--runtime-guard); this one also covers the beginner install and a CLAUDE_CONFIG_DIR folder.",
     "purpose": "a session transcript is evidence: it is archived, never deleted (docs/11; resume, audits and the chat approval read it)",
     "why_not_remind": "a deleted transcript cannot be restored; a reminder comes after the loss",
     "exit": "archive the session (mcp__ccd_session_mgmt__archive_session) or move the file into an archive folder (mv), and report it to the Director",

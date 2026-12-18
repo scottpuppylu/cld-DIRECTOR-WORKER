@@ -37,6 +37,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 - `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
 - 對話裡核准規格（5.0.1+cld.5）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息要有 `origin.kind: "human"`。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面第 2 步），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
+- 使用者自己的話就算核准（5.0.2，KI-310）：不必一定要打「核准規格」。使用者看過初衷卡後說的同意（例如「照這樣做」，或在選項卡上選了同意），總監把原話抄進卡上的「使用者確認原話」，規格閘門會自己去對話紀錄核對：是使用者本人打的、在卡片最後一次修改之後、沒有核准過別的版次，而且使用者最後一次提到它不是拒絕或反問。少於 4 個字的話（「好」「可以」）要整則訊息就是它才算。對不到就照舊請使用者打「核准規格」。
 
 ## R6 規格閘門：是護欄，不是安全邊界
 
@@ -46,7 +47,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 
 - 讀：Read、Glob、Grep、WebSearch、WebFetch 等，和唯讀型的 Agent（Explore、Plan…）。只看工具名就放行，hook 壞了也照樣能讀。
 - 不寫檔、不開工人的內建工具（`GATE_RULES.json` 的 `free_tools`）。
-- shell：整行每個指令都在唯讀清單上，而且沒有輸出到檔案。`bash -c`、`sh -c`、`cmd /c`、`powershell -Command`、`pwsh -c`、`eval`、`env` 這類包裝會拆開，裡面的每個指令照同一份清單檢查，包裝裡的字串也照同一套查輸出到檔案（`>`、`>>`、`tee`、`Out-File`、`Set-Content`…）；導到 `/dev/null`、`$null` 和 `2>&1` 不算，此外包裝字串裡只要還有 `>` 就擋（`bash -c 'echo "a > b"'` 也會擋，寧可多擋）。拆不開的整行擋下。清單上的指令，會寫檔或執行別的程式的選項照名字擋（`find -exec`、`rg --pre`、`rg --hostname-bin`、`date -s`、`git log --output`…）：`--長選項` 的任何前綴也算（`--snap`＝`--snapshot`，argparse 和 git 都吃前綴），單字母選項黏著值或和別的字母併在一起也算（`-ofile`、`-us`）。`cd` 之後，同一行的相對路徑 DW 工具和 `git add`／`commit` 一律等規格（hook 不追 `cd` 到哪裡）。
+- shell：整行每個指令都在唯讀清單上，而且沒有輸出到檔案。`bash -c`、`sh -c`、`cmd /c`、`powershell -Command`、`pwsh -c`、`eval`、`env` 這類包裝會拆開，裡面的每個指令照同一份清單檢查，包裝裡的字串也照同一套查輸出到檔案（`>`、`>>`、`tee`、`Out-File`、`Set-Content`…）；導到 `/dev/null`、`$null` 和 `2>&1` 不算，此外包裝字串裡只要還有 `>` 就擋（`bash -c 'echo "a > b"'` 也會擋，寧可多擋）。拆不開的整行擋下。清單上的指令，會寫檔或執行別的程式的選項照名字擋（`find -exec`、`rg --pre`、`rg --hostname-bin`、`date -s`、`git log --output`…）：`--長選項` 的任何前綴也算（`--snap`＝`--snapshot`，argparse 和 git 都吃前綴），單字母選項黏著值或和別的字母併在一起也算（`-ofile`、`-us`）。`cd` 之後，同一行的相對路徑 DW 工具和 `git add`／`commit` 一律等規格（hook 不追 `cd` 到哪裡）。；只讀的篩選（5.0.2，KI-311）：`Where-Object`、`Select-Object`、`ForEach-Object` 這類後面的 `{ … }` 裡只有欄位、比較和文字就放行（例如 `Get-ChildItem | Where-Object { $_.Length -gt 5 }`）；裡面有指令、方法呼叫或指派照舊擋
 - MCP：工具名是讀的字（search、fetch、read、get、list…），而且沒有寫的字。
 - PO 頁和側欄置頂（5.0.0，KI-019）：PO 頁是和使用者溝通的管道，不是產品寫入，所以 `mcp__claude-artifacts__` 的 `publish_version`、`edit_version`、`publish_files`、`pin_artifact`、`unpin_artifact`、`db_write`、`guide` 和 `mcp__ccd_sidebar__set_pinned` 照全名放行（`mcp.allow_tools`），代理自己發布、更新、置頂，不用請使用者動手。`delete_artifact`、側欄的刪除、開工人照舊等規格。內建的 `Artifact`、`ArtifactComments`、`ArtifactData`、`ArtifactCheck` 在 `free_tools`。
 - 唯讀 git（5.0.0，KI-020）：reflog 名稱 `stash@{0}`、`HEAD@{1}`、`HEAD@{2.days.ago}` 當成一個字讀（bash、PowerShell、cmd 都一樣），所以 `git show stash@{0}`、`git stash show -p stash@{1}`、`git diff stash@{0}^ stash@{0}` 直接放行；大括號裡有別的東西（`$`、空白、逗號、`..`）照舊拆開，寧可多擋。只讀的指令（`status`、`log`、`diff`、`show`、`rev-list`、`cat-file`、`ls-tree`、`grep`、`shortlog`、`for-each-ref`、`merge-base`…）直接放行；`tag`、`remote`、`config`、`stash`、`worktree`、`reflog`、`notes`、`symbolic-ref` 只放行讀的寫法（`git tag -l`、`git remote -v`、`git config --get`、`git stash list`、`git worktree list`、`git reflog`、`git notes list`、`git symbolic-ref HEAD`），寫的寫法照舊等規格（`GATE_RULES.json` 的 `shell.git_forms`，裡面寫了目的、為什麼不只提醒、放行的例子和合法出口）。`git -c`、輸出到檔案和 `--output` 照舊擋。
@@ -58,7 +59,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 **規格只由使用者本人核准，在對話裡打一句就行（5.0.1+cld.5）**。代理先把初衷卡補成 `LOCKED`（版次、使用者確認時間和原話），再請使用者打「核准規格」（也可以是「我核准規格」、「核准規格 版次 2」、`approve spec`；整句要完全一樣，句尾可加「。」或「！」）。不用開終端機，也不用打 `!` 指令。基板文件（docs/02、docs/12a）寫的 `spec_gate.py approve --from-chat`（5.0.0）在本變體不用跑：這個 hook 已經對過使用者的原話；代理跑了會被擋，擋下的訊息寫出改法。分兩段，讓代理寫的或讀到的東西都核准不了：
 
 1. `approval_hook.py`（UserPromptSubmit，Claude Code 把使用者送出的那句話交給它）：那句話是核准句、初衷卡內容檢查通過、版次相符，就在快照資料夾寫一筆待確認紀錄 `<版次>-<sha256>.approval.json`（原話和它的 sha256、時間、session、對話紀錄路徑、初衷卡的 sha256 和版次），印 `CLD_SPEC_APPROVAL: PENDING`。它不寫快照，也不擋使用者的訊息。初衷卡還不能核准時印 `CLD_SPEC_APPROVAL: NOT_RECORDED` 和原因，代理補好後再請使用者打一次。
-2. 規格閘門在下一個要等規格的動作核對：紀錄指的對話紀錄要在 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/` 底下，裡面要有一則使用者打的訊息（`type: user`、`origin.kind: human`，不是 meta、不是子代理、不是壓縮摘要、不含工具結果），文字和原話一樣，時間差 180 秒內，而且沒被別的紀錄用過。核對通過，閘門才寫快照（`spec_gate.check approve`）並把紀錄標成已核對。
+2. 規格閘門在下一個要等規格的動作核對：紀錄指的對話紀錄要在 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/` 底下，裡面要有一則使用者打的訊息（`type: user`、`origin.kind: human`，不是 meta、不是子代理、不是壓縮摘要、不含工具結果），文字和原話一樣，時間差 180 秒內，而且沒被別的紀錄用過。核對通過，閘門才寫快照（`spec_gate.check approve`）並把紀錄標成已核對。對話紀錄資料夾搬到別的磁碟、原位置留連結（junction／symlink）也照樣認得（5.0.2，KI-284）。對話紀錄已經不在時，照沒有 `origin` 的版本走降級核對，不會讓已核准的規格失效（KI-285）。
    降級核對（5.0.0，KI-018）：Claude Code 不寫 `origin` 的版本（整份對話紀錄裡沒有一則使用者訊息有這個欄位），改認 UserPromptSubmit 寫的待確認紀錄（只有使用者送出的訊息才會觸發這個 hook）：對話紀錄裡那一則仍要是 `type: user`、不是 meta、不是子代理、不是壓縮摘要、不含工具結果，而且一定要和紀錄同一個 session id（缺 session id 也不算）、180 秒內、文字相同、沒被用過。通過時閘門印 `CHAT_APPROVAL: DEGRADED reason=no_origin_kind`，紀錄寫 `verified_mode: degraded`（嚴格核對是 `origin`）。由 `test_ki_018_approval_without_origin_kind` 驗。
 
 別的 session 傳來的訊息、排程工作、工具輸出、檔案內容、代理自己的回覆都沒有 `origin.kind: human`，所以不算核准；`selftest_claude.py` 的 `test_chat_approval` 逐一驗過，也驗了代理自己寫一份假紀錄會被拒。只有快照、沒有核對過的紀錄（例如有人自己跑了 `spec_gate.py approve`），閘門也不放行（`NO_CHAT_APPROVAL`），請使用者在對話裡打一次「核准規格」就補上。基板的 `gate_check.py` 只看快照，不看這份紀錄。
@@ -78,6 +79,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 7. 使用者自己裝的其他 hook 可以改寫或放行呼叫。
 8. MCP 的讀寫是看工具名的字猜的，名字騙得過就過得去。
 9. `DIRECTOR/director_work.json` 在規格通過前可以寫（BOOTSTRAP 第 3、7 步）。R6 不讀它，但 `setup_project_settings.py --apply` 會照它寫 hook 設定；`--apply` 本身要等規格，規格通過後才會照它寫。
+10. 關掉或打開規格閘門（5.0.2，KI-286）：使用者在對話裡打一句「關閉規格閘門」就關、「開啟規格閘門」就開，不用改設定。記在 `DIRECTOR/adapters/claude/SPEC_GATE_SWITCH.json`，重跑 `hooks.py apply`、升級、開新的 worktree 都保留。只認使用者本人打的整句話，代理不能代打。
 10. 不在任何 git checkout 裡的檔、別的 repo 的檔（5.0.0 P2-3）可以寫（`.git` 資料夾裡的除外），所以可以在 checkout 外自己做一個 repo，在它的 `.git/config` 放 `core.fsmonitor`、`core.pager` 這類會跑程式的設定，再用 `git -C <那個資料夾> status` 跑起來。hook 只擋命令列上的 `git -c`，不讀 repo 自己的設定。
 11. 規格通過前放行的 `git add`／`git commit CLAUDE.md` 會照常跑 repo 自己的 git hook（`pre-commit`、`commit-msg`）和設定的 filter；那些是 repo 原本就有的，hook 不檢查。
 12. 包裝字串的 `>` 檢查是粗略的：看不懂的寫法（例如用變數組出 `>`、`printf` 產生的命令再交給 `bash`）一樣抓不到；包裝裡字串含 `>` 的唯讀命令則會被誤擋。
@@ -115,6 +117,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 - `hooks.py check` 測 hook 時把命令拆成字直接跑，規格換成一份不存在的（才看得出擋不擋）。
 - `hooks.py check --live`（5.0.0）：再把每個 worktree **裝好的** PreToolUse、UserPromptSubmit 命令原封不動，照 Claude Code 跑 hook 的方式交給 shell（POSIX 用 sh，Windows 用 Git Bash），在 worktree 裡跑、設好 `CLAUDE_PROJECT_DIR`、stdin 給 Claude Code 自己的 JSON。送四筆：Write `.claude/settings.local.json`（規格通過後也擋）、Read（放行）、一句普通的話（核准 hook 不回話）、有 `--danger-guard` 時 `git reset --hard`（擋）。拆字跑沒事、交給 shell 就壞的命令（引號、`%VAR%`、路徑裡的 `$` 或反斜線）報 `LIVE_FAIL`；找不到那個 shell 報 WARN。它不是 Claude Code session（不登入、不叫模型、不用 `claude -p`）：Claude Code 真的會叫這些 hook，靠上面的版本和 `disableAllHooks` 檢查，加上真實 session 的測試。
 - `NO_WT_HOOK`／`STALE_WT_HOOK`（5.0.0 P2-9）：`post-checkout` 不在，或指向別的 tools、已經不在的 `hooks.py`，是 FAIL；專案自己的 `post-checkout` 或設了 `core.hooksPath` 是 WARN。
+- 新 worktree 的 hook（5.0.2，KI-309）：照抄主資料夾「現在」的 DW hook，專案拿掉的不會被裝回來；寫進去的只有那個 worktree 的 `settings.local.json`，失敗也不會擋開 worktree。不要這個功能：`hooks.py apply --no-worktree-hook`（檢查印 `WT_HOOK_OFF`，不算問題），要再打開用 `--worktree-hook`。
 - 換了 Python 跑 check（`py -3.9`、venv）：裝好的命令只差 Python、而那支 Python 還在，算同一個（5.0.0 P2-7，和基板 KI-105 同一套比對）；那支 Python 不在了才報 MISSING。
 - 讀不懂的 post hook（5.0.0 P2-8）：命令裡有 `audit_log.py`、`inject_scan.py`、`poll_hint.py` 或 dispatcher，但 shlex（先 POSIX，再 Windows 規則）讀不懂，或不是 `hooks.py` 認得的寫法：報 CONFLICT，`apply` 不動那個設定檔（以前會被當成空的換掉，hook 和 log 就不見了）。
 
@@ -125,7 +128,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 
 ## 4.0.0：把基板的 `--hook` 模式接到 Claude Code
 
-基板 4.0.0 的規則（P-LANG、R-13、N1～N18、DW6）是共用的文字和工具；這一節只寫 Claude Code 怎麼接。全部由 `tools/setup_project_settings.py` 的旗標寫進每個 worktree 的 `.claude/settings.local.json`（專案層級，已被 git 忽略），每個旗標寫完都用「放行」和「擋下」兩種樣本試跑一次。
+基板 4.0.0 的規則（P-LANG、R-13、N1～N18、DW6）是共用的文字和工具；這一節只寫 Claude Code 怎麼接。全部由 `tools/setup_project_settings.py` 的旗標寫進每個 worktree 的 `.claude/settings.local.json`（專案層級，已被 git 忽略），每個旗標寫完都用「放行」和「擋下」兩種樣本試跑一次。重跑時沒點名的項目照原樣留著，印 `KEPT`（5.0.2，KI-287），專案自己的狀態列和 hook 不動；要拿掉才用 `--remove-cld-hooks 名稱,…`（或 `all`），或在 `director_work.json` 把對應的鍵寫成 `false`，動手前會先備份。
 
 要用時，把上面「安裝」第 3 行 `--` 後面改成：
 
