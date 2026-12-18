@@ -4,11 +4,13 @@
 
 ## 5.0.2+cld.6 — 2026-12-18
 
-跟上基板 DIRECTOR-WORK 5.0.2（標籤 `v5.0.2`，commit `1e2a603`）。PATCH：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.2 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 5.0.2（標籤 `v5.0.2`，commit `09fdc19`）。PATCH：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.2 段；這裡只寫 cld 自己的部分。
+
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.0.1+cld.5。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 5.0.2 的檔案（KI-288～320） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| 基板 5.0.2 的檔案（KI-288～321） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
 | `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 5.0.2 的改動都收進來，保留 Claude Code 自己的旗標；`--director-worktree` 搭配 `--director-no-edit` 時算有作用，不印 `NO_EFFECT` |
 
 ### 行為改變

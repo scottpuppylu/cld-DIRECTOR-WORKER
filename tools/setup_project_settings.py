@@ -589,6 +589,7 @@ def cld_works(want, status, director):
         if swap:
             argv[argv.index(swap[0]) + 1] = swap[1]
         env = {k: v for k, v in os.environ.items() if k != ROLE_ENV}
+        env["DW_HOOK_SAMPLE"] = "1"  # a sample run is not the project using the hook (KI-319)
         if env_role:
             env[ROLE_ENV] = env_role
         if cut and cut in argv:
@@ -884,7 +885,7 @@ def own_options(argv):
 def no_effect(a, commands, profile, protect, cld_director=False):
     """5.0.2 (KI-304): (option, what it needs) for each option given by hand that this run had no use for: nothing was
     set for it, so the run may not end in OK. commands: the wanted hook_guard command per worktree; cld_director:
-    --director-no-edit is on, which uses --director-worktree too (cld)."""
+    --director-no-edit is on or a worktree has a pause hook; both use --director-worktree too (cld)."""
     asked = (("--guard-mode", a.guard_mode, bool(commands), "--hooks or --guard-profile"),
              ("--guard-review", a.guard_review, any(review_arg(c) for c in commands), "--guard-profile"),
              ("--pause-flag", a.pause_flag, bool(profile), "--guard-profile worker"),
@@ -1201,7 +1202,8 @@ def hook_works(command, protect):
     results, ok = [], True
     for name, call, code in calls:
         try:
-            done = subprocess.run(argv, input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", timeout=60)
+            done = subprocess.run(argv, input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", timeout=60,
+                                  env=dict(os.environ, DW_HOOK_SAMPLE="1"))  # not noted as used (KI-319)
             got = answer(done)
         except (OSError, subprocess.TimeoutExpired) as error:
             got = type(error).__name__
@@ -1213,7 +1215,7 @@ def hook_works(command, protect):
             loop_argv[loop_argv.index("--audit") + 1] = str(pathlib.Path(tmp) / "loop-test.jsonl")
             try:
                 done = subprocess.run(loop_argv, input=json.dumps(calls[0][1]), capture_output=True, text=True,
-                                      encoding="utf-8", timeout=60)
+                                      encoding="utf-8", timeout=60, env=dict(os.environ, DW_HOOK_SAMPLE="1"))
                 got = answer(done)
             except (OSError, subprocess.TimeoutExpired) as error:
                 got = type(error).__name__
@@ -1251,7 +1253,8 @@ def extra_works(extra):
     for event, entry, script in extra:
         try:
             done = subprocess.run(shlex.split(entry["hooks"][0]["command"]), input=json.dumps(samples[event]),
-                                  capture_output=True, text=True, encoding="utf-8", timeout=60)
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60,
+                                  env=dict(os.environ, DW_HOOK_SAMPLE="1"))
             got = done.returncode
         except (OSError, subprocess.TimeoutExpired, ValueError) as error:
             got = type(error).__name__
@@ -1603,6 +1606,7 @@ def main():
     home = pathlib.Path.home().resolve()
     targets = [repo] if a.only_this else list(worktrees(repo))
     problems = 0
+    pause_seen = False  # a worktree has, or gets, the pause hook
     guarded = []  # 5.0.2 (KI-304): the hook_guard command of each worktree looked at
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     glob_miss = bool(cld["director_no_edit"]) and director_glob_missing(cfg)
@@ -1692,6 +1696,8 @@ def main():
         miss = wanted_missing(data, window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
         cld_dir = bool(cld["director_no_edit"] and cld["director"] and wt.resolve() == cld["director"])
         at_director = bool(cld["director"] and wt.resolve() == cld["director"])
+        # --director-worktree keeps the pause hook off that worktree (KI-287): where there is a pause hook, it is used
+        pause_seen = pause_seen or bool(cld["pause_hook"] or script_entries(data, *CLD_HOOKS["pause_hook"]))
         cld_want, cld_status = cld_wants(cld, at_director)
         # the pause hook stops workers, never the Director: it does not stay on the Director's worktree
         remove = cld["remove"] | ({"pause_hook"} if at_director else set())
@@ -1754,7 +1760,8 @@ def main():
                 problems += 1
     # 5.0.0 (C1C ruling 4): the project's ci.timeout_minutes into this worktree's workflows (tracked files: --repo only)
     problems += load_tool("ci_timeout").run(repo, cfg_path, a.apply)
-    idle = no_effect(a, [c for c in guarded if c], profile, protect, cld["director_no_edit"]) if guarded else []  # 5.0.2 (KI-304)
+    idle = no_effect(a, [c for c in guarded if c], profile, protect,
+                     bool(cld["director_no_edit"] or pause_seen)) if guarded else []  # 5.0.2 (KI-304)
     for option, needs in idle:
         print(f"NO_EFFECT   {option} was given, but nothing was set for it: it needs {needs}"
               + ("" if cfg_path else " (no director_work.json was found either: --config FILE)"))

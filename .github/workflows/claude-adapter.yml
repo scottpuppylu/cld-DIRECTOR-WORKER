@@ -35,7 +35,11 @@ jobs:
         run: python -I -X utf8 adapters/claude/selftest_claude.py
       - name: base release named in BASE_VERSION
         shell: bash
-        run: git clone --quiet --depth 1 --branch "v$(tr -d '\r\n' < BASE_VERSION)" https://github.com/scottpuppylu/DIRECTOR-WORK.git "$RUNNER_TEMP/dw-base"
+        # before the base is released its tag is not there: its candidate branch is taken. base_sync_check compares the
+        # commit named in BASE_SYNC.json either way, so another commit cannot pass.
+        run: |
+          git clone --quiet --depth 1 --branch "v$(tr -d '\r\n' < BASE_VERSION)" https://github.com/scottpuppylu/DIRECTOR-WORK.git "$RUNNER_TEMP/dw-base" \
+            || git clone --quiet --depth 1 --branch "candidate/$(tr -d '\r\n' < BASE_VERSION)" https://github.com/scottpuppylu/DIRECTOR-WORK.git "$RUNNER_TEMP/dw-base"
       - name: base_sync_check
         shell: bash
         run: python -I -X utf8 adapters/claude/base_sync_check.py --base "$RUNNER_TEMP/dw-base"

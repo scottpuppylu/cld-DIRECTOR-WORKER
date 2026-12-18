@@ -433,7 +433,7 @@ def run_hook(command, call, cwd=None, swap=None):
             argv[argv.index(name) + 1] = value
     try:
         done = subprocess.run(argv, input=json.dumps(call), capture_output=True, text=True, encoding="utf-8",
-                              timeout=60, cwd=cwd)
+                              timeout=60, cwd=cwd, env=dict(os.environ, DW_HOOK_SAMPLE="1"))
     except (OSError, subprocess.TimeoutExpired) as error:
         return type(error).__name__, "", ""
     return done.returncode, done.stdout, done.stderr
@@ -716,7 +716,7 @@ def live(wt, data, shell, danger_mark=None):
              ("reset-hard", "PreToolUse", dict(pre, tool_name="Bash", tool_input={"command": "git reset --hard"}),
               True, danger_mark or "\x00"),
              ("prompt", "UserPromptSubmit", dict(base, hook_event_name="UserPromptSubmit", prompt="hello"), False, None)]
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(wt))
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(wt), DW_HOOK_SAMPLE="1")  # a sample run is no use (KI-319)
     got, ok = [], True
     for name, event, call, block, needs in calls:
         commands = [str(h.get("command")) for e in (data.get("hooks") or {}).get(event) or [] if isinstance(e, dict)
