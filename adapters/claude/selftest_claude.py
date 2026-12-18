@@ -1291,7 +1291,8 @@ def test_cld_wiring(tmp):
               and "sessions.jsonl" in commands(data, "SessionStart")[0], data.get("hooks"))
         status = data.get("statusLine") or {}
         check(f"cld wiring {wt.name}: statusLine records the usage JSON", status.get("type") == "command"
-              and 'usage_line.py" record' in str(status.get("command")), status)
+              and 'usage_line.py" record' in str(status.get("command"))
+              and "--status-settings" in str(status.get("command")), status)  # KI-337: the user's own line stays
     check("cld wiring: Director worktree has env DW_SESSION_ROLE=director, no permissions.deny (cld review P1-2), "
           "no pause hook", "permissions" not in d and (d.get("env") or {}).get("DW_SESSION_ROLE") == "director"
           and not entries_of(d, "PreToolUse", "pause_ctl.py"), d)

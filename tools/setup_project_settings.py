@@ -123,6 +123,8 @@ set yet (5.0.0 KI-034: paths over 260 characters on Windows), one LONGPATHS line
         PreToolUse matcher *: usage_line.py --hook pre-tool --config CFG (N3) through hook_json.py, and statusLine:
         usage_line.py record --config CFG (the status line JSON with rate_limits goes to the usage file). A statusLine
         of another tool is never replaced: it shows "statusLine (another command is set; not replaced)"
+        5.0.2 (KI-337): ours also runs the statusLine of the user settings file and shows what that prints, so the
+        user's own status line stays on screen in the project; nothing to do by hand
   --round-guard [PATH ...] (config round_guard: true, or the list of PATHs; needs --config)
         Stop: round_check.py --hook stop --config CFG [--across PATH ...] (R-05: a 4th fix round with no root-cause
         study blocks the stop once, then reminds; PATHs are relative to the config folder, default that folder)
@@ -344,7 +346,7 @@ def cld_wants(opts, director):
     if opts.get("sessions_log"):
         want["sessions_load"] = cld_entry(DOCTOR, f'--rules-load-record "{opts["sessions_log"].as_posix()}"')
     status = ({"type": "command", "command": f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{USAGE.as_posix()}" '
-               f"record{cfg}"} if opts.get("usage_line") else None)
+               f'record{cfg} --status-settings "{user_settings_file().as_posix()}"'} if opts.get("usage_line") else None)
     return want, status
 
 
