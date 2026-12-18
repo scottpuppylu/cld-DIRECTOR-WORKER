@@ -143,7 +143,8 @@ def simple(command, shell, guard, depth=0, inner=None):
     if depth > 8:
         raise Unsplittable("nested too deep")
     out = []
-    for words in guard.parse(literal_reflog(command, shell), shell):
+    line = literal_reflog(command, shell)
+    for words in guard.parse(read_blocks(line) if shell == "powershell" else line, shell):
         if words:
             out += expand(words, shell, guard, depth, inner)
     return out
@@ -186,6 +187,43 @@ def literal_reflog(command, shell):
             out.append("@" + quote_char + hit.group(0)[1:] + quote_char)
             i = hit.end()
             continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+# 5.0.2 KI-311: what a PowerShell script block may hold and still only read: variables and their properties (no method
+# call), comparisons, plain strings, numbers, arithmetic, [math] / [datetime] and the like, (Get-Date).AddDays(...).
+READ_WORD = "DW_READ_BLOCK"
+READ_TOKEN = (r"""(?:[ \t]|'[^']*'|"[^"$`]*"|\$\w+(?:\.\w+)*(?![\w.(:\[])|\(Get-Date\)(?:\.\w+\(?)?"""
+              r"|\[(?:math|int|long|double|string|datetime|bool)\](?:::\w+\(?)?|(?<![\w.])\d+(?:\.\d+)?(?:[kmgtp]b)?(?!\w)"
+              r"|-(?:[ic]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)"
+              r"|and|or|not|xor|is|isnot|as|f|join)(?!\w)|[!()+*/,-])")
+READ_BLOCK = r"\{" + READ_TOKEN + r"+\}"
+READ_BLOCKS = re.compile(rf"@\{{\s*(?:\w+\s*=\s*(?:'[^']*'|\"[^\"$`]*\"|\w+|{READ_BLOCK})\s*(?:;\s*|(?=\}})))+\}}|{READ_BLOCK}", re.I)
+
+
+def read_blocks(command):
+    """5.0.2 KI-311: the PowerShell line with every script block that only reads ({ $_.Length -gt 5 }, and the calculated
+    column @{n='MB';e={$_.Length/1MB}}) as one word, so a filter does not look like a command named $_.Length. A block
+    with anything else in it (a command, a method call, an assignment, | ; &) stays and is judged part by part. A line
+    this cannot follow for certain (comments, here-strings, backticks, curly quotes) comes back as it was.
+    The same function is in the cld and agy spec gates."""
+    if "{" not in command or re.search("[`\u2018-\u201f#]|@['\"]|\\$'|--%|\\\\['\"{}]", command):
+        return command
+    out, quote, i = [], None, 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "@{" and command[i - 1:i] not in ("$", "@"):
+            hit = READ_BLOCKS.match(command, i)
+            if hit:
+                out.append(READ_WORD)
+                i = hit.end()
+                continue
         out.append(c)
         i += 1
     return "".join(out)
@@ -481,6 +519,8 @@ def command_reason(name, rest, word, rules, cwd, homes, common=None):
         return str(error)
     if found:
         return tool_reason(*found, rules, cwd, homes)
+    if name in ("foreach-object", "foreach", "%") and rest and all(w == READ_WORD for w in rest):
+        return None  # KI-311: only prints properties; with a name (% Delete) it calls a method, so that waits
     if name not in shell["commands"]:
         return f"{name} is not on the read-only list"
     bad = first_hit(rest, shell["blocked_options"].get(name) or [], (shell.get("short_values") or {}).get(name, ""))
@@ -809,13 +849,14 @@ def gate(call, argv):
     problems = [line for line in lines if line.lstrip().startswith("- ")]
     if status == "PASS" or status == "FAIL" and all(re.match(r"\s*- (?:NOT_APPROVED|CHANGED):", p) for p in problems):
         # cld.4: only the user's chat line approves
-        ok, more = approval.settle(spec, common, a.brief, folder, status)
+        ok, more = approval.settle(spec, common, a.brief, folder, status, call)
         if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
-            return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: DEGRADED")])
+            return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: ")])
         status, lines = "FAIL", [*lines, *more]
     return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:6],
-                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間和原話），再請使用者在對話裡打一句"
-                   "「核准規格」（不用開終端機），然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"
+                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間和原話），使用者自己說同意的"
+                   "那句話照抄進「使用者確認原話」就算核准；對不上時，請他打一句「核准規格」（不用開終端機），"
+                   "然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"
                    "使用者自己說不要這道閘門時，請他在對話打一句「關閉規格閘門」就好。"])
 
 
@@ -828,7 +869,8 @@ BLOCK_RULES = [
     {"id": "CLD_SPEC_GATE",
      "purpose": "no product code, branch, worktree or worker dispatch before the user approved the brief (R6)",
      "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
-     "exit": "read files, look things up and write DIRECTOR state files; ask the user to type 「核准規格」 in the chat; "
+     "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
+             "(使用者確認原話, 5.0.2 KI-310) or ask the user to type 「核准規格」 in the chat; "
              "a user who does not want this gate types 「關閉規格閘門」 (5.0.2 KI-286)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"]]},

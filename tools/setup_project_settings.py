@@ -105,8 +105,10 @@ the one line to run (C1A ruling 9: the agent prints it, the user runs --apply).
 an installed one is kept. --apply also sets core.longpaths=true in each repository's own git config when it is not
 set yet (5.0.0 KI-034: paths over 260 characters on Windows), one LONGPATHS line; the global git config is not touched.
 4.0.0 Claude Code variant (cld) opt-ins: the base's platform-neutral --hook modes (B7) wired to Claude Code events.
-These flags state the wanted set: an entry one of them wrote is taken out again by an --apply run without it (the old
-file is backed up first), and report mode shows it as "(not wanted)". Each is test-run on a sample input.
+5.0.2 (KI-287): a run without one of these flags keeps the entry it wrote before, as it is, and prints it on a
+"  KEPT" line; it is not a problem. An entry is taken out only when it is asked for (the old file is backed up first):
+--remove-cld-hooks NAME,... (or all), or the flag's config key set to false. Until then report mode shows it as
+"(not wanted)". Each wanted entry is test-run on a sample input.
   --stop-gate (config stop_gate_hook: true; needs --config)
         Stop: stop_gate.py --hook stop --config CFG (N2, N13, N16, N17; blocks once, then reminds), placed after the
         lang_check.py Stop entry; run through adapters/claude/hook_json.py (below)
@@ -300,6 +302,9 @@ CLD_HOOKS = {  # cld 4.0.0: name -> (event, what marks the entry as ours in its 
     "sessions_load": ("SessionStart", 'doctor.py" --rules-load-record'),
 }
 STATUS_MARK = 'usage_line.py" record'
+CLD_KEYS = {"stop_gate": "stop_gate_hook", "danger_guard": "danger_guard", "usage_line": "usage_line_hook",
+            "pause_hook": "pause_hook", "rules_load": "rules_load_hook", "round_guard": "round_guard",
+            "director_no_edit": "director_no_edit"}  # KI-287: the config key of each; false takes the entry out
 
 
 def cld_entry(script, args, matcher=None, event=None):
@@ -356,22 +361,39 @@ def director_marked(data):
     return (data.get("env") or {}).get(ROLE_ENV) == "director"
 
 
-def cld_missing(data, want, status, director):
-    """cld 4.0.0: what is not as wanted; an entry of ours that is not wanted shows "(not wanted)"."""
+def our_status(data):
+    current = data.get("statusLine")
+    return isinstance(current, dict) and STATUS_MARK in str(current.get("command", ""))
+
+
+def cld_kept(data, want, status, director, remove):
+    """5.0.2 (KI-287): the entries of ours this run neither asks for nor takes out, by their names."""
+    kept = [name for name, (event, mark) in CLD_HOOKS.items()
+            if name not in want and name not in remove and script_entries(data, event, mark)]
+    if not status and "usage_line" not in remove and our_status(data):
+        kept.append("statusLine")
+    if not director and director_marked(data) and "director_no_edit" not in remove:
+        kept.append("director-no-edit")
+    return kept
+
+
+def cld_missing(data, want, status, director, remove=()):
+    """cld 4.0.0: what is not as wanted; an entry of ours that is to be taken out (remove, KI-287) shows
+    "(not wanted)"."""
     miss = []
     for name, (event, mark) in CLD_HOOKS.items():
         have = script_entries(data, event, mark)
         if name in want and have != [want[name]]:
             miss.append(f"hooks.{event} {name}")
-        elif name not in want and have:
+        elif name not in want and name in remove and have:
             miss.append(f"hooks.{event} {name} (not wanted)")
     if "stop_gate" in want and not stop_order_ok(data):
         miss.append("hooks.Stop order (lang_check before stop_gate)")
     current = data.get("statusLine")
-    ours = isinstance(current, dict) and STATUS_MARK in str(current.get("command", ""))
+    ours = our_status(data)
     if status and current != status:
         miss.append("statusLine" if current is None or ours else "statusLine (another command is set; not replaced)")
-    elif not status and ours:
+    elif not status and ours and "usage_line" in remove:
         miss.append("statusLine (not wanted)")
     deny = (data.get("permissions") or {}).get("deny") if isinstance(data.get("permissions"), dict) else None
     deny = deny if isinstance(deny, list) else []
@@ -381,7 +403,7 @@ def cld_missing(data, want, status, director):
         if any(p in deny for p in OLD_DIRECTOR_DENY):
             miss.append("permissions.deny " + "/".join(OLD_DIRECTOR_DENY) + " (old first fence; it also blocks the "
                         "Director's own state files, taken out)")
-    elif director_marked(data):
+    elif director_marked(data) and "director_no_edit" in remove:
         miss.append("director-no-edit (not wanted)")
     return miss
 
@@ -488,12 +510,12 @@ def apply_user_snippet(want, status, target, stamp):
                   f"entries={','.join(want) or 'none'}{kept_status}")
 
 
-def cld_install(data, want, status, director, miss):
-    """Write the cld 4.0.0 entries as wanted and take out the ones of ours that are not wanted."""
+def cld_install(data, want, status, director, miss, remove=()):
+    """Write the cld 4.0.0 entries as wanted and take out the ones of ours named in remove (KI-287: only those)."""
     for name, (event, mark) in CLD_HOOKS.items():
         if name in want and f"hooks.{event} {name}" in miss:
             install_script(data, event, want[name], mark)
-        elif name not in want:
+        elif name not in want and name in remove:
             remove_script(data, event, mark)
     if not stop_order_ok(data):
         entries = data["hooks"]["Stop"]
@@ -502,14 +524,14 @@ def cld_install(data, want, status, director, miss):
         last = max(i for i, e in enumerate(rest) if has_cmd(e, "lang_check.py"))
         data["hooks"]["Stop"] = rest[:last + 1] + gate + rest[last + 1:]
     current = data.get("statusLine")
-    ours = isinstance(current, dict) and STATUS_MARK in str(current.get("command", ""))
+    ours = our_status(data)
     if status and (current is None or ours):
         data["statusLine"] = status
-    elif not status and ours:
+    elif not status and ours and "usage_line" in remove:
         del data["statusLine"]
     if director:
         data.setdefault("env", {})[ROLE_ENV] = "director"
-    elif director_marked(data):
+    elif director_marked(data) and "director_no_edit" in remove:
         del data["env"][ROLE_ENV]
         if not data["env"]:
             del data["env"]
@@ -1276,6 +1298,23 @@ def cld_options(a, cfg, cfg_path, repo, director_wt):
         opts["round_guard"] = [] if guard is True else list(guard)
     else:
         opts["round_guard"] = None
+    # KI-287: an entry is taken out only when asked: the config key says false and no flag asks for it, or
+    # --remove-cld-hooks names it
+    wanted = {"stop_gate": opts["stop_gate"], "danger_guard": opts["danger_guard"], "usage_line": opts["usage_line"],
+              "pause_hook": bool(pause), "rules_load": rules is not None, "round_guard": opts["round_guard"] is not None,
+              "director_no_edit": opts["director_no_edit"]}
+    remove = {name for name, on in wanted.items() if not on and cfg.get(CLD_KEYS[name]) is False}
+    named = [w.strip().replace("-", "_") for w in (a.remove_cld_hooks or "").split(",") if w.strip()]
+    if a.remove_cld_hooks is not None and (not named or set(named) - set(wanted) - {"all"}):
+        sys.exit(f"--remove-cld-hooks takes {', '.join(wanted)} or all")
+    both = [name for name in named if wanted.get(name)]
+    if both:
+        sys.exit(f"--remove-cld-hooks {', '.join(both)}: a flag or the config asks for it too "
+                 f"({', '.join(CLD_KEYS[n] for n in both)}); to take it out, drop the flag and set the key to false")
+    remove |= {name for name, on in wanted.items() if not on} if "all" in named else set(named)
+    if "rules_load" in remove:
+        remove.add("sessions_load")
+    opts["remove"] = remove
     need_cfg = [f for f, on in (("--stop-gate", opts["stop_gate"]), ("--usage-line", opts["usage_line"]),
                                 ("--round-guard", opts["round_guard"] is not None)) if on]
     if need_cfg and not cfg_path:
@@ -1380,6 +1419,9 @@ def main():
                     "env DW_SESSION_ROLE=director and the --danger-guard entry, and --apply adds **/DIRECTOR/** to "
                     "the config's runtime.roles.director_may_write (no permissions.deny); needs --config and "
                     "--director-worktree or --only-this (config: director_no_edit)")
+    ap.add_argument("--remove-cld-hooks", metavar="NAMES", help="5.0.2 (KI-287): comma list of the cld entries to take "
+                    "out (stop_gate, danger_guard, usage_line, pause_hook, rules_load, round_guard, director_no_edit) or "
+                    "all; without it an installed entry stays")
     ap.add_argument("--user-snippet", action="store_true", help="cld 4.0.0: print the entries of the cld flags for the "
                     "user settings file; writes nothing; with --apply (cld.4, after the user agreed in the chat) "
                     "merges them into it, backup first")
@@ -1610,8 +1652,15 @@ def main():
         ours = rule_permissions(rules) if rules else None
         miss = wanted_missing(data, window, plugins_off, hooks, want, perms, wt_audit, runtime, ours, extra)
         cld_dir = bool(cld["director_no_edit"] and cld["director"] and wt.resolve() == cld["director"])
-        cld_want, cld_status = cld_wants(cld, bool(cld["director"] and wt.resolve() == cld["director"]))
-        miss += cld_missing(data, cld_want, cld_status, cld_dir)
+        at_director = bool(cld["director"] and wt.resolve() == cld["director"])
+        cld_want, cld_status = cld_wants(cld, at_director)
+        # the pause hook stops workers, never the Director: it does not stay on the Director's worktree
+        remove = cld["remove"] | ({"pause_hook"} if at_director else set())
+        miss += cld_missing(data, cld_want, cld_status, cld_dir, remove)
+        kept = cld_kept(data, cld_want, cld_status, cld_dir, remove)
+        if kept:
+            print(f"  KEPT      {wt} ({', '.join(kept)}: installed before, not named in this run, left as they are; "
+                  "--remove-cld-hooks NAME takes one out)")
         if cld_dir and glob_miss:
             miss.append(f"config runtime.roles.director_may_write {DIRECTOR_MAY_WRITE}")
         cld_test = cld_works(cld_want, cld_status, cld_dir) if cld_want or cld_status else None
@@ -1644,13 +1693,13 @@ def main():
                 install_script(data, event, entry, script)
         if perms and any(m.startswith("permissions.") for m in miss):
             install_permissions(data, perms, ours)
-        cld_install(data, cld_want, cld_status, cld_dir, miss)
+        cld_install(data, cld_want, cld_status, cld_dir, miss, remove)
         path.parent.mkdir(exist_ok=True)
         # 3.0.0 G1: fsync, unique temp name, temp removed on failure; 5.0.0 KI-205: the quoting the hook shell reads
         load_tool("_common").write_json_atomic(path, shell_settings(data))
         reread = plain_settings(json.loads(path.read_text(encoding="utf-8")))
         again = wanted_missing(reread, window, plugins_off, hooks, want, perms, wt_audit, runtime, ours, extra)
-        again += [m for m in cld_missing(reread, cld_want, cld_status, cld_dir) if "another command" not in m]
+        again += [m for m in cld_missing(reread, cld_want, cld_status, cld_dir, remove) if "another command" not in m]
         if again:
             print(f"FAIL        {wt} (still missing: {', '.join(again)})")
             problems += 1

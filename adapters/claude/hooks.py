@@ -18,8 +18,8 @@
      `run: ... hooks.py check --guard-row --repo REPO --tools DIRECTOR/tools [--beginner]`, so `guard_check.py all`
      runs this check (fixed does not run GUARDS.md rows). With --beginner, or --danger-guard after `--`, apply writes
      danger_guard: true into the director_work.json setup_project_settings.py reads (find_config), so its report mode
-     sees the B7 entry as wanted; with no director_work.json it says so (NO_CONFIG: report mode shows that entry as
-     "(not wanted)", a known limit). An old DIRECTOR/adapters/claude/guard_check.py / guard_check.json is no longer
+     sees the B7 entry as wanted; with no director_work.json it says so (NO_CONFIG: the entry stays, 5.0.2 KI-287,
+     but nothing asks for it by name). An old DIRECTOR/adapters/claude/guard_check.py / guard_check.json is no longer
      used: apply names it (UNUSED) and leaves it;
   2. with options after `--`: runs DIRECTOR/tools/setup_project_settings.py --repo REPO --apply <options> first
      (hook_guard, audit log, inject_scan, resume_inject... exactly as the base documents them, e.g. --runtime-guard);
@@ -40,9 +40,13 @@
        --director: the user approves the brief by typing 「核准規格」 in the chat (no terminal, no `!`);
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
      `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,
-     a plain git command), and it runs this apply with the same --tools / --brief / --beginner / `--` options for that
-     one new worktree, so a worktree opened later gets the hooks too. It never fails the checkout. A post-checkout
-     hook of the project's own, or core.hooksPath set, is left alone (WARN: run apply after opening a worktree);
+     a plain git command), and it gives that one new worktree the hooks the main folder has NOW (5.0.2 KI-309: copied
+     from its settings.local.json with the deny / ask rules and our statusLine, never its allow rules or env; before,
+     it installed again with the options of the first apply, so a gate taken out came back and later hooks were
+     missing). It writes nothing but that worktree's settings.local.json: no GUARDS.md row, no copies. It never fails
+     the checkout. apply prints where it is; `apply --no-worktree-hook` switches it off (the file then says off, check
+     takes that as wanted, later applies keep it) and `apply --worktree-hook` back on. A post-checkout hook of the
+     project's own, or core.hooksPath set, is left alone (WARN: run apply after opening a worktree);
   5. runs check.
 check, per worktree: the spec gate entry is the one this copy writes (5.0.0, cld review P2-7: run by another Python
 that still exists counts as the same, setup_project_settings.same_command, KI-105) and answers as it must (a Read
@@ -121,6 +125,7 @@ GUARD_MARK = b"# dw-cld-guard-check"
 REL = pathlib.Path(".claude") / "settings.local.json"
 PY = pathlib.Path(sys.executable).as_posix()
 WT_MARK, WT_ARGS = "# dw-cld-worktree-hooks", "# dw-cld-args: "
+WT_OFF = "switched off by apply --no-worktree-hook"
 
 
 class CannotRun(Exception):
@@ -226,8 +231,8 @@ def want_danger_config(setup, common, repo, passthrough):
     explicit = passthrough[passthrough.index("--config") + 1] if "--config" in passthrough[:-1] else None
     path = setup.find_config(pathlib.Path(repo), explicit)
     if path is None or not pathlib.Path(path).is_file():
-        return ["NO_CONFIG   no director_work.json: setup_project_settings.py report mode (and the base guard_check "
-                "settings item) shows hooks.PreToolUse danger_guard as (not wanted); add one with danger_guard: true"]
+        return ["NO_CONFIG   no director_work.json: the danger_guard entry is installed and stays (later runs show it on "
+                "a KEPT line); a director_work.json with danger_guard: true makes later runs check it too"]
     try:
         data = json.loads(pathlib.Path(path).read_text(encoding="utf-8-sig"))
     except ValueError as error:
@@ -562,7 +567,7 @@ def worktree_hook_text(args):
         "#!/bin/sh",
         f"{WT_MARK}: written by adapters/claude/hooks.py apply (5.0.0, KI-203, cld review P2-9).",
         "# git runs it after `git worktree add` (the old HEAD is all zeros): the new worktree gets the Claude Code hooks",
-        "# the others have. It never fails the checkout. To stop it, delete this file (hooks.py check then says so).",
+        "# the main folder has now. It never fails the checkout. To stop it: hooks.py apply --no-worktree-hook",
         WT_ARGS + json.dumps(args, ensure_ascii=False, sort_keys=True),
         'case "$1" in *[!0]*) exit 0 ;; esac',
         '[ "$3" = 1 ] || exit 0',
@@ -570,6 +575,68 @@ def worktree_hook_text(args):
         "out=$(" + " ".join(q(str(w)) for w in line) + " 2>&1)",
         'printf \'DW cld hooks for the new worktree %s: %s\\n\' "$(pwd)" "$(printf \'%s\\n\' "$out" | tail -n 1)" >&2',
         "exit 0", ""])
+
+
+def new_worktree(found, setup, common, adapter, director):
+    """--new-worktree (run by the post-checkout hook): the new worktree gets the hooks the main folder has now
+    (KI-309). Returns the exit code; writes only this worktree's settings.local.json."""
+    def local(wt):
+        try:
+            data = json.loads((wt / REL).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def done(word, text):
+        print(f"CLAUDE_HOOKS: {word} new worktree: {text}")
+        return 0 if word == "PASS" else 1
+
+    root = pathlib.Path(found.root)
+    others = [pathlib.Path(w) for w in setup.worktrees(root) if w.is_dir() and w.resolve() != root.resolve()]
+    have = [(w, d) for w, d in ((w, local(w)) for w in others) if d is not None]  # git lists the main folder first
+    if not have:
+        return done("PASS", "no other worktree has settings.local.json, so nothing to copy")
+    src, theirs = have[0]
+    hooks = {event: list(entries) for event, entries in (theirs.get("hooks") or {}).items() if isinstance(entries, list)}
+    role, pause = getattr(setup, "ROLE_ENV", None), getattr(setup, "CLD_HOOKS", {}).get("pause_hook")
+    if pause and role in (theirs.get("env") or {}):
+        # the Director's folder has no pause hook (it stops workers only): a worker's worktree has it
+        more = next((e for e in (setup.script_entries(d, *pause) for _, d in have[1:]) if e), [])
+        hooks.setdefault(pause[0], []).extend(more)
+    if setup.git(["check-ignore", "-q", REL.as_posix()], root).returncode != 0:
+        return done("FAIL", f"{root} does not ignore {REL.as_posix()}, left untouched (bootstrap_repo.py --repo "
+                    "<this worktree> ignores it)")
+    path = root / REL
+    mine = local(root) if path.exists() else {}
+    if mine is None:
+        return done("FAIL", f"{path} is not readable JSON, left untouched")
+    count = 0
+    for event, entries in hooks.items():
+        there = (mine.get("hooks") or {}).get(event) or []
+        new = [e for e in entries if e not in there]
+        if new:
+            mine.setdefault("hooks", {})[event] = there + new
+        count += len(entries)
+    for kind in ("deny", "ask"):  # the allow list is what the user granted elsewhere: not widened here
+        rules = [r for r in (theirs.get("permissions") or {}).get(kind) or []
+                 if r not in ((mine.get("permissions") or {}).get(kind) or [])]
+        if rules:
+            mine.setdefault("permissions", {}).setdefault(kind, []).extend(rules)
+    line = theirs.get("statusLine")
+    if "statusLine" not in mine and isinstance(line, dict) and getattr(setup, "STATUS_MARK", "\x00") in str(
+            line.get("command")):
+        mine["statusLine"] = line
+    if mine and mine != (local(root) if path.exists() else {}):
+        path.parent.mkdir(exist_ok=True)
+        common.write_json_atomic(path, mine)
+    plain = setup.plain_settings(mine)
+    gate, off = installed(plain, "PreToolUse", is_gate, None), gate_off(adapter)
+    if gate:
+        ok, detail = gate_works(gate, root, director, off is not None)
+        if not ok:
+            return done("FAIL", f"the spec gate copied from {src} answers wrong here ({detail})")
+    return done("PASS", f"{count} hook entries as in {src}" + ("" if gate else " (no spec gate there, so none here)")
+                + (", spec gate switched off by the user" if gate and off else ""))
 
 
 def worktree_hook(found, setup, common, adapter, tools, a, passthrough, write):
@@ -583,6 +650,15 @@ def worktree_hook(found, setup, common, adapter, tools, a, passthrough, write):
     if text is not None and WT_MARK not in text:
         return [], [f"WARN        worktree hook: {path.as_posix()} is the project's own post-checkout (kept): after "
                     "opening a worktree run hooks.py apply again (cld review P2-9)"], []
+    asked = getattr(a, "worktree_hook", None) if write else None
+    if asked is False or asked is None and text is not None and WT_OFF in text:  # KI-309: the project's own choice
+        body = f"#!/bin/sh\n{WT_MARK}: {WT_OFF} (hooks.py apply --worktree-hook switches it on again)\nexit 0\n"
+        if write and text != body:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            common.write_bytes_atomic(path, body.encode("utf-8"))
+            os.chmod(path, 0o755)
+        return [], [], [f"WT_HOOK_OFF {path.as_posix()}: a new worktree gets no hooks by itself (apply --worktree-hook "
+                        "switches this on again)"]
     old = next((json.loads(l[len(WT_ARGS):]) for l in (text or "").splitlines() if l.startswith(WT_ARGS)), None)
     want = {"hooks": (pathlib.Path(adapter) / "hooks.py").as_posix(), "tools": pathlib.Path(tools).as_posix(),
             "brief": pathlib.Path(a.brief).resolve().as_posix() if a.brief else None, "beginner": bool(a.beginner),
@@ -604,7 +680,8 @@ def worktree_hook(found, setup, common, adapter, tools, a, passthrough, write):
     path.parent.mkdir(parents=True, exist_ok=True)
     common.write_bytes_atomic(path, body.encode("utf-8"))
     os.chmod(path, 0o755)
-    return [], [], [f"WT_HOOK     {path.as_posix()} (git runs hooks.py apply for each worktree opened later)"]
+    return [], [], [f"WT_HOOK     {path.as_posix()} (a git hook: each worktree opened later "
+                    "gets the hooks the main folder has then; apply --no-worktree-hook takes it out)"]
 
 
 def hook_shell(doctor):
@@ -749,11 +826,13 @@ def main(argv=None):
     ap.add_argument("--guard-row", action="store_true", help="check, run by the DIRECTOR/GUARDS.md row (guard_check.py "
                     "all): from the deployed copy, the copies cannot be compared; that line is a NOTE, not a WARN")
     ap.add_argument("--new-worktree", action="store_true", help=argparse.SUPPRESS)  # the post-checkout hook (P2-9)
+    ap.add_argument("--worktree-hook", action=argparse.BooleanOptionalAction, default=None,
+                    help="apply: the git post-checkout hook that gives a new worktree the main folder's hooks: "
+                         "--no-worktree-hook switches it off and later applies keep it off; --worktree-hook puts it back")
     ap.add_argument("--home", help=argparse.SUPPRESS)  # tests: another user folder
     ap.add_argument("--managed", help=argparse.SUPPRESS)  # tests: another managed-settings.json
     ap.add_argument("--claude-version", help=argparse.SUPPRESS)  # tests: this version instead of `claude --version`
     a = ap.parse_args(argv)
-    a.only_this = a.only_this or a.new_worktree
     if passthrough and a.action != "apply":
         ap.error("options after -- are for apply only")
     if a.beginner and a.action == "apply" and "--danger-guard" not in passthrough:
@@ -777,10 +856,14 @@ def run(a, passthrough):
     if found is None:
         raise CannotRun(f"{a.repo} is not inside a git checkout")
     adapter = director / "adapters" / "claude"
+    if a.new_worktree:
+        return new_worktree(found, setup, common, adapter, director)
     if a.action == "apply":
         adapter, lines = deploy(tools, common)
         lines += place_guard_check(tools, adapter, common)
-        lines += place_guard_row(director, tools, found.root, a.beginner, common)
+        # KI-309: the row stays right when a worktree goes away, so it names the main folder (git lists it first)
+        main_tree = next((w for w in setup.worktrees(found.root) if w.is_dir()), found.root)
+        lines += place_guard_row(director, tools, main_tree, a.beginner, common)
         if a.beginner or "--danger-guard" in passthrough:
             lines += want_danger_config(setup, common, found.root, passthrough)
         for line in lines:
@@ -800,19 +883,16 @@ def run(a, passthrough):
     doctor = load(tools / "doctor.py", "dw_doctor") if (tools / "doctor.py").is_file() else None
     fails, warns = environment(a, doctor)
     stale, more = copies(adapter)
-    if a.new_worktree:
-        more = []  # run by the post-checkout hook from the deployed copy: nothing to compare with, as expected
-    elif a.guard_row and more:
+    if a.guard_row and more:
         for line in more:  # 5.0.0 C4S: the GUARDS.md row runs the deployed copy, as expected
             print("NOTE" + line[4:])
         more = []
     fails, warns = fails + stale, warns + more
-    if not a.new_worktree:
-        wt_fails, wt_warns, wt_lines = worktree_hook(found, setup, common, adapter, tools, a, passthrough,
-                                                     a.action == "apply")
-        fails, warns = fails + wt_fails, warns + wt_warns
-        for line in wt_lines:
-            print(line)
+    wt_fails, wt_warns, wt_lines = worktree_hook(found, setup, common, adapter, tools, a, passthrough,
+                                                 a.action == "apply")
+    fails, warns = fails + wt_fails, warns + wt_warns
+    for line in wt_lines:
+        print(line)
     missing_guard, kept = guard_check_state(tools)
     fails += missing_guard
     for line in kept:

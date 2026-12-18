@@ -1309,14 +1309,39 @@ def test_cld_wiring(tmp):
     code, out, err = setup_run(tools, home, *base, *flags, "--apply")
     check("cld wiring: a re-run is OK on both, same bytes (no hook added twice)", code == 0 and out.count("\nOK ") == 2
           and "\nSET " not in out and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out + err)
-    code, out, err = setup_run(tools, home, *base)
-    check("cld wiring: report mode without the flags lists them as (not wanted) and writes nothing", code == 1
+    # KI-287: a run without the flags is the everyday re-run (an upgrade, another opt-in); it takes nothing out
+    for word, extra in (("report", []), ("apply", ["--apply"])):
+        code, out, err = setup_run(tools, home, *base, *extra)
+        check(f"ki287: {word} without the flags keeps every entry, says KEPT, no problem, same bytes", code == 0
+              and out.count("  KEPT ") == 2 and "(not wanted)" not in out
+              and all(w in out for w in ("stop_gate", "usage_line", "pause_hook", "statusLine", "director-no-edit"))
+              and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out + err)
+    gone = ["--remove-cld-hooks", "all"]
+    code, out, err = setup_run(tools, home, *base, "--stop-gate", "--remove-cld-hooks", "stop-gate", "--apply")
+    check("ki287: asking for an entry and taking it out in one run stops, nothing written", code != 0
+          and "set the key to false" in out + err and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out + err)
+    code, out, err = setup_run(tools, home, *base, "--remove-cld-hooks", "stopgate", "--apply")
+    check("ki287: an unknown name stops, nothing written", code != 0 and "--remove-cld-hooks takes" in out + err
+          and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out + err)
+    code, out, err = setup_run(tools, home, *base, "--remove-cld-hooks", "rules-load", "--apply")
+    data = settings(side)
+    check("ki287: one name takes out that one only", code == 0 and not entries_of(data, "InstructionsLoaded", "doctor.py")
+          and len(entries_of(data, "PreToolUse", "pause_ctl.py")) == 1 and len(commands(data, "Stop")) == 2, out + err)
+    setup_run(tools, home, *base, *flags, "--apply")
+    code, out, err = setup_run(tools, home, *base, "--director-worktree", side, "--apply")
+    check("ki287: the pause hook does not stay on the Director's worktree (it would stop the Director)", code == 0
+          and not entries_of(settings(side), "PreToolUse", "pause_ctl.py")
+          and entries_of(settings(side), "PreToolUse", 'hook_guard.py" --hook pre-tool'), out + err)
+    setup_run(tools, home, *base, *flags, "--apply")
+    check("ki287: the flags put everything back as it was", all(local_bytes(wt) == after[wt] for wt in (repo, side)))
+    code, out, err = setup_run(tools, home, *base, *gone)
+    check("cld wiring: report mode with --remove-cld-hooks lists them as (not wanted) and writes nothing", code == 1
           and "MISSING" in out and "stop_gate (not wanted)" in out and "statusLine (not wanted)" in out
           and "director-no-edit (not wanted)" in out and all(local_bytes(wt) == after[wt] for wt in (repo, side)), out)
-    code, out, err = setup_run(tools, home, *base, "--apply")
-    check("cld wiring: dropping the flags restores the earlier settings on both worktrees", code == 0
+    code, out, err = setup_run(tools, home, *base, *gone, "--apply")
+    check("cld wiring: --remove-cld-hooks all restores the earlier settings on both worktrees", code == 0
           and all(json.loads(local_bytes(wt)) == json.loads(before[wt]) for wt in (repo, side)), out + err)
-    check("cld wiring: dropping the flags restores the earlier bytes", all(local_bytes(wt) == before[wt] for wt in (repo, side)))
+    check("cld wiring: --remove-cld-hooks all restores the earlier bytes", all(local_bytes(wt) == before[wt] for wt in (repo, side)))
 
     # user level: printed only without --apply (cld.4: --user-snippet --apply writes it, see test_user_snippet_apply)
     code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--stop-gate", "--danger-guard",
@@ -1372,9 +1397,9 @@ def test_cld_wiring(tmp):
     check("cld wiring: the classic entry put back keeps the B7 entry", code == 0
           and sum("hook_guard.py" in c and "--hook pre-tool" not in c for c in pre) == 1
           and sum('hook_guard.py" --hook pre-tool' in c for c in pre) == 1, out + err + str(pre))
-    code, out, err = setup_run(c_tools, home, *args, "--apply")
+    code, out, err = setup_run(c_tools, home, *args, "--remove-cld-hooks", "danger-guard", "--apply")
     pre = commands(settings(c_repo), "PreToolUse")
-    check("cld wiring: dropping --danger-guard keeps the classic entry", code == 0
+    check("cld wiring: taking danger_guard out keeps the classic entry", code == 0
           and sum("hook_guard.py" in c for c in pre) == 1 and not any("--hook pre-tool" in c for c in pre), pre)
 
     # the documented install line: hooks.py apply -- <setup flags>
@@ -1429,13 +1454,14 @@ def test_cld_wiring(tmp):
                                    "--lang-hook", "--apply")
         check("cld mutation caught: setup Stop order", code == 1 and "hooks.Stop order" in out, out + err)
     m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-remove")
-    if mutant_file(m_tools / "setup_project_settings.py", [("        elif name not in want:\n            remove_script(",
+    if mutant_file(m_tools / "setup_project_settings.py", [("        elif name not in want and name in remove:\n            remove_script(",
                                                             "        elif False:\n            remove_script(")],
                    m_tools / "setup_project_settings.py"):
         setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--stop-gate", "--danger-guard",
                   "--apply")
-        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this", "--apply")
-        check("cld mutation caught: setup does not take dropped flags out", code == 1 and "(not wanted)" in out, out + err)
+        code, out, err = setup_run(m_tools, home, "--repo", m_repo, "--config", m_cfg, "--only-this",
+                                   "--remove-cld-hooks", "all", "--apply")
+        check("cld mutation caught: setup does not take named entries out", code == 1 and "(not wanted)" in out, out + err)
     m_repo, m_tools, m_cfg = cld_project(tmp, "cldmut-classic")
     if mutant_file(m_tools / "setup_project_settings.py", [('return "hook_guard.py" in command and B7_HOOK not in command',
                                                             'return "hook_guard.py" in command')],
@@ -1694,11 +1720,18 @@ def test_round_guard(tmp):
           done.returncode == 0 and "ROUND_GUARD: INVALID" in value.get("systemMessage", "") and "decision" not in value,
           done.stdout + done.stderr)
 
+    code, out, err = setup_run(tools, home, *base, "--apply")
+    check("ki287 round: an apply without the flag keeps it", code == 0 and "KEPT" in out and "round_guard" in out
+          and local_bytes(repo) == after, out)
+    cfg_text = cfg.read_text(encoding="utf-8")
+    cfg.write_text(json.dumps(dict(json.loads(cfg_text), round_guard=False)), encoding="utf-8")
     code, out, err = setup_run(tools, home, *base)
-    check("round: report mode without the flag lists it as (not wanted), writes nothing", code == 1
+    check("round: config round_guard: false lists it as (not wanted), writes nothing", code == 1
           and "hooks.Stop round_guard (not wanted)" in out and local_bytes(repo) == after, out)
     code, out, err = setup_run(tools, home, *base, "--apply")
-    check("round: dropping the flag restores the earlier bytes", code == 0 and local_bytes(repo) == before, out + err)
+    check("round: config round_guard: false takes it out: the earlier bytes", code == 0 and local_bytes(repo) == before,
+          out + err)
+    cfg.write_text(cfg_text, encoding="utf-8")
 
     # PATHs go to --across; the config key works without the flag
     code, out, err = setup_run(tools, home, *base, "--round-guard", "old", "new", "--apply")
@@ -1712,7 +1745,10 @@ def test_round_guard(tmp):
           and len(entries_of(settings(repo), "Stop", 'round_check.py" --hook stop')) == 1, out + err)
     cfg.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
     code, out, err = setup_run(tools, home, *base, "--apply")
-    check("round: config key gone -> the entry goes too, earlier bytes", code == 0 and local_bytes(repo) == before,
+    check("ki287 round: config key gone -> the entry stays (KEPT)", code == 0 and "KEPT" in out
+          and len(entries_of(settings(repo), "Stop", 'round_check.py" --hook stop')) == 1, out + err)
+    code, out, err = setup_run(tools, home, *base, "--remove-cld-hooks", "round-guard", "--apply")
+    check("round: --remove-cld-hooks round-guard takes it out, earlier bytes", code == 0 and local_bytes(repo) == before,
           out + err)
     code, out, err = setup_run(tools, home, "--repo", repo, "--config", cfg, "--round-guard", "--user-snippet")
     check("round: --user-snippet prints the round_check entry and writes nothing", code == 0
@@ -2086,8 +2122,8 @@ def test_ki_263_cld_guard_check_modes(tmp):
     general (`-- --runtime-guard`, no config), beginner (`--beginner`, a director_work.json: apply writes
     danger_guard: true into it, CONFIG) and general with the danger guard (`-- --runtime-guard --danger-guard`, a
     config: danger_guard: true written). The setup report line `USER_LEVEL not installed` (no colon) is the word the
-    base settings item skips (a `USER_LEVEL:` line was a problem line). Known limit, counterexample: --beginner with
-    no director_work.json prints NO_CONFIG and settings shows danger_guard (not wanted)."""
+    base settings item skips (a `USER_LEVEL:` line was a problem line). --beginner with no director_work.json prints
+    NO_CONFIG; the entry stays and settings is OK (KI-287)."""
     home, managed = tmp / "gm-home", tmp / "gm-managed.json"
     (home / ".claude").mkdir(parents=True)
     base = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
@@ -2116,9 +2152,8 @@ def test_ki_263_cld_guard_check_modes(tmp):
         code, out, err = run([tools / "guard_check.py", "all", "--director", director, "--repo", repo])
         lines = item_lines(out)
         if name == "nocfg":
-            check("ki263 nocfg (known limit): NO_CONFIG; settings names danger_guard (not wanted)",
-                  any(l.startswith("MISSING settings") and "danger_guard (not wanted)" in l for l in lines),
-                  out[-800:])
+            check("ki287 nocfg: the danger guard stays and is no problem in guard_check settings",
+                  any(l.startswith("OK      settings") for l in lines) and "(not wanted)" not in out, out[-800:])
             continue
         check(f"ki263 {name}: guard_check --director: settings OK (settings_replaced)",
               any(l.startswith("OK      settings") and "settings_replaced" in l for l in lines), out[-900:])
@@ -2415,6 +2450,126 @@ def test_ki_285_no_transcript_degrades(tmp):
         if path:
             check(f"ki285 mutant killed: {label}", module(path, f"mutant_ki285_{n}").hook_wrote(gate_mod, data(), record),
                   data())
+
+
+def test_ki_311_read_only_filters_run(tmp):
+    """5.0.2 KI-311: before the brief passes, Get-ChildItem | Where-Object { $_.Length -gt 5 } was blocked: the filter
+    looked like a command named $_.Length, and Where-Object, Select-Object, Sort-Object, Format-Table were not on the
+    read-only list. Expected: filters that only read run; a block that holds a command or a method call waits."""
+    repo, hook, _ = prelock_gate(tmp, "ki311")
+
+    def gate(tool, command):
+        return run(hook, json.dumps({"tool_name": tool, "tool_input": {"command": command}, "cwd": str(repo)}))
+
+    for tool, command, want in (
+            ("PowerShell", "Get-ChildItem | Where-Object { $_.Length -gt 5 } | Select-Object Name", 0),
+            ("PowerShell", "gci -Recurse | ? { $_.Name -like '*.py' -and !$_.PSIsContainer } | sort Length | ft Name", 0),
+            ("PowerShell", "gci | where Length -gt 5 | fl *", 0),
+            ("PowerShell", "gci | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-1) }", 0),
+            ("PowerShell", "gci | Select-Object Name,@{n='MB';e={[math]::Round($_.Length/1MB, 2)}} | Sort-Object MB", 0),
+            ("PowerShell", "gci | ForEach-Object { $_.FullName }", 0),
+            ("PowerShell", "gc a.txt | Where-Object { $_ -match '^x{2}; y' }", 0),
+            ("Bash", "powershell -NoProfile -Command 'gci | ? { $_.Length -gt 5 }'", 0),
+            ("Bash", "sort -k2 a.txt | cut -d, -f1 | nl", 0),
+            ("Bash", "stat app.py && diff app.py app.py", 0),
+            ("PowerShell", "gci | Where-Object { Remove-Item $_ }", 2),
+            ("PowerShell", "gci | Where-Object { $_.Delete() }", 2),
+            ("PowerShell", "gci | Where-Object { $_.Length -gt 5; rm x }", 2),
+            ("PowerShell", "gci | ForEach-Object { $_.Delete() }", 2),
+            ("PowerShell", "gci | ForEach-Object Delete", 2),
+            ("PowerShell", "gci | % { Set-Content b.py $_.Name }", 2),
+            ("PowerShell", "gci | ? { $_.Length = 5 }", 2),
+            ("PowerShell", "gci | ? { $_.Length -gt 5 } | Set-Content b.py", 2),
+            ("PowerShell", "gci | ? { $_.Length -gt 5 } > b.txt", 2),
+            ("PowerShell", "gci | Select-Object @{n='x';e={Remove-Item app.py}}", 2),
+            ("PowerShell", "echo a # '\necho '{'; Remove-Item app.py; echo '}'", 2),
+            ("PowerShell", "echo `'{ '; Remove-Item app.py; ' }", 2),
+            ("Bash", "sort -uo app.py app.py", 2), ("Bash", "sort app.py /O b.py", 2), ("Bash", "file -C", 2)):
+        code, _, err = gate(tool, command)
+        check(f"ki311: {'runs' if want == 0 else 'waits'}: {command!r}", code == want and "Traceback" not in err,
+              f"{code} {err[:200]}")
+
+
+def test_ki_310_the_users_own_yes_approves(tmp):
+    """5.0.2 KI-310: a user who answered the finished card with 「對，就是這樣，開始做」 was still asked for the fixed
+    line 「核准規格」. Expected: the words quoted on the card approve it when the user typed them in this session after
+    the card was written. Words of Claude, another session, an earlier card, a no, a question, or a host that keeps no
+    origin approve nothing, and the block still names the fixed line."""
+    repo, hook, _ = prelock_gate(tmp, "ki310")
+    brief = repo / "DIRECTOR" / "BRIEF.md"
+    folder = repo / "DIRECTOR" / "brief-history"
+    projects = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "D--ki310"
+    draft = SPEC_OK.replace("狀態：LOCKED", "狀態：DRAFT").replace("「對，就是這樣，開始做」", "")
+    clock = [datetime.datetime.now(datetime.timezone.utc)]
+
+    def line(role, content, **more):
+        clock[0] += datetime.timedelta(seconds=1)
+        when = clock[0].isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return dict({"type": role, "uuid": os.urandom(8).hex(), "timestamp": when,
+                     "message": {"role": role, "content": content}}, **more)
+
+    def human(words, **more):
+        return line("user", words, **dict({"origin": {"kind": "human"}}, **more))
+
+    def wrote(text):
+        return line("assistant", [{"type": "tool_use", "id": "t" + os.urandom(4).hex(), "name": "Write",
+                                   "input": {"file_path": str(brief), "content": text}}])
+
+    def gate(entries, card=SPEC_OK, where=projects, send=True):
+        brief.write_bytes(card.encode("utf-8"))
+        where.mkdir(parents=True, exist_ok=True)
+        path = where / f"s-{os.urandom(6).hex()}.jsonl"
+        path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+        body = {"tool_name": "Write", "tool_input": {"file_path": str(repo / "src" / "a.py")}, "cwd": str(repo),
+                "session_id": path.stem}
+        return run(hook, json.dumps(dict(body, transcript_path=str(path)) if send else body)), path
+
+    def records():
+        return sorted(folder.glob("*.approval.json")) if folder.is_dir() else []
+
+    yes = "對，就是這樣，開始做"
+    for label, entries, word in (
+            ("only Claude said it", [wrote(draft), line("assistant", yes), wrote(SPEC_OK)], "SELF_APPROVAL"),
+            ("said before the spec was written", [human(yes), wrote(draft), human("先看看"), wrote(SPEC_OK)],
+             "STALE_WORDS"),
+            ("a no", [wrote(draft), human("不要" + yes), wrote(SPEC_OK)], "NEGATED_WORDS"),
+            ("a question", [wrote(draft), human(yes + "嗎？"), wrote(SPEC_OK)], "NEGATED_WORDS"),
+            ("another session said it", [wrote(draft), human(yes, origin={"kind": "peer"}), wrote(SPEC_OK)],
+             "NO_USER_WORDS"),
+            ("a host without origin", [wrote(draft), line("user", yes), wrote(SPEC_OK)], "NO_USER_WORDS"),
+            ("nobody said it", [wrote(draft), human("先看看"), wrote(SPEC_OK)], "NO_USER_WORDS")):
+        (code, _, err), _ = gate(entries)
+        check(f"ki310: {label}: still waits and says why", code == 2 and word in err and "核准規格" in err
+              and "Traceback" not in err and not records(), f"{code} {err[-400:]}")
+    good = [wrote(draft), human("好，" + yes), wrote(SPEC_OK)]
+    for label, more in (("outside projects", {"where": tmp / "ki310_out"}), ("not sent", {"send": False})):
+        (code, _, err), _ = gate(good, **more)
+        check(f"ki310: a transcript {label} approves nothing", code == 2 and "NO_CHAT_APPROVAL" in err
+              and not records(), f"{code} {err[-300:]}")
+    short = SPEC_OK.replace(yes, "好")
+    (code, _, err), _ = gate([wrote(draft), human("這個顏色好奇怪"), wrote(short)], short)
+    check("ki310: a short word inside a sentence is no yes", code == 2 and not records(), f"{code} {err[-300:]}")
+
+    (code, out, err), path = gate(good)
+    check("ki310: the user's own yes after the card approves it", code == 0 and "CARD_WORDS" in out + err
+          and yes in out + err, f"{code} {out[-300:]} {err[-300:]}")
+    kept = [r for r in records() if json.loads(r.read_text(encoding="utf-8")).get("via") == "card-words"]
+    data = json.loads(kept[0].read_text(encoding="utf-8")) if kept else {}
+    check("ki310: the record keeps the words, the line and the transcript", data.get("prompt") == yes
+          and data.get("entry_uuid") == good[1]["uuid"] and data.get("transcript_path") == str(path)
+          and data.get("verified") is True, data)
+    path.rename(path.with_suffix(".gone"))
+    (code, out, err), _ = gate([])
+    check("ki310: later calls run without asking again", code == 0 and "CARD_WORDS" not in out + err,
+          f"{code} {err[-300:]}")
+    card2 = SPEC_OK.replace("版次：1", "版次：2").replace("名字一欄", "名字和電話兩欄").replace("10:00", "11:00")
+    (code, _, err), _ = gate([*good, wrote(card2)], card2)
+    check("ki310: a changed spec needs a new yes", code == 2 and "STALE_WORDS" in err, f"{code} {err[-400:]}")
+    clock[0] = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=5)
+    short2 = card2.replace(yes, "好")
+    (code, out, err), _ = gate([wrote(short2.replace("LOCKED", "DRAFT")), human("好！"), wrote(short2)], short2)
+    check("ki310: 「好」 as the whole message approves the next version", code == 0 and "CARD_WORDS" in out + err,
+          f"{code} {out[-300:]} {err[-400:]}")
 
 
 def test_ki_286_chat_line_switches_the_gate(tmp):
@@ -3631,6 +3786,83 @@ def test_ki_203_new_worktree_hooks(tmp):
           in out and hook.read_text(encoding="utf-8") == "#!/bin/sh\necho project hook\n", out[-600:])
 
 
+def test_ki_309_new_worktree_copies_main(tmp):
+    """5.0.2 KI-309 (a project on 5.0.1): opening a scratch worktree ran apply again with the options of the first
+    install: the spec gate came back though the main folder had none, hooks added later were missing, and the row in
+    DIRECTOR/GUARDS.md was rewritten to the scratch folder (gone an hour later). Now the new worktree gets what the
+    main folder has at that moment, and nothing else is written."""
+    repo, tools, hooks = cld_hooks_project(tmp, "ki309")
+    guards = repo / "DIRECTOR" / "GUARDS.md"
+    base = ["--repo", repo, "--tools", tools]
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    local = repo / ".claude" / "settings.local.json"
+
+    def later(name):
+        new = tmp / "ki309-wt" / name
+        done = git(repo, "worktree", "add", "-q", "-b", name, str(new))
+        said = [l for l in done.stderr.splitlines() if "CLAUDE_HOOKS" in l]
+        return new, done.returncode, (said or [done.stderr])[-1]
+
+    # what the main folder got after the install: an entry of the project's own, an allow rule, an env value
+    data = settings(repo)
+    own = {"matcher": "", "hooks": [{"type": "command", "command": "echo own-stop-hook"}]}
+    data.setdefault("hooks", {}).setdefault("Stop", []).append(own)
+    data.setdefault("permissions", {}).setdefault("allow", []).append("Bash(only-here:*)")
+    data["permissions"].setdefault("deny", []).append("Read(./only-deny/**)")
+    data.setdefault("env", {})["DW_TEST_VALUE"] = "1"
+    local.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    row = guards.read_bytes()
+    new, code, said = later("one")
+    got = settings(new)
+    check("ki309: the new worktree has exactly the main folder's hooks (the one added later too)", code == 0
+          and "PASS" in said and got.get("hooks") == settings(repo).get("hooks"), said)
+    check("ki309: deny rules come along; allow rules and env do not", "Read(./only-deny/**)" in got["permissions"]["deny"]
+          and not got["permissions"].get("allow") and "env" not in got, json.dumps(got)[:600])
+    check("ki309: GUARDS.md is not touched", guards.read_bytes() == row)
+    code, out, _ = run(hooks + ["check", *base])
+    check("ki309: check PASS on both", code == 0 and "PASS worktrees=2" in out, out[-700:])
+    code, out, _ = run(hooks + ["apply", "--repo", new, "--tools", tools, "--only-this"])
+    check("ki309: an apply run from another worktree keeps the GUARDS.md row on the main folder", code == 0
+          and guards.read_bytes() == row, out[-500:])
+
+    # the spec gate taken out of the main folder: it does not come back
+    data = settings(repo)
+    data["hooks"]["PreToolUse"] = [e for e in data["hooks"]["PreToolUse"]
+                                   if "spec_gate_hook.py" not in json.dumps(e)]
+    local.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    new, code, said = later("two")
+    check("ki309: no spec gate in the main folder -> none in the new worktree, and it says so", code == 0
+          and "no spec gate there" in said and "spec_gate_hook.py" not in local_bytes(new).decode("utf-8"), said)
+
+    # the Director's folder has no pause hook; a worker's worktree does, so a new one gets it
+    data["env"]["DW_SESSION_ROLE"] = "director"
+    local.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    worker = settings(new)
+    worker["hooks"]["PreToolUse"].append({"matcher": "*", "hooks": [{"type": "command", "onFailure": "block",
+                                          "command": 'py "x/pause_ctl.py" hook pre-tool --flag "p"'}]})
+    (new / ".claude" / "settings.local.json").write_text(json.dumps(worker), encoding="utf-8")
+    third, code, said = later("three")
+    check("ki309: the pause hook comes from a worker's worktree when the main folder is the Director's", code == 0
+          and len(entries_of(settings(third), "PreToolUse", "pause_ctl.py")) == 1 and "env" not in settings(third), said)
+
+    # switched off on purpose: not red, stays off over the next apply, and can come back
+    run(hooks + ["apply", *base])
+    code, out, _ = run(hooks + ["apply", *base, "--no-worktree-hook"])
+    check("ki309: --no-worktree-hook switches it off and says how to switch it on", code == 0 and "WT_HOOK_OFF" in out
+          and "--worktree-hook" in out, out[-600:])
+    for action in ("check", "apply"):
+        code, out, _ = run(hooks + [action, *base])
+        check(f"ki309: {action} takes off as wanted (PASS) and keeps it", code == 0 and "WT_HOOK_OFF" in out
+              and "switched off" in hook.read_text(encoding="utf-8"), out[-500:])
+    new, code, said = later("four")
+    check("ki309: off -> a new worktree gets nothing", code == 0 and not (new / ".claude" / "settings.local.json").exists(),
+          said)
+    git(repo, "worktree", "remove", "--force", str(new))  # it has no hooks at all, so an apply would name it
+    code, out, _ = run(hooks + ["apply", *base, "--worktree-hook"])
+    check("ki309: apply names the git hook and how to take it out", code == 0 and "WT_HOOK " in out
+          and "--no-worktree-hook" in out and "--new-worktree" in hook.read_text(encoding="utf-8"), out[-600:])
+
+
 def test_ki_204_live_shell_probe(tmp):
     """5.0.0 cld review `--live` (KI-204): check tested each hook by its words (shlex) with a swapped
     brief, never the installed string through the shell Claude Code uses, so a hook that only breaks in that shell
@@ -3814,9 +4046,10 @@ def all_groups():
                      test_ki_100_cld_stamp_any_fraction, test_ki_062_cld_git_sealed,
                      test_ki_200_other_repo_write, test_ki_201_other_python,
                      test_ki_202_unreadable_post_hook,
-                     test_ki_203_new_worktree_hooks, test_ki_204_live_shell_probe,
+                     test_ki_203_new_worktree_hooks, test_ki_309_new_worktree_copies_main, test_ki_204_live_shell_probe,
                      test_ki_020_stash_reflog, test_ki_205_quoted_paths, test_ki_264_cld_selftest_only,
                      test_ki_284_transcripts_behind_a_junction, test_ki_285_no_transcript_degrades,
+                     test_ki_311_read_only_filters_run, test_ki_310_the_users_own_yes_approves,
                      test_ki_286_chat_line_switches_the_gate,
                      test_identity) + ((test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE")
                                      else ())

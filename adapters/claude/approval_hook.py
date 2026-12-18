@@ -36,6 +36,11 @@ Only the user's own words count. The flow has two halves, so that nothing Claude
      session, whose id is the transcript's file name. The gate prints `CHAT_APPROVAL: DEGRADED reason=no_transcript`.
      A transcript that can be read and holds no such line is evidence against the record, and one outside projects/
      is not Claude Code's: both stay refused.
+5.0.2 KI-310: the fixed line is a shortcut, not a duty. With no record, the gate takes the words the card quotes as the
+user's yes (使用者確認原話) when the base spec_gate.chat_evidence finds them in a line the user typed in this session
+(origin human; or the option the user picked) after the spec part of the card was last written, and the user's last
+mention is not a no or a question (card_words). The record keeps via "card-words" and the line's uuid. No transcript,
+a host without origin, words from Claude, another session or a scheduled task: the gate asks for 「核准規格」 as before.
 5.0.2 KI-286: the user may also decide to work without the gate, with one line in the chat and nothing to run:
   關閉規格閘門 / 我要關閉規格關卡 / turn off the spec gate      and back:  開啟規格閘門 / turn on the spec gate
 This hook keeps it in <director>/adapters/claude/SPEC_GATE_SWITCH.json; the gate takes an "off" only when the same
@@ -286,9 +291,8 @@ def typed_line(record, used=()):
     transcript = record.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return None, NO_NAME
-    real = os.path.normcase(os.path.realpath(transcript))
-    roots = [os.path.normcase(root).rstrip("\\/") + os.sep for root in transcript_roots(config_dir() / "projects")]
-    if not any(real.startswith(root) for root in roots):
+    real = in_projects(transcript)
+    if real is None:
         return None, f"the transcript is not under {config_dir().as_posix()}/projects"
     if not os.path.isfile(real):
         return None, NOT_THERE
@@ -347,10 +351,95 @@ def mark_verified(common, path, record, entry, spec=None):
     write_record(common, path, record, spec)
 
 
-def settle(spec, common, brief, folder, status):
+class HumanLines:
+    """A transcript reader for spec_gate.chat_evidence: the base Claude reader without the user lines that no person
+    typed (no origin human: another session, a scheduled task, a host that writes no origin). A picked option stays."""
+    def __init__(self, base):
+        self.base, self.TOOL_MAP, self.PATH_FIELDS = base, base.TOOL_MAP, base.PATH_FIELDS
+        self.tool_calls, self.is_user = base.CLAUDE.tool_calls, base.base_is_user
+
+    def read_messages(self, source):
+        typed = set()
+        for seq, entry in enumerate(self.base.lines_of(source)):
+            origin = entry.get("origin") if isinstance(entry, dict) else None
+            if isinstance(origin, dict) and origin.get("kind") == "human":
+                typed.add(seq)
+        return [m for m in self.base.CLAUDE.read_messages(source) if m.get("role") != "user"
+                or m.get("kind") == "option_pick" or (m.get("meta") or {}).get("seq") in typed]
+
+
+def in_projects(transcript):
+    """The real path of a transcript under projects/ (KI-284: or where a project folder there links to), else None."""
+    real = os.path.normcase(os.path.realpath(transcript))
+    roots = [os.path.normcase(root).rstrip("\\/") + os.sep for root in transcript_roots(config_dir() / "projects")]
+    return real if any(real.startswith(root) for root in roots) else None
+
+
+SHORT = 4  # KI-310: fewer characters than this (好、可以) sit inside many sentences: they count only as a whole message
+
+
+def typed_at(transcript, when, words, squash):
+    """The entry the user typed at that time with these words in it, or None. Short words must be the whole message."""
+    def bare(text):
+        return re.sub(r"[\W_]+", "", squash(text))
+
+    with open(transcript, "rb") as handle:
+        for raw in handle:
+            if b'"human"' not in raw:
+                continue
+            try:
+                entry = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or entry.get("timestamp") != when:
+                continue
+            content = (entry.get("message") or {}).get("content") if isinstance(entry.get("message"), dict) else None
+            for text in texts(content) or []:
+                fits = bare(words) == bare(text) if len(bare(words)) < SHORT else squash(words) in squash(text)
+                if fits and human_line(entry, text):
+                    return entry
+    return None
+
+
+def card_words(spec, call, brief, folder, data, rev, sha):
+    """5.0.2 KI-310: (record, entry, None) when the words the card quotes are a yes the user typed in this session,
+    else (None, None, why). why None: nothing to check with (an older base, or no transcript)."""
+    transcript = call.get("transcript_path") if isinstance(call, dict) else None
+    parts = ("chat_evidence", "approved_since", "load_transcript_reader", "field", "squash", "strip_comments")
+    if not isinstance(transcript, str) or not transcript or not all(hasattr(spec, p) for p in parts):
+        return None, None, None
+    real = in_projects(transcript)
+    if real is None or not os.path.isfile(real) or not readable(real):
+        return None, None, None
+    text = data.decode("utf-8-sig", errors="replace")
+    words = spec.field(spec.strip_comments(text), "使用者確認原話") or ""
+    words = words.strip("「」『』\"“”' ")
+    if not spec.squash(words):
+        return None, None, None
+    reader = HumanLines(spec.load_transcript_reader())
+    evidence, why = spec.chat_evidence(words, real, brief, spec.approved_since(folder, rev, sha), reader)
+    if evidence is None:
+        return None, None, None if str(why).startswith("NO_TRANSCRIPT") else why
+    when = evidence.get("message_time")
+    if evidence.get("kind") == "option_pick":
+        entry = {"uuid": None, "timestamp": when}
+    else:
+        entry = typed_at(real, when, words, spec.squash)
+        if entry is None or entry.get("uuid") in used_entries(folder, record_path(folder, rev, sha).name):
+            return None, None, ("NO_USER_WORDS: 這句話已經核准過別的版次，或對不到使用者打的那一則"
+                                "（太短的話，例如「好」，要整則訊息就是它）")
+    record = dict({"kind": KIND}, **base_fields(spec, text))
+    record.update({"source": "cld-card-words", "via": "card-words", "prompt": words, "prompt_sha256": prompt_sha(words),
+                   "recorded_at": now().isoformat(timespec="seconds"), "session_id": call.get("session_id"),
+                   "transcript_path": transcript, "brief_sha256": sha, "rev": rev, "verified": False})
+    return record, entry, None
+
+
+def settle(spec, common, brief, folder, status, call=None):
     """The gate's answer once spec_gate.check gave status: (True, lines) to let the call run, (False, lines) to block.
     PASS needs a verified record of this brief (a snapshot alone, e.g. `spec_gate.py approve` run by hand, is not
-    enough); NOT_APPROVED / CHANGED with a pending record that verifies writes the snapshot here."""
+    enough); NOT_APPROVED / CHANGED with a pending record that verifies writes the snapshot here. call: the gate's hook input;
+    with no record, the user's own yes quoted on the card counts (card_words, KI-310)."""
     global PARSE_ISO
     PARSE_ISO = iso_parser(pathlib.Path(spec.__file__).parent)
     try:
@@ -360,11 +449,17 @@ def settle(spec, common, brief, folder, status):
     sha, rev = spec.brief_hash(data), spec.revision(spec.strip_comments(data.decode("utf-8-sig", errors="replace")))
     path = record_path(folder, rev, sha)
     record = read_record(path) if path.is_file() else None
+    quoted = None
     if record is None:
-        return False, [f"  - NO_CHAT_APPROVAL: {path.name} 不在；請使用者在對話裡打一句「核准規格」"]
+        record, quoted, why = card_words(spec, call, brief, folder, data, rev, sha)
+        if record is None:
+            return False, [f"  - NO_CHAT_APPROVAL: {path.name} 不在；請使用者在對話裡打一句「核准規格」"] + (
+                [f"    卡上的確認原話不算數：{why}"] if why else [])
     if record.get("verified") and record.get("brief_sha256") == sha and record.get("rev") == rev and status == "PASS":
         return True, []
-    entry, why = verify(record, path, sha, rev)
+    entry, why = quoted, None
+    if not quoted:
+        entry, why = verify(record, path, sha, rev)
     if entry is None and why in (NO_NAME, NOT_THERE, NOT_READABLE) and hook_wrote(spec, record, path):  # KI-285
         entry = {"uuid": None, "timestamp": record["recorded_at"], "dw_mode": "degraded", "dw_why": why}
     if entry is None:
@@ -378,6 +473,8 @@ def settle(spec, common, brief, folder, status):
             return False, lines
     mark_verified(common, path, record, entry, spec)
     lines = [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
+    if quoted:
+        lines.append(f"CHAT_APPROVAL: CARD_WORDS 使用者說的「{record['prompt'][:60]}」算核准（初衷卡版次 {rev}）")
     keep_in_approvals(spec, folder, brief, data, rev, sha, entry, lines)  # C4V A6 / CLD3
     if entry.get("dw_why"):
         lines.append(f"CHAT_APPROVAL: DEGRADED reason=no_transcript ({entry['dw_why']}; approved on the record this "
