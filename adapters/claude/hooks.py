@@ -33,7 +33,9 @@
        put in those entries stay;
      - R6: adds the spec gate PreToolUse entry (matcher *, onFailure block) that runs spec_gate_hook.py --brief
        DIRECTOR/BRIEF.md (--brief to change it): no product-code write, branch, worktree or worker dispatch before
-       the brief passes spec_gate. It is added in general AND beginner mode, without asking;
+       the brief passes spec_gate. It is added in general AND beginner mode, without asking. 5.0.2 KI-286: a user
+       who typed 「關閉規格閘門」 in the chat (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py) keeps
+       that choice: the entry stays but nothing waits for the brief, and every run here says R6_OFF;
      - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief /
        --director: the user approves the brief by typing 「核准規格」 in the chat (no terminal, no `!`);
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
@@ -432,21 +434,33 @@ def run_hook(command, call, cwd=None, swap=None):
     return done.returncode, done.stdout, done.stderr
 
 
-def gate_works(command, wt, director):
-    """Test the spec gate entry: (ok, detail). A missing brief (temp path) must block product code only."""
+def gate_off(adapter):
+    """The record of the user's line that switched the spec gate off (KI-286), verified by the gate, or None."""
+    try:
+        data = json.loads((pathlib.Path(adapter) / "SPEC_GATE_SWITCH.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("want") == "off" and data.get("verified") is True else None
+
+
+def gate_works(command, wt, director, off=False):
+    """Test the spec gate entry: (ok, detail). A missing brief (temp path) must block product code only; off: the user
+    switched the gate off, so nothing waits (KI-286)."""
     with tempfile.TemporaryDirectory() as tmp:
         swap = {"--brief": str(pathlib.Path(tmp) / "no-brief" / "BRIEF.md")}
         product = str(pathlib.Path(wt) / "dw-gate-test.py")
         calls = [("read", {"tool_name": "Read", "tool_input": {"file_path": product}, "cwd": str(wt)}, 0),
-                 ("write-product", {"tool_name": "Write", "tool_input": {"file_path": product}, "cwd": str(wt)}, 2),
+                 ("write-product", {"tool_name": "Write", "tool_input": {"file_path": product}, "cwd": str(wt)},
+                  0 if off else 2),
                  ("write-director", {"tool_name": "Write", "tool_input": {"file_path": str(pathlib.Path(director) /
                                      "RESUME_STATE.md")}, "cwd": str(wt)}, 0),
-                 ("branch", {"tool_name": "Bash", "tool_input": {"command": "git switch -c dw-gate-test"}, "cwd": str(wt)}, 2)]
+                 ("branch", {"tool_name": "Bash", "tool_input": {"command": "git switch -c dw-gate-test"}, "cwd": str(wt)},
+                  0 if off else 2)]
         got, ok = [], True
         for name, call, want in calls:
             code, out, _ = run_hook(command, call, wt, swap)
             got.append(f"{name}={code}")
-            ok = ok and code == want and not out.strip()
+            ok = ok and code == want and (off or not out.strip())  # a call let through may carry reminders
     return ok, " ".join(got)
 
 
@@ -808,7 +822,7 @@ def run(a, passthrough):
     # hook shell reads; the base tool has both, so there is no fallback copy here
     plain, shellify = setup.plain_settings, setup.shell_settings
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    count = 0
+    count, off = 0, gate_off(adapter)
     for wt in trees:
         if not wt.is_dir():
             print(f"GONE        {wt}")
@@ -851,12 +865,12 @@ def run(a, passthrough):
             print(f"MISSING     {wt} ({', '.join(miss)})")
             count += 1
             continue
-        off = disabled_here(wt, data, doctor)
-        if off:
-            print(f"DISABLED    {wt} (disableAllHooks is true in the {', '.join(off)} settings: no hook runs)")
+        dead = disabled_here(wt, data, doctor)
+        if dead:
+            print(f"DISABLED    {wt} (disableAllHooks is true in the {', '.join(dead)} settings: no hook runs)")
             count += 1
             continue
-        tests = [gate_works(installed(data, "PreToolUse", is_gate, gate_cmd), wt, director),
+        tests = [gate_works(installed(data, "PreToolUse", is_gate, gate_cmd), wt, director, off is not None),
                  approval_works(installed(data, "UserPromptSubmit", is_approval, approval_cmd), wt)]
         post_cmd = wanted_post(data, adapter)[0]
         if post_cmd:
@@ -878,6 +892,9 @@ def run(a, passthrough):
             count += 0 if ok else 1
     for line in fails + warns:
         print(line)
+    if off:  # KI-286: said on every run, so it is never forgotten; the user's own decision is no warning
+        print(f"R6_OFF      使用者 {str(off.get('recorded_at'))[:10]} 關閉了規格閘門（原話：{off.get('prompt')}）：不等規格核准；"
+              "要裝回來，請使用者在對話打「開啟規格閘門」")
     count += len(fails)
     word = "FAIL" if count else "WARN" if warns else "PASS"
     print(f"CLAUDE_HOOKS: {word} worktrees={len(trees)} problems={count} warnings={len(warns)}"

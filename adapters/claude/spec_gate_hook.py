@@ -711,8 +711,20 @@ def main(argv=None):
         sys.stderr.reconfigure(encoding="utf-8")
         return gate(call, argv)
     except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
+        if off_already(argv):
+            return 0  # 5.0.2 KI-286: the user switched the gate off; its own error is no reason to stop the work
         return blocked(f"hook error: {type(error).__name__}: {str(error)[:300]}",
                        ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下；跑 `hooks.py check` 找原因。"])
+
+
+def off_already(argv):
+    """5.0.2 KI-286: True when an earlier call verified the user's line that switches the gate off."""
+    try:
+        path = pathlib.Path(argv_values(argv, "--director")[-1]) / "adapters" / "claude" / "SPEC_GATE_SWITCH.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        return record.get("want") == "off" and record.get("verified") is True
+    except (OSError, ValueError, IndexError, AttributeError):
+        return False
 
 
 def remind(call, tools, director, first=()):
@@ -787,19 +799,24 @@ def gate(call, argv):
                                 "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:
         return remind(call, tools, a.director)
+    approval = load(HERE / "approval_hook.py", "dw_cld_approval")
+    off, switch = approval.switched_off(common, a.director, tools)  # 5.0.2 KI-286: the user's own decision
+    if off:
+        return remind(call, tools, a.director, switch)
     spec = load(tools / "spec_gate.py", "spec_gate")
     folder = a.snapshot_dir or spec.default_folder(a.brief)
     status, lines = spec.check(a.brief, folder)
     problems = [line for line in lines if line.lstrip().startswith("- ")]
     if status == "PASS" or status == "FAIL" and all(re.match(r"\s*- (?:NOT_APPROVED|CHANGED):", p) for p in problems):
-        approval = load(HERE / "approval_hook.py", "dw_cld_approval")  # cld.4: only the user's chat line approves
+        # cld.4: only the user's chat line approves
         ok, more = approval.settle(spec, common, a.brief, folder, status)
         if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
             return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: DEGRADED")])
         status, lines = "FAIL", [*lines, *more]
-    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*lines[:6],
+    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:6],
                    "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間和原話），再請使用者在對話裡打一句"
-                   "「核准規格」（不用開終端機），然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"])
+                   "「核准規格」（不用開終端機），然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"
+                   "使用者自己說不要這道閘門時，請他在對話打一句「關閉規格閘門」就好。"])
 
 
 
@@ -811,7 +828,8 @@ BLOCK_RULES = [
     {"id": "CLD_SPEC_GATE",
      "purpose": "no product code, branch, worktree or worker dispatch before the user approved the brief (R6)",
      "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
-     "exit": "read files, look things up and write DIRECTOR state files; ask the user to type 「核准規格」 in the chat",
+     "exit": "read files, look things up and write DIRECTOR state files; ask the user to type 「核准規格」 in the chat; "
+             "a user who does not want this gate types 「關閉規格閘門」 (5.0.2 KI-286)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"]]},
     {"id": "CLD_SPEC_APPROVE",

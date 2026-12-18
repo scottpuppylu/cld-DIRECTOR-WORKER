@@ -36,6 +36,12 @@ Only the user's own words count. The flow has two halves, so that nothing Claude
      session, whose id is the transcript's file name. The gate prints `CHAT_APPROVAL: DEGRADED reason=no_transcript`.
      A transcript that can be read and holds no such line is evidence against the record, and one outside projects/
      is not Claude Code's: both stay refused.
+5.0.2 KI-286: the user may also decide to work without the gate, with one line in the chat and nothing to run:
+  關閉規格閘門 / 我要關閉規格關卡 / turn off the spec gate      and back:  開啟規格閘門 / turn on the spec gate
+This hook keeps it in <director>/adapters/claude/SPEC_GATE_SWITCH.json; the gate takes an "off" only when the same
+transcript check finds the line the user typed (switched_off). From then on nothing waits for the brief, in every
+worktree and after every hooks.py apply; approving by shell, changing the gate's own files and deleting session
+transcripts stay blocked, and hooks.py prints R6_OFF with the user's words on every run.
 Claude cannot run this hook from a shell (always blocked), cannot Write / Edit the snapshot folder or the
 transcripts (always blocked), and before the brief passes cannot write files from a shell at all.
 Standard library only.
@@ -53,6 +59,9 @@ import sys
 KIND = "dw-cld-spec-approval"
 WINDOW = 180  # seconds between the hook's record and the transcript line of the same prompt
 APPROVE_ZH = re.compile(r"(?:我)?(?:同意並)?核准(?:這份)?規格(?:\s*[(（]?\s*版次\s*(\d+)\s*[)）]?)?\s*[。.!！]?")
+SWITCH_KIND, SWITCH = "dw-cld-spec-gate-switch", "SPEC_GATE_SWITCH.json"  # 5.0.2 KI-286
+SWITCH_ZH = re.compile(r"(?:我要|我想|請|幫我)?(?:(關閉|關掉|停用)|開啟|打開|恢復|啟用)(?:這個|這道)?規格(?:閘門|關卡)\s*[。.!！]?")
+SWITCH_EN = re.compile(r"(?:please )?turn (?:(off)|on) the spec gate\s*[.!]?", re.I)
 APPROVE_EN = re.compile(r"(?:i )?approve (?:the )?spec(?:\s+rev\s*(\d+))?\s*[.!]?", re.I)
 
 
@@ -97,6 +106,13 @@ def transcript_roots(projects):
         except OSError:
             continue
     return roots
+
+
+def switch_line(prompt):
+    """"off" / "on" when the prompt is exactly a line that switches the spec gate (KI-286), else None."""
+    text = prompt.strip() if isinstance(prompt, str) else ""
+    found = SWITCH_ZH.fullmatch(text) or SWITCH_EN.fullmatch(text)
+    return None if not found else "off" if found.group(1) else "on"
 
 
 def record_path(folder, rev, sha):
@@ -228,14 +244,19 @@ def readable(path):
         return False
 
 
+def same_session(record):
+    """The record names a session, and the transcript it names (if any) is that session's file."""
+    session, transcript = record.get("session_id"), record.get("transcript_path")
+    if not isinstance(session, str) or not session:
+        return False
+    return not transcript or pathlib.PureWindowsPath(str(transcript)).stem == session
+
+
 def hook_wrote(spec, record, path):
     """5.0.2 KI-285: True when this record is the one approval_hook.py wrote: its content is listed in
     brief-history/HASHES/ and it names a session, the one the transcript's file name carries."""
     listed, sha_of = getattr(spec, "read_hash_list", None), getattr(spec, "file_sha", None)
-    session, transcript = record.get("session_id"), record.get("transcript_path")
-    if listed is None or sha_of is None or not isinstance(session, str) or not session:
-        return False
-    if transcript and pathlib.PureWindowsPath(str(transcript)).stem != session:
+    if listed is None or sha_of is None or not same_session(record):
         return False
     try:
         return (listed(pathlib.Path(path).parent) or {}).get(pathlib.Path(path).name) == sha_of(path)
@@ -252,6 +273,13 @@ def verify(record, path, sha, rev):
     prompt = record.get("prompt")
     if not isinstance(prompt, str) or record.get("prompt_sha256") != prompt_sha(prompt) or not approval_line(prompt)[0]:
         return None, "the record's prompt is not an approval line"
+    return typed_line(record, used_entries(pathlib.Path(path).parent, pathlib.Path(path).name))
+
+
+def typed_line(record, used=()):
+    """(entry dict, None) when the transcript the record names holds its prompt as a line the user typed then, else
+    (None, why). used: entry uuids that already back another record."""
+    prompt = record["prompt"]
     at = stamp(record.get("recorded_at"))
     if at is None:
         return None, "the record has no recorded_at"
@@ -266,7 +294,6 @@ def verify(record, path, sha, rev):
         return None, NOT_THERE
     if not readable(real):
         return None, NOT_READABLE
-    used = used_entries(pathlib.Path(path).parent, pathlib.Path(path).name)
     needle = json.dumps(prompt.strip(), ensure_ascii=False)[1:-1].encode("utf-8")
     ascii_needle = json.dumps(prompt.strip())[1:-1].encode("utf-8")
     has_origin, fallback = False, None
@@ -344,7 +371,7 @@ def settle(spec, common, brief, folder, status):
         return False, [f"  - CHAT_APPROVAL_REJECTED: {why}",
                        "    怎麼過：請使用者在這個對話再打一句「核准規格」（會重新記錄、重新核對）；說不在 projects 裡時，"
                        "先看 CLAUDE_CONFIG_DIR 是不是這個 Claude Code 用的那個。"
-                       "使用者自己決定不要這道閘門：hooks.py apply --no-spec-gate"]
+                       "使用者自己決定不要這道閘門時：請使用者在對話打一句「關閉規格閘門」（KI-286）"]
     if status != "PASS":
         status, lines = spec.check(brief, folder, approve=True)
         if status != "PASS":
@@ -360,6 +387,36 @@ def settle(spec, common, brief, folder, status):
                      "lines; approved on the UserPromptSubmit record: same session, same words, within "
                      f"{WINDOW} s)")
     return True, lines
+
+
+def switch_path(director):
+    return pathlib.Path(director) / "adapters" / "claude" / SWITCH
+
+
+def switched_off(common, director, tools):
+    """5.0.2 KI-286: (True, lines) when the user switched the spec gate off with a line typed in the chat. The first
+    gated call checks it against the transcript (typed_line, as an approval; KI-285: with no transcript to read, the
+    hook's own record of that session counts) and marks it verified. (False, lines) else; lines say why a switch
+    that was asked for does not count."""
+    path = switch_path(director)
+    record = read_record(path) if path.is_file() else None
+    if not record or record.get("kind") != SWITCH_KIND or record.get("want") != "off":
+        return False, []
+    prompt = record.get("prompt")
+    if switch_line(prompt) != "off" or record.get("prompt_sha256") != prompt_sha(prompt):
+        return False, [f"  - SPEC_GATE_OFF_REJECTED: {SWITCH} 的內容對不上"]
+    if record.get("verified"):
+        return True, []
+    global PARSE_ISO
+    PARSE_ISO = iso_parser(tools)
+    entry, why = typed_line(record)
+    if entry is None and why in (NO_NAME, NOT_THERE, NOT_READABLE) and same_session(record):
+        entry = {"timestamp": record["recorded_at"], "dw_mode": "degraded"}
+    if entry is None:
+        return False, [f"  - SPEC_GATE_OFF_REJECTED: {why}",
+                       "    怎麼過：請使用者在這個對話再打一句「關閉規格閘門」"]
+    mark_verified(common, path, record, entry)
+    return True, [f"SPEC_GATE: OFF 使用者已關閉規格閘門（原話：{prompt}）；要裝回來，請使用者打「開啟規格閘門」"]
 
 
 def keep_in_approvals(spec, folder, brief, data, rev, sha, entry, lines):
@@ -390,6 +447,27 @@ def base_fields(spec, text):
 
 # ---- the hook's half: write a pending record for an approval line --------------------------------------------------
 
+def switch(call, want, a):
+    """KI-286: keep the user's line that switches the gate off or on; the earlier ones stay in its history list."""
+    common, path = load(pathlib.Path(a.tools) / "_common.py", "dw_common"), switch_path(a.director)
+    old = read_record(path) if path.is_file() else None
+    if old and old.get("want") == want and (old.get("verified") or want == "on"):
+        return f"SPEC_GATE: 已經是{'關閉' if want == 'off' else '開啟'}"
+    if want == "on" and old is None:
+        return "SPEC_GATE: 已經是開啟"
+    prompt, past = call["prompt"].strip(), (old or {}).get("history")
+    past = [*(past if isinstance(past, list) else []), {k: v for k, v in (old or {}).items() if k != "history"}]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_record(common, path, {
+        "kind": SWITCH_KIND, "want": want, "prompt": prompt, "prompt_sha256": prompt_sha(prompt),
+        "recorded_at": now().isoformat(timespec="seconds"), "session_id": call.get("session_id"),
+        "transcript_path": call.get("transcript_path"), "verified": False, "history": [p for p in past if p]})
+    if want == "on":
+        return "SPEC_GATE: ON 使用者開啟規格閘門：寫產品碼、開分支、派工要等規格核准"
+    return (f"SPEC_GATE: OFF_PENDING {path.as_posix()}（閘門在下一個要等規格的動作核對是使用者打的，之後不再等規格核准；"
+            "直接照使用者的要求做，不用跑指令）")
+
+
 def hook(call, argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tools", required=True)
@@ -399,6 +477,9 @@ def hook(call, argv):
     a = ap.parse_args(argv)
     if not isinstance(call, dict) or call.get("hook_event_name") != "UserPromptSubmit":
         return None
+    want = switch_line(call.get("prompt"))
+    if want:
+        return switch(call, want, a)
     ok, asked_rev = approval_line(call.get("prompt"))
     if not ok:
         return None
