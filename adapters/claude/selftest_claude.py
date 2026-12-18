@@ -152,13 +152,13 @@ def answer(out):
 
 
 def chat_approve(brief, tools, words="核准規格", entry=None, event="UserPromptSubmit", hook=None, snapshot_dir=None,
-                 before=()):
+                 before=(), project_dir="D--proj"):
     """cld.4: the user types words in the chat. The session transcript (under CLAUDE_CONFIG_DIR/projects) gets the line
     Claude Code writes for a typed prompt (origin human), or entry instead (None-valued keys dropped; forgery tests),
     then approval_hook.py runs as Claude Code runs it. (code, stdout, stderr, transcript)."""
     config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
     session = "s-" + os.urandom(6).hex()
-    transcript = config / "projects" / "D--proj" / f"{session}.jsonl"
+    transcript = config / "projects" / project_dir / f"{session}.jsonl"
     transcript.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     line = {"type": "user", "uuid": os.urandom(8).hex(), "sessionId": session, "timestamp": now,
@@ -2272,6 +2272,151 @@ def test_ki_018_approval_without_origin_kind(tmp):
         reset()
 
 
+def junction(link, target):
+    """A folder link at link to target (a junction on Windows: no admin right needed). True when it was made."""
+    if os.name == "nt":
+        return subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True).returncode == 0
+    os.symlink(target, link, target_is_directory=True)
+    return True
+
+
+def test_ki_284_transcripts_behind_a_junction(tmp):
+    """5.0.2 KI-284: a user moved one project's transcripts to another drive and left a junction in projects/. The
+    approval was refused every time ("not under projects"), and the same transcripts were no longer protected from
+    Write / Edit and delete commands by their real path. Expected: the junction's target counts as projects/ in both
+    hooks; a folder no link in projects/ points at does not; work beside the target is not blocked."""
+    repo, hook, gate = prelock_gate(tmp, "ki284")
+    brief, tools = repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools"
+    config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+    store, link = tmp / "ki284-store", config / "projects" / "D--ki284"
+    (store / "moved").mkdir(parents=True)
+    (store / "work").mkdir()
+    link.parent.mkdir(parents=True, exist_ok=True)
+    made = junction(link, store / "moved")
+    check("ki284: the link is made", made and link.is_dir(), str(link))
+    if not made:
+        return
+    try:
+        brief.write_text(SPEC_OK, encoding="utf-8")
+        product = {"file_path": str(repo / "src" / "a.py")}
+        real = store / "moved" / "a.jsonl"
+        guarded = (("Write", {"file_path": str(real)}), ("Edit", {"file_path": str(link / "a.jsonl")}),
+                   ("Bash", {"command": f"rm {real.as_posix()}"}),
+                   ("Bash", {"command": f"rm -rf {store.as_posix()}"}))
+        for phase in ("before", "after"):
+            if phase == "after":
+                code, out, err, transcript = chat_approve(brief, tools, project_dir="D--ki284")
+                g_code, g_out, g_err = gate("Write", product)
+                check("ki284: 核准規格 in a session whose transcript is behind the junction approves", "PENDING" in out
+                      and g_code == 0 and "DEGRADED" not in g_out, f"{out} {g_code} {g_err[-300:]}")
+            for tool, given in guarded:
+                code, out, err = gate(tool, given)
+                check(f"ki284 {phase} approval: {tool} {str(given)[:70]} blocked", code == 2
+                      and ("session transcripts" in err or "session:" in err), f"{code} {err[-200:]}")
+        for tool, given in (("Write", {"file_path": str(repo / "src" / "b.py")}),
+                            ("Bash", {"command": f"rm -rf {(store / 'work').as_posix()}"}),
+                            ("Bash", {"command": f"ls {real.as_posix()}"})):
+            code, out, err = gate(tool, given)
+            check(f"ki284 not blocked: {tool} {str(given)[:70]}", code == 0, f"{code} {err[-200:]}")
+        # mutations: without the link targets the approval is refused and the real path is not protected
+        target = tmp / "ki284-mutant"
+        for name in ("spec_gate_hook.py", "approval_hook.py"):
+            if not mutant_file(HERE / name, [("                    roots.append(real)", "                    pass")],
+                               target / name):
+                return
+        shutil.copy2(HERE / "GATE_RULES.json", target / "GATE_RULES.json")
+        cmd = [target / "spec_gate_hook.py", *hook[1:]]
+        code, _, err = gate("Write", {"file_path": str(real)}, cmd=cmd)
+        check("ki284 mutant killed: the real path is not protected", code == 0, f"{code} {err[-200:]}")
+        brief.write_text(SPEC_OK + "\n補一行\n", encoding="utf-8")
+        shutil.rmtree(repo / "DIRECTOR" / "brief-history")
+        chat_approve(brief, tools, project_dir="D--ki284")
+        code, _, err = gate("Write", product, cmd=cmd)
+        check("ki284 mutant killed: the approval behind the junction is refused", code == 2 and "projects" in err,
+              f"{code} {err[-200:]}")
+    finally:
+        os.rmdir(link) if os.name == "nt" else link.unlink()  # the link only, not its target
+
+
+def test_ki_285_no_transcript_degrades(tmp):
+    """5.0.2 KI-285: the transcript the record names is gone or cannot be read: the user's 「核准規格」 was refused and
+    typing it again did not help (nothing to check against). Expected: the record the UserPromptSubmit hook wrote
+    (listed in brief-history/HASHES, session id = the transcript's file name) is enough, said as DEGRADED; a record
+    the hook did not write, one for another session, a readable transcript without the line and a path outside
+    projects/ stay refused, and the refusal says how to go on."""
+    repo, hook, gate = prelock_gate(tmp, "ki285")
+    brief, tools = repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools"
+    folder = brief.parent / "brief-history"
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    sha = hashlib.sha256(SPEC_OK.encode("utf-8")).hexdigest()
+    record = folder / f"1-{sha}.approval.json"
+    product = {"file_path": str(repo / "src" / "a.py")}
+
+    def data():
+        return json.loads(record.read_text(encoding="utf-8"))
+
+    def pending(**change):
+        """The hook's pending record with its transcript gone; change is written over it, not listed in HASHES/."""
+        if folder.is_dir():
+            shutil.rmtree(folder)
+        _, out, _, transcript = chat_approve(brief, tools)
+        transcript.unlink()
+        if change:
+            record.write_text(json.dumps(dict(data(), **change), ensure_ascii=False), encoding="utf-8")
+        return out
+
+    import importlib.util
+
+    def module(path, name):
+        spec = importlib.util.spec_from_file_location(name, path)
+        out = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(out)
+        return out
+    gate_mod = module(tools / "spec_gate.py", "spec_gate_ki285")
+    out = pending()
+    code, g_out, err = gate("Write", product)
+    check("ki285: transcript gone: the user's 核准規格 approves", "PENDING" in out and code == 0
+          and (folder / f"1-{sha}.md").is_file() and data().get("verified") is True, f"{out} {code} {err[-300:]}")
+    check("ki285: ... said as DEGRADED reason=no_transcript, kept in the record",
+          "CHAT_APPROVAL: DEGRADED reason=no_transcript" in g_out and data().get("verified_mode") == "degraded", g_out[-300:])
+    code, g_out, err = gate("Write", product)
+    check("ki285: ... the next call just runs", code == 0 and "DEGRADED" not in g_out, f"{code} {g_out[-200:]}{err[-200:]}")
+    for label, change in (
+            ("a record changed after the hook wrote it", {"recorded_at": "2026-12-18T00:00:00+00:00"}),
+            ("a record for another session", {"session_id": "s-other"}),
+            ("a record with no session", {"session_id": None}),
+            ("a transcript path outside projects/", {"transcript_path": str(tmp / "nowhere" / "s.jsonl")})):
+        pending(**change)
+        listed = "recorded_at" not in change
+        if listed:  # as if the hook had written it so: only this hook's own checks are left to refuse it
+            gate_mod.record_hashes(folder, [record.name])
+        code, _, err = gate("Write", product)
+        check(f"ki285: {label} does not approve", code == 2 and not (folder / f"1-{sha}.md").is_file()
+              and ("CHAT_APPROVAL_REJECTED" if listed else "APPROVAL_BROKEN") in err, f"{code} {err[-300:]}")
+        check(f"ki285: {label}: the refusal says how to go on", ("怎麼過" if listed else "重新核准") in err
+              and "核准規格" in err, err[-300:])
+    shutil.rmtree(folder)
+    chat_approve(brief, tools, entry={"message": {"role": "user", "content": "先看一下"}})
+    code, _, err = gate("Write", product)
+    check("ki285: a readable transcript without the line stays refused", code == 2 and "CHAT_APPROVAL_REJECTED" in err,
+          f"{code} {err[-200:]}")
+    # the conditions of hook_wrote are needed (called as settle calls it)
+    target = tmp / "ki285-mutant"
+    for n, (label, swap, change) in enumerate((
+            ("the HASHES listing", ("        return (listed(", "        return True or (listed("),
+             {"recorded_at": "2026-12-18T00:00:00+00:00"}),
+            ("the session in the file name", (".stem != session:", ".stem == '-':"), {"session_id": "s-other"}))):
+        pending(**change)
+        if "session_id" in change:
+            gate_mod.record_hashes(folder, [record.name])  # listed, so only the session check is left to refuse it
+        real = module(HERE / "approval_hook.py", f"approval_ki285_{n}")
+        check(f"ki285: hook_wrote refuses without {label}", not real.hook_wrote(gate_mod, data(), record), data())
+        path = mutant_file(HERE / "approval_hook.py", [swap], target / f"approval_{n}.py")
+        if path:
+            check(f"ki285 mutant killed: {label}", module(path, f"mutant_ki285_{n}").hook_wrote(gate_mod, data(), record),
+                  data())
+
+
 def prelock_gate(tmp, name):
     """A project whose brief is not approved yet, and a function that runs one call through spec_gate_hook.py."""
     repo, tools = project(tmp, name)
@@ -3582,6 +3727,7 @@ def all_groups():
                      test_ki_202_unreadable_post_hook,
                      test_ki_203_new_worktree_hooks, test_ki_204_live_shell_probe,
                      test_ki_020_stash_reflog, test_ki_205_quoted_paths, test_ki_264_cld_selftest_only,
+                     test_ki_284_transcripts_behind_a_junction, test_ki_285_no_transcript_degrades,
                      test_identity) + ((test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE")
                                      else ())
 

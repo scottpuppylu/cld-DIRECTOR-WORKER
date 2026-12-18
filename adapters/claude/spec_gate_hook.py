@@ -542,11 +542,32 @@ def transcripts():
     return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "projects"
 
 
+def transcript_roots(projects):
+    """5.0.2 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
+    folder in it that is a link or junction (a user may move one project's transcripts to another drive and leave a
+    junction). A link to a whole drive is left out. The same function is in approval_hook.py (each hook runs alone)."""
+    roots = [os.path.realpath(projects)]
+    try:
+        children = list(os.scandir(projects))
+    except OSError:
+        return roots
+    for child in children:
+        try:
+            flags = getattr(child.stat(follow_symlinks=False), "st_file_attributes", 0)
+            if child.is_symlink() or flags & 0x400:  # 0x400: FILE_ATTRIBUTE_REPARSE_POINT (a junction)
+                real = os.path.realpath(child.path)
+                if os.path.isdir(real) and os.path.dirname(real) != real:
+                    roots.append(real)
+        except OSError:
+            continue
+    return roots
+
+
 def session_delete(commands, cwd, rules):
     """5.0.0 KI-166 (G54, cld form): the delete command of the line that names a path in the session transcripts
-    folder (or ~/.claude/projects) or a folder that holds it, or None. A relative path is read against cwd (after cd: not read)."""
+    folder (or ~/.claude/projects, or a folder a junction in it points at: KI-284) or a folder that holds it, or None. A relative path is read against cwd (after cd: not read)."""
     gone = [c.lower() for c in rules["session_delete"]["commands"]]
-    folders = {transcripts(), pathlib.Path.home() / ".claude" / "projects"}
+    folders = None
     for name, rest, word in commands:
         if name in CHANGE_DIR:
             cwd = None
@@ -560,6 +581,9 @@ def session_delete(commands, cwd, rules):
                 if cwd is None:
                     continue
                 path = os.path.join(cwd, path)
+            if folders is None:
+                folders = {root for base in (transcripts(), pathlib.Path.home() / ".claude" / "projects")
+                           for root in transcript_roots(base)}
             if any(inside(path, f) or inside(f, path) for f in folders):  # in it, or the folder holding it
                 return f"{name} {arg}"
     return None
@@ -596,7 +620,8 @@ def write_reasons(tool, given, cwd, a, rules, common, guard):
     snapshots = a.snapshot_dir or str(pathlib.Path(a.brief).parent / "brief-history")
     config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
     for folder, label in ((director / "tools", "DIRECTOR/tools"), (director / "adapters", "DIRECTOR/adapters"),
-                          (snapshots, "the snapshot folder"), (config / "projects", "the session transcripts")):
+                          (snapshots, "the snapshot folder"),
+                          *((root, "the session transcripts") for root in transcript_roots(config / "projects"))):
         if inside(target, folder):
             return f"self: {tool} into {label} (the gate's own files)", None
     parts = pathlib.PurePath(os.path.normcase(target)).parts

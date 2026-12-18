@@ -28,6 +28,14 @@ Only the user's own words count. The flow has two halves, so that nothing Claude
      or tool result), the SAME session id, within WINDOW, the same words, not used before. The gate then prints
      `CHAT_APPROVAL: DEGRADED reason=no_origin_kind` and the record keeps verified_mode degraded. As soon as any
      user line of the transcript carries `origin`, the strict rule holds (a line without it is refused).
+     5.0.2 KI-284: a project folder under projects/ may be a link or junction to another drive; its target counts as
+     part of projects/ (transcript_roots).
+     5.0.2 KI-285: when the transcript is not there or cannot be read (moved away, cleaned, locked, not written yet)
+     there is nothing to check the record against, and typing the line again would not help. The record then counts
+     when this hook wrote it: its hash is in brief-history/HASHES/ (only DW's own tools write there) and it names the
+     session, whose id is the transcript's file name. The gate prints `CHAT_APPROVAL: DEGRADED reason=no_transcript`.
+     A transcript that can be read and holds no such line is evidence against the record, and one outside projects/
+     is not Claude Code's: both stay refused.
 Claude cannot run this hook from a shell (always blocked), cannot Write / Edit the snapshot folder or the
 transcripts (always blocked), and before the brief passes cannot write files from a shell at all.
 Standard library only.
@@ -68,6 +76,27 @@ def approval_line(prompt):
 
 def config_dir():
     return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+
+def transcript_roots(projects):
+    """5.0.2 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
+    folder in it that is a link or junction (a user may move one project's transcripts to another drive and leave a
+    junction). A link to a whole drive is left out. The same function is in spec_gate_hook.py (each hook runs alone)."""
+    roots = [os.path.realpath(projects)]
+    try:
+        children = list(os.scandir(projects))
+    except OSError:
+        return roots
+    for child in children:
+        try:
+            flags = getattr(child.stat(follow_symlinks=False), "st_file_attributes", 0)
+            if child.is_symlink() or flags & 0x400:  # 0x400: FILE_ATTRIBUTE_REPARSE_POINT (a junction)
+                real = os.path.realpath(child.path)
+                if os.path.isdir(real) and os.path.dirname(real) != real:
+                    roots.append(real)
+        except OSError:
+            continue
+    return roots
 
 
 def record_path(folder, rev, sha):
@@ -186,6 +215,34 @@ def used_entries(folder, skip):
     return out
 
 
+NO_NAME, NOT_THERE, NOT_READABLE = ("the record names no transcript", "the transcript is not there",
+                                    "the transcript cannot be read")
+
+
+def readable(path):
+    try:
+        with open(path, "rb") as handle:
+            handle.read(1)
+        return True
+    except OSError:
+        return False
+
+
+def hook_wrote(spec, record, path):
+    """5.0.2 KI-285: True when this record is the one approval_hook.py wrote: its content is listed in
+    brief-history/HASHES/ and it names a session, the one the transcript's file name carries."""
+    listed, sha_of = getattr(spec, "read_hash_list", None), getattr(spec, "file_sha", None)
+    session, transcript = record.get("session_id"), record.get("transcript_path")
+    if listed is None or sha_of is None or not isinstance(session, str) or not session:
+        return False
+    if transcript and pathlib.PureWindowsPath(str(transcript)).stem != session:
+        return False
+    try:
+        return (listed(pathlib.Path(path).parent) or {}).get(pathlib.Path(path).name) == sha_of(path)
+    except OSError:
+        return False
+
+
 def verify(record, path, sha, rev):
     """(entry dict, None) when the record is backed by a line the user typed, else (None, why)."""
     if record.get("kind") != KIND:
@@ -200,13 +257,15 @@ def verify(record, path, sha, rev):
         return None, "the record has no recorded_at"
     transcript = record.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
-        return None, "the record names no transcript"
-    projects = os.path.normcase(os.path.realpath(config_dir() / "projects"))
+        return None, NO_NAME
     real = os.path.normcase(os.path.realpath(transcript))
-    if not real.startswith(projects.rstrip("\\/") + os.sep):
+    roots = [os.path.normcase(root).rstrip("\\/") + os.sep for root in transcript_roots(config_dir() / "projects")]
+    if not any(real.startswith(root) for root in roots):
         return None, f"the transcript is not under {config_dir().as_posix()}/projects"
     if not os.path.isfile(real):
-        return None, "the transcript is not there"
+        return None, NOT_THERE
+    if not readable(real):
+        return None, NOT_READABLE
     used = used_entries(pathlib.Path(path).parent, pathlib.Path(path).name)
     needle = json.dumps(prompt.strip(), ensure_ascii=False)[1:-1].encode("utf-8")
     ascii_needle = json.dumps(prompt.strip())[1:-1].encode("utf-8")
@@ -279,8 +338,13 @@ def settle(spec, common, brief, folder, status):
     if record.get("verified") and record.get("brief_sha256") == sha and record.get("rev") == rev and status == "PASS":
         return True, []
     entry, why = verify(record, path, sha, rev)
+    if entry is None and why in (NO_NAME, NOT_THERE, NOT_READABLE) and hook_wrote(spec, record, path):  # KI-285
+        entry = {"uuid": None, "timestamp": record["recorded_at"], "dw_mode": "degraded", "dw_why": why}
     if entry is None:
-        return False, [f"  - CHAT_APPROVAL_REJECTED: {why}"]
+        return False, [f"  - CHAT_APPROVAL_REJECTED: {why}",
+                       "    怎麼過：請使用者在這個對話再打一句「核准規格」（會重新記錄、重新核對）；說不在 projects 裡時，"
+                       "先看 CLAUDE_CONFIG_DIR 是不是這個 Claude Code 用的那個。"
+                       "使用者自己決定不要這道閘門：hooks.py apply --no-spec-gate"]
     if status != "PASS":
         status, lines = spec.check(brief, folder, approve=True)
         if status != "PASS":
@@ -288,7 +352,10 @@ def settle(spec, common, brief, folder, status):
     mark_verified(common, path, record, entry, spec)
     lines = [f"  CHAT_APPROVAL verified {path.name} entry={entry.get('uuid')}"]
     keep_in_approvals(spec, folder, brief, data, rev, sha, entry, lines)  # C4V A6 / CLD3
-    if entry.get("dw_mode") == "degraded":
+    if entry.get("dw_why"):
+        lines.append(f"CHAT_APPROVAL: DEGRADED reason=no_transcript ({entry['dw_why']}; approved on the record this "
+                     "project's UserPromptSubmit hook wrote when the user sent the line)")
+    elif entry.get("dw_mode") == "degraded":
         lines.append("CHAT_APPROVAL: DEGRADED reason=no_origin_kind (this Claude Code writes no origin on transcript "
                      "lines; approved on the UserPromptSubmit record: same session, same words, within "
                      f"{WINDOW} s)")
