@@ -4,7 +4,7 @@
 
 ## 5.0.2+cld.6 — 2026-12-19
 
-跟上基板 DIRECTOR-WORK 5.0.2（標籤 `v5.0.2`，commit `deea2ee`）。PATCH：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.2 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 5.0.2（標籤 `v5.0.2`，commit `400347f`）。PATCH：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.0.2 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.0.1+cld.5。
 
