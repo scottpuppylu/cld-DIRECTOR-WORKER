@@ -841,8 +841,9 @@ def test_hooks(tmp):
     post = commands(settings(repo), "PostToolUse")
     check("hooks: a later setup_project_settings --apply adds no second entry beside the dispatcher (5.2.0, KI-358)",
           code == 0 and len(post) == 1 and "post_tool_hook.py" in post[0], post)
-    data = settings(repo)  # what the setup of 5.1.0 and older did: its own entries beside the dispatcher
-    for tool, more in (("audit_log.py", ["append", "--log", tmp / "old.jsonl"]), ("inject_scan.py", ["hook"])):
+    data = settings(repo)  # what the setup of 5.1.0 and older did: its own entries, same log, beside the dispatcher
+    log = shlex.split(post[0])[shlex.split(post[0]).index("--log") + 1]
+    for tool, more in (("audit_log.py", ["append", "--log", log]), ("inject_scan.py", ["hook"])):
         words = " ".join(f'"{pathlib.Path(w).as_posix()}"' for w in (PY, tools / tool, *more))
         data["hooks"]["PostToolUse"].append({"hooks": [{"type": "command", "command": words}]})
     (repo / ".claude" / "settings.local.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -4275,7 +4276,9 @@ def main(argv=None):
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run
                 failures.append(f"{test.__name__} crashed: {type(error).__name__}: {error}")
             print(f"[{at}/{len(groups)}] {test.__name__} {time.time() - began:.0f}s failures={len(failures) - bad}",
-                  file=sys.stderr, flush=True)  # 5.2.0: a long run shows where it is
+                  file=sys.stderr, flush=True)  # 5.2.0: a long run shows where it is and what failed
+            for failure in failures[bad:]:
+                print(f"  FAIL {failure[:400]}", file=sys.stderr, flush=True)
     finally:
         if keep:
             print(f"kept {tmp}")
