@@ -299,7 +299,7 @@
       "name": "test_ki_286_chat_line_switches_the_gate",
       "ki": "KI-286",
       "added": "5.1.0",
-      "expect": "a user who does not want the gate runs one line himself (approval_hook.py switch off --message ID); Claude running it is blocked, as in 5.1.0, and the block shows the line: only a message a person sent, later ones read first; kept through apply and new worktrees; --only-session covers one conversation; a 5.1.0 switch file stays valid",
+      "expect": "a user who does not want the gate runs one line himself (approval_hook.py switch off --message ID); Claude running it with nothing in the user's words that names the gate is blocked, as in 5.1.0, and the block shows the line: only a message a person sent, later ones read first; kept through apply and new worktrees; --only-session covers one conversation; a 5.1.0 switch file stays valid",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -410,6 +410,38 @@
       "ki": "KI-371",
       "added": "6.0.0",
       "expect": "an old UserPromptSubmit approval entry is named by check, taken out by apply and silent until then; apply --only-this writes a GUARDS.md row that checks only this worktree; a masked answer says the file is unchanged; the repair command in that row quotes its paths (KI-381)",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_286_the_users_words_let_claude_switch_it_off",
+      "ki": "KI-286",
+      "added": "6.0.0",
+      "expect": "the Director switches the gate off for this conversation, once, when a person's answer to a question that names the gate (card or chat), or his own sentence naming it, is in the transcript and all he said later is read; every missing fact, another line around it, the whole project, a subagent: blocked, with the reason",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_424_the_36_lost_messages",
+      "ki": "KI-424",
+      "added": "6.0.0",
+      "expect": "made-up data of 2026-12-22: 36 messages that never reached the recipient's transcript are all named (a queue line is no arrival), none of the messages that arrived in any known form is; no text of a message is kept",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_424_not_known_is_not_lost",
+      "ki": "KI-424",
+      "added": "6.0.0",
+      "expect": "no transcript, an unknown form, one that starts after the sending, a recipient compacted right after it: 沒查, neither arrived nor lost",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_424_before_and_after_sending",
+      "ki": "KI-424",
+      "added": "6.0.0",
+      "expect": "a message to a local_ number stops with the name to use; a subagent, a name, a pipe and one that says 等整輪結束再讀 go; what did not arrive is named at a later tool call without a Stop hook, and to the user at a stop, without blocking or waking the model; a broken part says NOT_CHECKED",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     }

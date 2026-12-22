@@ -9,6 +9,8 @@ classic post hooks in one process with one read of the hook input.
   "PostToolUseFailure": the same command.
 
 What it runs, in this order, on the same input:
+  mail    sent_mail.py beside this file (6.0.0 KI-424; no option, always): a message that was sent goes in the book, and what
+          did not arrive in ten minutes is named, also in a project without a Stop hook.
   audit   audit_log.py `append --log LOG` (in process): one line in the action log; a Bash output with secrets is
           masked (updatedToolOutput), and a line says that only what is shown was masked, not the file (6.0.0). Every event.
   inject  inject_scan.py `hook` (in process): a warning next to a tool result that holds planted instructions. Only
@@ -114,6 +116,18 @@ def own_hints(call, sibling):
     return [{"additionalContext": "\n".join(lines)}] if lines else []
 
 
+def sent_mail(call):
+    """6.0.0 KI-424: [the part's answer]. Broken: said at every sending, and when the book is there and cannot be read."""
+    path, mail = pathlib.Path(__file__).with_name("sent_mail.py"), None
+    try:
+        mail = load(path, "dw_cld_sent_mail")
+        text = mail.after_tool(call)
+    except Exception as error:  # noqa: BLE001 - the sending is done; what is not kept is said
+        sends = re.match(r"SendMessage$|mcp__.*send_message$", str(call.get("tool_name") or ""))
+        return broken(call, path, type(error).__name__, "寄出的訊息有沒有送達，這次沒有記也沒有查") if sends or mail else []
+    return [{"additionalContext": text}] if text else []
+
+
 def dispatch(a, raw):
     """(exit code, merged hookSpecificOutput or None)."""
     try:
@@ -122,7 +136,7 @@ def dispatch(a, raw):
         call = None
     event = call.get("hook_event_name", "PostToolUse") if isinstance(call, dict) else "PostToolUse"
     tool = call.get("tool_name") if isinstance(call, dict) else None
-    code, parts = 0, []
+    code, parts = 0, sent_mail(call) if isinstance(call, dict) else []
     if a.audit:
         said, why = io.StringIO(), ""
         try:  # the load too (review P2-6): an audit_log.py that cannot load must not take inject / poll with it

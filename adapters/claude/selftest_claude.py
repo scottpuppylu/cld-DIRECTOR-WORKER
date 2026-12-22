@@ -2698,6 +2698,383 @@ def test_ki_286_chat_line_switches_the_gate(tmp):
         check("ki286 mutant killed: who spoke is not asked", code == 0 and record.is_file(), out)
 
 
+def test_ki_286_the_users_words_let_claude_switch_it_off(tmp):
+    """6.0.0 KI-286 (ruling A): 5.1.0 took one sentence of the user to switch the gate off; it must not take more now, nor less
+    proof. The Director may run switch off when the transcript has the user's answer to a question that names this gate (a card
+    or the chat), or his own sentence that names it: this conversation only, once, and all he said later read. Everything
+    else stays blocked: no question, somebody else's words, a refusal, a word that was taken back, another line around it.
+    Mutations: each fact not looked at lets one of these through."""
+    repo, tools, hooks = cld_hooks_project(tmp, "ki286a")
+    director = repo / "DIRECTOR"
+    adapter = director / "adapters" / "claude"
+    record = adapter / "SPEC_GATE_SWITCH.json"
+    ask = {"type": "assistant", "uuid": "message-q1", "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "這個對話要不要關閉規格閘門？"}]}}
+    other = {"type": "assistant", "uuid": "message-q2", "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "要不要順便改標題？"}]}}
+
+    def card(question, answer, uuid):
+        return typed(None, uuid=uuid, toolUseResult={"questions": [], "answers": {question: answer}},
+                     message={"role": "user", "content": [{"type": "tool_result", "content": "answered"}]})
+
+    def gate(at, tool, given, hook=HERE / "spec_gate_hook.py", **more):
+        return run([hook, "--tools", tools, "--brief", director / "BRIEF.md", "--director", director], json.dumps(dict({
+            "tool_name": tool, "tool_input": given, "cwd": str(repo), "session_id": at.stem, "transcript_path": str(at)}, **more)))
+
+    def line(at, message, tail=" --only-session"):
+        return (f'python -I -X utf8 "{adapter.as_posix()}/approval_hook.py" switch off --message {message} --session {at.stem}{tail}')
+
+    def off(at, message, tail=" --only-session", **more):
+        return gate(at, "Bash", {"command": line(at, message, tail)}, **more)
+
+    def write(at):
+        return gate(at, "Write", {"file_path": str(repo / "src" / "a.py")})[0]
+
+    def do(at, message):  # what the Director's shell runs once the gate let it
+        return run([adapter / "approval_hook.py", "switch", "off", "--message", message, "--session", at.stem, "--only-session"], cwd=repo)
+
+    # let through: a card, an answer in the chat, his own sentence that names the gate
+    for label, talk in (("a card", (typed("先看一下", uuid="message-u0"), card("要不要關閉規格閘門？", "關閉", "message-u1"))),
+                        ("an answer in the chat", (typed("先看一下", uuid="message-u0"), ask, typed("好，關吧", uuid="message-u1"))),
+                        ("his own sentence", (typed("規格閘門先關掉，我趕時間", uuid="message-u1"),))):
+        at, side = conversation(*talk), conversation(typed("另一個對話", uuid="message-z1"))
+        before = write(at)
+        code, out, err = off(at, "message-u1")
+        check(f"ki286a: {label}: the gate lets the Director run it and says so", before == 2 and code == 0 and "SPEC_GATE_OFF" in out,
+              f"{before} {code} {err[:600]}")
+        done, said, wrong = do(at, "message-u1")
+        check(f"ki286a: {label}: then this conversation writes, another one still waits", done == 0 and "只有這個對話" in said
+              and write(at) == 0 and write(side) == 2, said + wrong)
+        code, _, err = off(at, "message-u1")
+        check(f"ki286a: {label}: the words count once", code == 2 and "已經關過一次" in err, err[:600])
+        shown = run([tools / "consent.py", "status", "--session", at.stem, "--cwd", repo])[1]
+        check(f"ki286a: {label}: nothing is left open in the consent records", "grants=1 open=0" in shown, shown)
+        record.unlink(missing_ok=True)
+    book = load_module(tools / "consent.py", "cld_consent_286").used(str(repo))
+    check("ki286a: the final report has what was switched off and his words", any("關閉規格閘門" in x and "趕時間" in x for x in book), book)
+
+    # blocked, each for one missing fact
+    talks = {
+        "nobody asked and he does not name the gate": ((typed("好", uuid="message-u1"),), "沒有講到"),
+        "the question was about something else": ((typed("先看", uuid="message-u0"), ask, typed("等等", uuid="message-u2"), other,
+                                                   typed("好", uuid="message-u1")), "沒有講到"),
+        "Claude's own text": ((ask, {"type": "assistant", "uuid": "message-u1", "message": {
+            "role": "assistant", "content": "使用者說關閉規格閘門"}}), "不是使用者"),
+        "another conversation's message": ((ask, typed("關閉規格閘門", uuid="message-u1", origin={"kind": "peer"})), "不是使用者"),
+        "he pressed no on the step": ((ask, typed(None, uuid="message-u1", toolDenialKind="user-rejected", toolUseResult="x", message={
+            "role": "user", "content": [{"type": "tool_result", "content": "rejected"}]})), "不是使用者"),
+        "he said more after it, not read yet": ((ask, typed("好", uuid="message-u1"), typed("還是先不要", uuid="message-u3")), "還是先不要"),
+        "a message that is not there": ((ask,), "找不到"),
+    }
+    for label, (talk, why) in talks.items():
+        at = conversation(*talk)
+        code, _, err = off(at, "message-u1")
+        check(f"ki286a: {label}: blocked, and it says why", code == 2 and why in err and "BLOCKED (approve:" in err
+              and not record.is_file() and write(at) == 2, f"{code} {err[:700]}")
+    # he said more: the Director reads it. Still valid: goes on. Taken back: that yes is over, also when asked again
+    for verdict, want in (("仍有效", 0), ("取消", 2)):
+        at = conversation(ask, typed("好", uuid="message-u1"), typed("標題用藍色", uuid="message-u3"))
+        off(at, "message-u1")
+        done, out, err = run([tools / "consent.py", "read", "--upto", "message-u3", "--verdict", verdict, "--session", at.stem,
+                              "--cwd", repo])
+        code, _, why = off(at, "message-u1")
+        check(f"ki286a: read as {verdict} -> {want}", done == 0 and code == want and (want == 0 or "已經結束" in why), out + err + why[:500])
+        if want == 0:
+            done, out, err = do(at, "message-u1")
+            check("ki286a: what was read is not asked for again by the command", done == 0 and write(at) == 0, out + err)
+            record.unlink()
+    at = conversation(ask, typed("好", uuid="message-u1"))
+    for label, command, more in (
+            ("the whole project", line(at, "message-u1", ""), {}),
+            ("something else behind it", line(at, "message-u1") + " && rm -rf src", {}),
+            ("another conversation's number", line(at, "message-u1").replace(at.stem, "s-other"), {}),
+            ("another project's file", line(at, "message-u1").replace(adapter.as_posix(), (tmp / "x").as_posix()), {}),
+            ("another DIRECTOR", line(at, "message-u1") + f' --director "{tmp.as_posix()}"', {}),
+            ("a transcript of its own", line(at, "message-u1") + f' --transcript "{at.as_posix()}"', {}),
+            ("a subagent", line(at, "message-u1"), {"agent_id": "a1"}),
+            ("no transcript to look in", line(at, "message-u1"), {"transcript_path": str(tmp / "none.jsonl")})):
+        code, _, err = gate(at, "Bash", {"command": command}, **more)
+        check(f"ki286a: {label}: blocked", code == 2 and not record.is_file(), f"{code} {err[:500]}")
+    for label, name, swap, talk in (
+            ("the question is not looked at", "approval_hook.py", ("            if asked is None and GATE_NAME not in", "            if False and GATE_NAME not in"),
+             talks["nobody asked and he does not name the gate"][0]),
+            ("later words are not looked at", "approval_hook.py", ("return consent.check(action, call)[1] or None", "return None"),
+             talks["he said more after it, not read yet"][0]),
+            ("a refusal counts", "approval_hook.py", ('or entry.get("toolDenialKind")', "or False"),
+             talks["he pressed no on the step"][0])):
+        folder = tmp / "ki286a-m" / str(abs(hash(label)))
+        shutil.copytree(HERE, folder, ignore=shutil.ignore_patterns("__pycache__", "selftest_claude.py"))
+        if mutant_file(HERE / name, [swap], folder / name):
+            code, _, err = off(conversation(*talk), "message-u1", hook=folder / "spec_gate_hook.py")
+            check(f"ki286a mutant killed: {label}", code == 0, err[:500])
+
+
+# ---- 6.0.0 KI-424: sent is not received -------------------------------------------------------------------------------
+
+def mail_world(tmp, name):
+    """A project, running conversations and their transcripts, all made up. Returns the helpers of the KI-424 tests."""
+    import types
+    repo, tools = project(tmp, name)
+    (repo / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
+    config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+    mail = load_module(HERE / "sent_mail.py", f"cld_mail_{name}")
+    began, me = time.time() - 6 * 3600, f"s-{name}"
+    world = types.SimpleNamespace(repo=repo, tools=tools, mail=mail, me=me, began=began, count=0,
+                                  state=repo / "DIRECTOR" / ".dw_state", host={}, path={})
+    (config / "sessions").mkdir(parents=True, exist_ok=True)
+
+    def stamp(when):
+        return datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def person(who, first=None):
+        n = len(world.host) + 1
+        world.host[who] = f"local_{n:08d}-0000-4000-8000-{abs(hash(name)) % 10 ** 12:012d}"
+        world.path[who] = config / "projects" / f"D--{name}" / f"r-{name}-{n}.jsonl"
+        world.path[who].parent.mkdir(parents=True, exist_ok=True)
+        (config / "sessions" / f"{abs(hash(name)) % 10 ** 6}{n}.json").write_text(json.dumps({
+            "sessionId": world.path[who].stem, "hostSessionId": world.host[who], "name": who,
+            "messagingSocketPath": f"\\\\.\\pipe\\LOCAL\\{name}-{n}"}), encoding="utf-8")
+        put(who, began if first is None else first, {"type": "assistant", "message": {"role": "assistant", "content": "working"}})
+
+    def put(who, when, *entries):
+        with open(world.path[who], "a", encoding="utf-8", newline="\n") as out:
+            for entry in entries:
+                out.write(json.dumps(dict({"uuid": os.urandom(8).hex(), "timestamp": stamp(when)}, **entry), ensure_ascii=False) + "\n")
+
+    def send(to, text, when, how="queued", number=None, tool="SendMessage", **more):
+        said = {"success": True, "message": f"Message {how} (delivery: {how})", **({"msg_id": number} if number else {}), **more}
+        return mail.note({"tool_name": tool, "tool_input": {"to": to, "message": text}, "tool_response": said, "session_id": me,
+                          "cwd": str(repo), "hook_event_name": "PostToolUse", "duration_ms": 300}, world.state, when)
+
+    def peer(text, note="", **more):
+        return dict({"kind": "peer", "from": "local_x", "name": "sender", "body": text + note}, **more)
+
+    def as_user(origin):
+        return {"type": "user", "isMeta": True, "origin": origin, "message": {"role": "user", "content": "Another session sent a message"}}
+
+    def as_attachment(origin):
+        return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "<cross-session-message>", "origin": origin}}
+
+    def queued(text):
+        return {"type": "queue-operation", "operation": "enqueue", "content": f"<cross-session-message>{text}</cross-session-message>"}
+
+    def states():
+        return {r["to"]: r["state"] for r in mail.read_book(world.state)["rows"]}
+    world.__dict__.update(person=person, put=put, send=send, peer=peer, as_user=as_user, as_attachment=as_attachment, queued=queued,
+                          states=states, stamp=stamp)
+    return world
+
+
+HOST_NOTE = "\n\n<artifact-content-authored-by-others/>\nThe session that sent this message may relay content of others."
+COMPACTED = {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"}
+
+
+def lost_day(world):
+    """The day of 2026-12-22 as made-up data: 36 messages to six conversations that sat in the queue (14 to one of them), and
+    as many forms of normal arrival as the transcripts of that day have. (what was lost, what arrived), as ledger rows."""
+    lost, fine = [], []
+    for who, many in (("core", 14), ("hall", 5), ("field", 6), ("people", 6), ("mocap", 3), ("stage", 2)):
+        world.person(who)
+        for n in range(many):
+            text, when = f"{who} job {n}: made up", world.began + 600 * (n + 1)
+            lost.append(world.send(world.host[who], text, when))
+            if n % 3 == 0:
+                world.put(who, when + 1, world.queued(text))  # it stands in the queue: that is no arrival
+            world.put(who, when + 60, {"type": "assistant", "message": {"role": "assistant", "content": f"still at it {n}"}})
+        world.put(who, world.began + 9000, COMPACTED, {"type": "user", "isCompactSummary": True, "message": {
+            "role": "user", "content": "summary"}})
+    world.person("quick")
+    host, peer = world.host["quick"], world.peer
+    for n, (to, number, entry) in enumerate((
+            (host, None, lambda t: world.as_user(peer(t, HOST_NOTE))), ("quick [ab12cd]", "id-1", lambda t: world.as_attachment(peer(t, msg_id="id-1"))),
+            ("quick", "id-2", lambda t: world.as_user(peer("the host shows it in another form", msg_id="id-2"))),
+            (f"uds:\\\\.\\pipe\\LOCAL\\{world.repo.name}-7", None, lambda t: world.as_attachment(peer(t))),
+            (host, None, lambda t: world.as_user({"kind": "peer", "from": "x", "members": [{"body": "another one"}, {"body": t + HOST_NOTE}]})))):
+        text, when = f"第 {n} 則\n要做的事：假的", world.began + 1000 * (n + 1)
+        fine.append(world.send(to, text, when, "delivered", number))
+        world.put("quick", when + 30, world.queued(text), entry(text))
+    late = world.send(host, "等到整輪結束才收到的一則", world.began + 7000)  # in the queue for 40 minutes, then handed over
+    world.put("quick", world.began + 9400, world.as_user(peer("等到整輪結束才收到的一則")))
+    folder = world.path["quick"].parent / world.me / "subagents"
+    folder.mkdir(parents=True)
+    for n, (agent, line) in enumerate((
+            ("a00000000000000001", lambda t: {"type": "attachment", "attachment": {"type": "queued_command", "prompt": t, "origin": {"kind": "coordinator"}}}),
+            ("a00000000000000002", lambda t: {"type": "user", "origin": {"kind": "coordinator"}, "message": {"role": "user", "content":
+                f"The coordinator sent a message while you were working:\n{t}\n\nAddress this before completing your current task."}}))):
+        text, when = f"補一項\n\n第二段 {n}", world.began + 3000
+        fine.append(world.send(agent, text, when, pin={"id": agent}))
+        lines = [{"type": "user", "timestamp": world.stamp(world.began), "message": {"role": "user", "content": "start"}},
+                 dict({"timestamp": world.stamp(when + 20)}, **line(text))]
+        (folder / f"agent-{agent}.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+    return lost, [*fine, late]
+
+
+def test_ki_424_the_36_lost_messages(tmp):
+    """6.0.0 KI-424: on 2026-12-22 a Director's messages to `local_...` numbers waited for the recipients' whole turns; 36 did not
+    arrive, and nothing said so (5.1.0: no program of it looks). Expected on made-up data of that day: all 36 are named, none
+    of the messages that arrived (in every form the transcripts have) is. The text is kept nowhere."""
+    world = mail_world(tmp, "ki424a")
+    lost, fine = lost_day(world)
+    mail, now = world.mail, world.began + 6 * 3600 - 60
+    check("ki424: made-up day: 36 lost ones and 8 that arrived", len(lost) == 36 and len(fine) == 8, (len(lost), len(fine)))
+    book = mail.look(world.state, now)
+    state = {r["id"]: r["state"] for r in book["rows"]}
+    missed = [r["id"] for r in lost if state[r["id"]] != "沒送達"]
+    wrong = [(r["id"], r["to"], state[r["id"]]) for r in fine if state[r["id"]] != "已送達"]
+    check("ki424: all 36 are found not delivered", not missed, missed)
+    check("ki424: no message that arrived is named (0 false reports)", not wrong, wrong)
+    lines = mail.report(book, world.me)
+    check("ki424: the list says 36, who, and how to send it again", len(lines) == 1 and "36 則沒送達" in lines[0] and "core 14 則" in lines[0]
+          and "stage 2 則" in lines[0] and "quick" not in lines[0] and "ListAgents" in lines[0], lines)
+    raw = (world.state / "sent_messages.json").read_text(encoding="utf-8")
+    check("ki424: the book holds no text of a message", "made up" not in raw and "要做的事" not in raw and "整輪結束才收到" not in raw
+          and set(book["rows"][0]) <= {"id", "fp", "size", "to", "at", "state", "name", "session", "since", "readers", "host", "agent",
+                                       "msg_id", "waits", "read", "odd", "why", "compacted", "got", "dropped"}, sorted(book["rows"][0]))
+    # as of the hour when the late one still waited: it is lost then, and arrived later
+    early = mail_world(tmp, "ki424b")
+    early.person("late")
+    early.send(early.host["late"], "晚到的", early.began + 100)
+    first = mail.report(mail.look(early.state, early.began + 1000), early.me)
+    early.put("late", early.began + 2000, early.as_user(early.peer("晚到的")))
+    after = mail.look(early.state, early.began + 2400)
+    check("ki424: named while it waits, taken off the list when it arrives", len(first) == 1 and "1 則沒送達" in first[0]
+          and not mail.report(after, early.me), (first, after["rows"]))
+
+
+def test_ki_424_not_known_is_not_lost(tmp):
+    """6.0.0 KI-424: what cannot be told is 沒查: never 已送達, never 沒送達. No transcript, one this file does not understand, one that
+    starts after the sending (only a summary of the time before), a recipient that was compacted right after the sending. A short
+    message that another one starts with is not that one."""
+    world = mail_world(tmp, "ki424c")
+    mail, began, now = world.mail, world.began, world.began + 3600
+    for who in ("odd", "packed", "prefix", "busy"):
+        world.person(who)
+    world.person("newfile", first=began + 2000)
+    world.send("nobody by this name", "一", began + 1000)
+    world.send(world.host["odd"], "二", began + 1000)
+    world.put("odd", began + 1010, {"type": "user", "message": {"role": "user", "content": "<cross-session-message from=x>二</cross-session-message>"}})
+    world.send(world.host["packed"], "三", now - 700)
+    world.put("packed", now - 300, COMPACTED, {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "摘要：三"}})
+    world.send(world.host["newfile"], "四", began + 1000)
+    world.put("newfile", began + 2001, {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "摘要：四"}})
+    world.send(world.host["prefix"], "收到", began + 1000)
+    world.put("prefix", began + 1010, world.as_user(world.peer("收到，另一件事也請你做")), world.as_user(world.peer("收到\n\n還有這些")))
+    world.send(world.host["busy"], "五", now - 60)
+    book = mail.look(world.state, now)
+    states = {r["name"]: r["state"] for r in book["rows"]}
+    want = {"nobody by this name": "沒查", "odd": "沒查", "packed": "沒查", "newfile": "沒查", "prefix": "沒送達", "busy": "已寄"}
+    check("ki424: not known, lost and just sent are three states", states == want, states)
+    lines = mail.report(book, world.me)
+    check("ki424: the list keeps them apart and says why", len(lines) == 2 and "1 則沒送達" in lines[0] and "4 則沒查" in lines[1]
+          and "剛壓縮" in lines[1] and "看不懂" in lines[1] and "busy" not in "".join(lines), lines)
+    later = {r["name"]: r["state"] for r in mail.look(world.state, now + 1200)["rows"]}
+    check("ki424: ten minutes after the compaction the transcript has the answer", later["packed"] == "沒送達" and later["odd"] == "沒查", later)
+    world.path["busy"].unlink()
+    later = {r["name"]: r["state"] for r in mail.look(world.state, now + 3000)["rows"]}
+    check("ki424: a transcript that is gone: not known", later["busy"] == "沒查", later)
+    refused = world.send("nobody", "x", now, success=False)
+    drop = mail.note({"tool_name": "mcp__mail__send_message", "tool_input": {"to": "a@example.invalid", "message": "hi"}, "tool_response": {}},
+                     world.state, now)
+    check("ki424: what the tool refused, and a mail service, are not in the book", refused is None and drop is None, (refused, drop))
+
+
+def test_ki_424_before_and_after_sending(tmp):
+    """6.0.0 KI-424: the hooks. Before: a `local_...` number stops, with the name to use; three that must go on: a subagent, a
+    message that says it may wait, any name or pipe. The stop holds with the brief approved or the gate off (it is not about the brief).
+    After: the row is kept, and what is lost is said once at a later tool call without any Stop hook; with one, the user sees it at
+    the stop, nothing is blocked and the model is not woken. A broken part says NOT_CHECKED. Mutation: the recipient
+    not looked at lets the number through."""
+    world = mail_world(tmp, "ki424d")
+    repo, tools, director, now = world.repo, world.tools, world.repo / "DIRECTOR", time.time()
+    world.person("worker one", first=now - 7200)
+    host = world.host["worker one"]
+
+    def before(to, text, hook=HERE / "spec_gate_hook.py", tool="SendMessage", key_="to"):
+        return run([hook, "--tools", tools, "--brief", director / "BRIEF.md", "--director", director], json.dumps({
+            "tool_name": tool, "tool_input": {key_: to, "message": text}, "cwd": str(repo), "session_id": world.me}))
+
+    code, _, err = before(host, "開始做第三件")
+    check("ki424: a conversation number stops, with the name to use and the way out", code == 2 and "BLOCKED (mail:" in err
+          and "「worker one」" in err and "等整輪結束再讀" in err and "規格" not in err, err)
+    check("ki424: the other tool with the same queue stops too",
+          before(host, "開始做", tool="mcp__ccd_session_mgmt__send_message", key_="session_id")[0] == 2)
+    code, _, err = before("local_99999999-0000-4000-8000-000000000000", "開始做")
+    check("ki424: a number nobody has now: look it up", code == 2 and "ListAgents" in err, err)
+    for label, to, text in (("a subagent", "a0123456789abcdef", "再補一個測試"), ("a message that may wait", host, "清單更新了，等整輪結束再讀"),
+                            ("a name", "worker one [ab12cd]", "開始做"), ("a pipe", "uds:\\\\.\\pipe\\LOCAL\\x-1", "開始做"),
+                            ("a text that talks about local_ numbers", "worker one", f"不要再用 {host} 寄")):
+        code, _, err = before(to, text)
+        check(f"ki424: goes on: {label}", code == 0, err)
+    broken = tmp / "ki424d-b"
+    shutil.copytree(HERE, broken, ignore=shutil.ignore_patterns("__pycache__", "selftest_claude.py"))
+    (broken / "sent_mail.py").write_text("raise RuntimeError('x')\n", encoding="utf-8")
+    code, out, err = before(host, "開始做", hook=broken / "spec_gate_hook.py")
+    check("ki424: the look before sending is broken: the message goes, and that is said", code == 0
+          and "NOT_CHECKED sent_mail.py" in model_sees("PreToolUse", code, out, err), out + err)
+    mutant = mutant_file(HERE / "spec_gate_hook.py", [("    if stuck:\n", "    if False:\n")], broken / "spec_gate_hook.py")
+    if mutant:
+        shutil.copy2(HERE / "sent_mail.py", broken)
+        check("ki424 mutant killed: the recipient is not looked at", before(host, "開始做", hook=mutant)[0] == 0)
+
+    # after: the real hook, in a project with no Stop hook
+    def after(tool, given, answer=None, hook=HERE / "post_tool_hook.py", **more):
+        code, out, err = run([hook, "--poll", tools / "poll_hint.py"], json.dumps(dict({
+            "tool_name": tool, "tool_input": given, "tool_response": answer or {}, "cwd": str(repo), "session_id": world.me,
+            "hook_event_name": "PostToolUse"}, **more)), cwd=repo)
+        return model_sees("PostToolUse", code, out, err)
+
+    first = after("SendMessage", {"to": host, "message": "等一下就好，等整輪結束再讀"}, {"success": True})
+    after("SendMessage", {"to": "worker one", "message": "開始做第四件"}, {"success": True, "msg_id": "id-9"})
+    again = after("SendMessage", {"to": "worker one", "message": "開始做第五件"}, {"success": True, "msg_id": "id-10"})
+    check("ki424: the first sending reminds once of a proof only the new way can make", "只有新做法才做得出的檔案" in first
+          and "只有新做法" not in again, (first, again))
+    check("ki424: just sent: nothing to say yet", "SENT_MAIL" not in after("Read", {"file_path": "a"}))
+    path = world.state / "sent_messages.json"
+
+    def older(by):
+        book = json.loads(path.read_text(encoding="utf-8"))
+        for row in book["rows"]:
+            for name in ("at", "since"):
+                row[name] = world.mail.iso(world.mail.seconds(row[name]) - by)
+        book["looked"] = 0
+        path.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
+    older(900)
+    world.put("worker one", now - 100, world.as_attachment(world.peer("x", msg_id="id-10")))
+    check("ki424: a subagent of the sender is not told", "SENT_MAIL" not in after("Read", {"file_path": "a"}, agent_id="a1"))
+    told, silent = after("Read", {"file_path": "a"}), after("Read", {"file_path": "a"})
+    check("ki424: no Stop hook: the next tool call names it, once", "1 則沒送達：worker one 1 則" in told and "SENT_MAIL" not in silent, (told, silent))
+    check("ki424: one that may wait is told apart", "1 則說好等對方整輪結束" in told, told)
+
+    # the Stop hook: the user sees it, nothing is blocked, the model is not woken
+    cfg = director / "director_work.json"
+    cfg.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    for folder in (repo, director):  # nothing of its own to block for
+        (folder / "RESUME_STATE.md").write_text("# RESUME\n\n## TODO\n- [x] done\n", encoding="utf-8")
+
+    def stop(session=world.me, **more):
+        code, out, err = run([HERE / "hook_json.py", "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", cfg], json.dumps(dict({
+            "session_id": session, "cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": False,
+            "last_assistant_message": "ok"}, **more)), cwd=repo)
+        return code, out, (json_answer(out) or {}).get("systemMessage", "")
+    path.write_text(path.read_text(encoding="utf-8").replace('"沒送達"', '"已寄"'), encoding="utf-8")
+    world.send("worker one", "開始做第六件", now - 1000, number="id-11")
+    code, out, seen = stop()
+    check("ki424: at the stop the user sees the list", code == 0 and "2 則沒送達" in seen, out)
+    check("ki424: it blocks nothing and does not wake the model", not is_blocked(code, out) and "SENT_MAIL" not in model_sees("Stop", code, out), out)
+    check("ki424: the model has it at the first tool call of the next turn", "2 則沒送達" in after("Read", {"file_path": "a"}))
+    check("ki424: another conversation is not told", "SENT_MAIL" not in stop(session="s-other")[2])
+    code, out, err = run([HERE / "sent_mail.py", "drop", "M-2", "--why", "已改用電話說"], cwd=repo)
+    check("ki424: one that needs no sending again is taken off, with the reason", code == 0 and "DROPPED M-2" in out
+          and "1 則沒送達" in stop()[2], out + err)
+    code, out, err = run([HERE / "sent_mail.py", "list"], cwd=repo)
+    check("ki424: list shows every row with its state", code == 0 and "已送達 1" in out and "已改用電話說" in out, out + err)
+    path.write_text("not a book", encoding="utf-8")
+    check("ki424: a book that cannot be read is said after a tool call, at the stop and to the model",
+          "NOT_CHECKED sent_mail.py" in after("SendMessage", {"to": "worker one", "message": "x"}, {"success": True})
+          and "NOT_CHECKED sent_mail.py" in stop()[2])
+    check("ki424: and it is not written over", path.read_text(encoding="utf-8") == "not a book")
+
+
 def prelock_gate(tmp, name):
     """A project whose brief is not approved yet, and a function that runs one call through spec_gate_hook.py."""
     repo, tools = project(tmp, name)
@@ -3385,8 +3762,8 @@ def test_c4v_variant_json(tmp):
           out[-600:] + err[-300:])
     gate = HERE / "spec_gate_hook.py"
     rules = getattr(load_module(gate, "cld_gate_for_variant_test"), "BLOCK_RULES", [])
-    check("variant A1: four CLD_ rules, G54 refined by the session rule",
-          [r["id"] for r in rules] == ["CLD_SPEC_GATE", "CLD_SPEC_APPROVE", "CLD_SELF_WRITE", "CLD_SESSION_DELETE"]
+    check("variant A1: five CLD_ rules, G54 refined by the session rule",
+          [r["id"] for r in rules] == ["CLD_SPEC_GATE", "CLD_SPEC_APPROVE", "CLD_SELF_WRITE", "CLD_SESSION_DELETE", "CLD_STUCK_MAIL"]
           and rules[3].get("refines") == "G54", [r.get("id") for r in rules])
     copy = tmp / "variant-mutant"
     shutil.copytree(TOOLS, copy / "tools", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -4712,7 +5089,9 @@ def all_groups():
                      test_ki_020_stash_reflog, test_ki_205_quoted_paths, test_ki_264_cld_selftest_only,
                      test_ki_284_transcripts_behind_a_junction, test_ki_285_no_transcript_degrades,
                      test_ki_311_read_only_filters_run, test_ki_310_the_users_own_yes_approves,
-                     test_ki_286_chat_line_switches_the_gate,
+                     test_ki_286_chat_line_switches_the_gate, test_ki_286_the_users_words_let_claude_switch_it_off,
+                     test_ki_424_the_36_lost_messages, test_ki_424_not_known_is_not_lost,
+                     test_ki_424_before_and_after_sending,
                      test_identity) + ((test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE")
                                      else ())
 

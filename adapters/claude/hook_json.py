@@ -32,6 +32,9 @@ What is not given that way, when its text is new, waits in the project's box
 (tools/notices.py) for the next tool call. A box that cannot be written: every new line is given at once; when
 stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT).
 
+What was sent and did not arrive (6.0.0 KI-424, sent_mail.py) is added when stop_gate.py ran: the user sees the list now, and it
+waits in the box for the model's next tool call. It only lists: it neither blocks nor wakes the model.
+
 A check that is broken (6.0.0 KI-411): before, exit 1. Under Stop only the user's screen said so; before a tool call
 "onFailure": "block" stopped every call, reads too. Now the model hears it in the field it gets, with the repair the
 first time, and work goes on. The danger guard does not run through this file: broken, it still blocks. Nor does broken
@@ -242,6 +245,23 @@ def keep(box, state, session, mine, base, wait, now_given):
         return not wait
 
 
+def with_sent_mail(value, call, tool):
+    """VALUE with the messages of this conversation that did not arrive (sent_mail.py), for the user."""
+    path = HERE / "sent_mail.py"
+    try:
+        lines = load(path, "dw_cld_sent_mail").at_stop(call)
+    except Exception as error:  # noqa: BLE001 - said, and the stop goes on
+        lines = [not_checked(call, path, type(error).__name__, "寄出的訊息有沒有送達，這次沒有查")]
+        box, state = mailbox(call, tool)
+        if box is not None:
+            box.post(state, f"sent_mail:{call.get('session_id') or '-'}", lines[0], session=str(call.get("session_id") or "-"))
+    if not lines:
+        return value
+    value = dict(value or {})
+    value["systemMessage"] = "\n".join(x for x in (value.get("systemMessage"), *lines) if x)
+    return value
+
+
 def answer(event, code, out, err, call, argv):
     """The JSON value for Claude Code from the base tool's (exit code, stdout, stderr), or None for nothing."""
     try:
@@ -288,6 +308,8 @@ def main(argv):
             err = done.stderr.decode("utf-8", "replace")
             value = answer(event, done.returncode, done.stdout.decode("utf-8", "replace"), err, call, tool)
             err = "" if done.returncode == 2 else err
+    if event == "Stop" and pathlib.Path(tool[0]).stem == "stop_gate" and not os.environ.get("DW_HOOK_SAMPLE"):
+        value = with_sent_mail(value, call, tool[0])
     if value:
         sys.stdout.write(json.dumps(value) + "\n")
     sys.stderr.write(err)

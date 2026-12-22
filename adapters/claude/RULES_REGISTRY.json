@@ -1,6 +1,6 @@
 {
   "schema": "dw-rules-registry/1",
-  "about": "The cld variant's rules (5.0.0 C4V A9): how each normative sentence of adapters/claude/README.md is put into practice. tools/rules_registry.py check reads tools/RULES_REGISTRY.json plus this file. 5.0.0 C4S: the four block rules (CLD_SPEC_GATE, CLD_SPEC_APPROVE, CLD_SELF_WRITE, CLD_SESSION_DELETE) are rows here; their purpose, why not only remind, legal exit and counter-examples are the BLOCK_RULES table of adapters/claude/spec_gate_hook.py, which VARIANT.json block_rule_modules names and which rules_registry (base C4B B1) and rules_purpose_check.py read.",
+  "about": "The cld variant's rules (5.0.0 C4V A9): how each normative sentence of adapters/claude/README.md is put into practice. tools/rules_registry.py check reads tools/RULES_REGISTRY.json plus this file. 5.0.0 C4S: the block rules (CLD_SPEC_GATE, CLD_SPEC_APPROVE, CLD_SELF_WRITE, CLD_SESSION_DELETE, 6.0.0 CLD_STUCK_MAIL) are rows here; their purpose, why not only remind, legal exit and counter-examples are the BLOCK_RULES table of adapters/claude/spec_gate_hook.py, which VARIANT.json block_rule_modules names and which rules_registry (base C4B B1) and rules_purpose_check.py read.",
   "rules": [
     {
       "id": "CLD_SPEC_GATE",
@@ -54,6 +54,18 @@
         "test_ki_166_session_delete_cld"
       ],
       "added": "5.0.0"
+    },
+    {
+      "id": "CLD_STUCK_MAIL",
+      "layer": "cld",
+      "source": "adapters/claude/README.md#寄出不等於收到（6.0.0 KI-424）",
+      "sentence": "收件人是 `local_…` 編號就停，告訴你現在的名字，改用名字寄。真的可以等，就在訊息裡寫「等整輪結束再讀」",
+      "form": "block",
+      "enforced_by": [
+        "adapters/claude/sent_mail.py:stuck",
+        "test_ki_424_before_and_after_sending"
+      ],
+      "added": "6.0.0"
     },
     {
       "id": "CLD_POST_HINTS",

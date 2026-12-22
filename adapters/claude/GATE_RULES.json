@@ -88,7 +88,7 @@
       "doctor.py": {},
       "worktree.py": {"first": ["status", "same", "cwd"]},
       "hooks.py": {"first": ["check"]},
-      "base_sync_check.py": {},
+      "base_sync_check.py": {}, "sent_mail.py": {"first": ["list", "drop", ""]},
       "setup_check.py": {},
       "choice_reconcile.py": {},
       "resume_archive.py": {},

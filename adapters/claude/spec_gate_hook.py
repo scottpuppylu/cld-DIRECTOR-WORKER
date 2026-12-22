@@ -30,12 +30,15 @@ prior-art survey, approved snapshot = this exact brief) a call runs only when it
 Everything else waits for the brief (exit 2; the reason goes to Claude on stderr): product code, branches,
 worktrees, workers (Agent, claude -p, start_session), other MCP tools, unknown tools.
 
-Always blocked, also after the brief passes: an approval nothing checks against the user's words: `spec_gate.py approve`
+Always blocked, also after the brief passes, with the gate off and in every conversation: a message to a `local_...`
+conversation number that does not say it may wait (6.0.0 KI-424, sent_mail.py): it is read when that conversation's whole turn
+is over, and the sender thinks the work has started. An approval nothing checks against the user's words: `spec_gate.py approve`
 without --from-chat (approve anywhere in the arguments) or with a --reader or a --transcript outside the transcripts
 folder, `gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR; 5.0.0: also with a variable as the runner,
 `$PY spec_gate.py approve`, and inside a powershell -EncodedCommand), and any approval, or approval_hook.py switch, by a
 subagent or a worker (6.0.0 KI-352 / KI-372: the Director reads the user's words and records them). approval_hook.py switch
-off is blocked for every conversation, as in 5.1.0: the gate off is less protection, so the user runs that line himself.
+off is blocked too, unless the Director runs it alone on its line, for this conversation only, and the user's words for it are
+in the transcript (approval_hook.consented_off): the gate off is less protection, so Claude never decides it.
 `approve --from-chat`, its --help and approval_hook.py switch on / status from the main conversation run, also before the
 brief passes. Also deleting a
 session (a delete_session-type MCP tool, or rm / del / Remove-Item... of a path in the
@@ -708,7 +711,7 @@ def chat_approval(args, call):
 def approves(commands, call=None):
     """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot) without checking the
     user's words, or None. 6.0.0 KI-352: approve --from-chat, --help and approval_hook.py
-    switch on / status are no such command; switch off is (5.1.0: Claude never switches the gate off).
+    switch on / status are no such command; switch off is (gate() then asks for the user's words: own_switch_off).
     cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
     prefix (--snap, --snaps=DIR)."""
     for name, rest, word in commands:
@@ -1143,6 +1146,18 @@ def this_project(target, repo, director, cwd, common):
     return False
 
 
+def stuck_mail(call):
+    """6.0.0 KI-424: (why this message would wait for the recipient's whole turn, or None; the line that says it could not be
+    looked at). sent_mail.py decides, from the recipient field alone."""
+    if not re.match(r"SendMessage$|mcp__.*send_message$", str(call.get("tool_name") or "")):
+        return None, []
+    path = HERE / "sent_mail.py"
+    try:
+        return load(path, "dw_cld_sent_mail").stuck(call), []
+    except Exception as error:  # noqa: BLE001 - a broken look is said, never a reason to stop a message
+        return None, broken(call, path, type(error).__name__, "這次沒有查收件人是不是對話編號")
+
+
 def reasons(call, a, rules, common, guard):
     """(always, gated): why the call is blocked even after the brief passes, and why it waits for the brief."""
     tool, given = call.get("tool_name"), call.get("tool_input")
@@ -1150,6 +1165,9 @@ def reasons(call, a, rules, common, guard):
     cwd = call.get("cwd") if isinstance(call.get("cwd"), str) and call.get("cwd") else None
     if not isinstance(tool, str) or not tool:
         return None, "tool: the call names no tool"
+    stuck = stuck_mail(call)[0]
+    if stuck:
+        return f"mail: {stuck}", None  # 6.0.0 KI-424
     if tool in rules["free_tools"]["names"]:
         return None, None
     if tool in WRITE_TOOLS:
@@ -1433,12 +1451,53 @@ def guard_state_dir(tools, repo):
 
 
 def switch_note(call):
-    """How the gate is switched off: a line for the user. Claude runs it: blocked, as in 5.1.0."""
+    """How the gate is switched off, once the user wants that."""
     session = call.get("session_id") if isinstance(call, dict) else None
-    return ("使用者說過不要這道閘門時：關閉是放鬆安全，Claude 不能代關，要由使用者自己在終端機跑。你用 consent.py messages 查到"
-            "他那則訊息的編號，填好這一行交給他："
+    return ("使用者不要這道閘門時：要有他的話才能關，Claude 不能自己決定。他還沒說清楚，就用選項卡問一次，題目寫明「關閉規格閘門」；"
+            "他打字或點選都算，不用他跑指令。用 consent.py messages 查那則的編號，由主對話單獨跑這一行（只關這個對話、只算這一次）："
             f'python -I -X utf8 "{(HERE / "approval_hook.py").as_posix()}" switch off --message <編號> --session {session or "<對話編號>"}'
-            "（只關這個對話就加 --only-session）。不想關，就把規格談完、請他同意，閘門就會放行。")
+            " --only-session 。整個專案都要關，由使用者自己在終端機跑同一行、拿掉 --only-session。"
+            "不想關，就把規格談完、請他同意，閘門就會放行。")
+
+
+def own_switch_off(call, a, guard, tools):
+    """None when this call is the one form of `approval_hook.py switch off` the Director may run and the user's words for it
+    are on record, else why it is blocked. The form: nothing else on the line, this project's own file, this conversation."""
+    who = not_director(call)
+    if who:
+        return f"by {who}：使用者的話由總監讀、總監記"
+    tool, command = call.get("tool_name"), (call.get("tool_input") or {}).get("command")
+    form = "只能單獨一行，照下面那個寫法跑"
+    if not isinstance(command, str) or re.search(r"[\n\r;&|<>`$()]", command.strip()):
+        return form
+    try:
+        commands = simple(command.strip(), SHELL_TOOLS[tool], guard)
+        script, args = script_of(*commands[0]) if len(commands) == 1 else (None, [])
+    except (Unsplittable, TypeError, KeyError):
+        return form
+    own = pathlib.Path(a.director) / "adapters" / "claude" / "approval_hook.py"
+    if script is None or key(os.path.join(str(call.get("cwd") or ""), script)) != key(own):
+        return f"要跑的是這個專案自己的 {own.as_posix()}"
+    given, i, only = {}, 2, False
+    while i < len(args):
+        name, _, value = args[i].partition("=")
+        if args[i] == "--only-session":
+            only = True
+        elif name in ("--message", "--session", "--read") and name not in given:
+            if not value:
+                i += 1
+                value = args[i] if i < len(args) else ""
+            given[name] = value
+        else:
+            return form
+        i += 1
+    if args[:2] != ["switch", "off"] or not given.get("--message"):
+        return form
+    if given.get("--session") != call.get("session_id"):
+        return "--session 要是這個對話自己的編號"
+    if not only:
+        return "Claude 代跑只能關這個對話，要加 --only-session"
+    return load(HERE / "approval_hook.py", "dw_cld_approval").consented_off(call, a.director, tools, given["--message"])
 
 
 def gate(call, argv):
@@ -1457,15 +1516,18 @@ def gate(call, argv):
     common, guard = load(tools / "_common.py", "dw_common"), load(tools / "hook_guard.py", "hook_guard")
     rules = load_rules(a.rules or HERE / "GATE_RULES.json")
     always, why = reasons(call, a, rules, common, guard)
+    refused = own_switch_off(call, a, guard, tools) if always and SWITCH_OFF in always else None
+    if always and SWITCH_OFF in always and refused is None:
+        return remind(call, tools, a.director, ["SPEC_GATE_OFF: 使用者的原話已記在同意紀錄裡，只關這個對話、只算這一次；回報時寫出來"])
     if always:
-        return blocked(always, [switch_note(call) if SWITCH_OFF in always else APPROVE_NOTE if always.startswith("approve:") else
+        return blocked(always, [] if always.startswith("mail:") else [f"  - {refused}", switch_note(call)] if refused else [APPROVE_NOTE if always.startswith("approve:") else
                                 "對話紀錄是證據，只封存不刪除（docs/11）：改用 mcp__ccd_session_mgmt__archive_session，"
                                 "或把檔案 mv 到封存資料夾，再回報總監。" if always.startswith("session:") else
                                 "這是規格閘門自己的檔（或 Claude Code 的 hook 設定、對話紀錄），Write / Edit 一律不改；"
                                 "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:
         remember(call, a.director, common, tools)
-        return remind(call, tools, a.director, aside_news(call, a, common, tools))
+        return remind(call, tools, a.director, [*stuck_mail(call)[1], *aside_news(call, a, common, tools)])
     approval = load(HERE / "approval_hook.py", "dw_cld_approval")
     session = call.get("session_id")
     off, switch = approval.switched_off(common, a.director, tools, session)  # 5.1.0 KI-286: the user's own decision
@@ -1513,8 +1575,8 @@ BLOCK_RULES = [
      "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
      "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
              "(使用者確認原話): the gate looks it up by itself, and says which messages to read when he said more; "
-             "a user who does not want this gate runs the line the block shows (approval_hook.py switch off --message ID; Claude "
-             "cannot run it, as in 5.1.0); a conversation of another matter writes down once "
+             "for a user who does not want this gate the Director runs the line the block shows with the id of his answer "
+             "(approval_hook.py switch off --message ID --only-session); a conversation of another matter writes down once "
              "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
@@ -1523,10 +1585,11 @@ BLOCK_RULES = [
                    ["Write", "~/.claude/projects/p/memory/note.md"]]},
     {"id": "CLD_SPEC_APPROVE",
      "purpose": "only the user approves the brief: an approval that is not checked against his words never runs, nor one "
-                "a subagent or a worker records; nor does Claude switch the gate off (approval_hook.py switch off)",
+                "a subagent or a worker records; nor does the gate go off (approval_hook.py switch off) without his words",
      "why_not_remind": "an approval Claude gives itself is no approval; afterwards nobody can tell who approved",
      "exit": "the Director quotes the user's yes on the card and runs spec_gate.py approve --from-chat (or lets the gate "
-             "do it); a subagent or worker reports the user's message to the Director; the user runs switch off himself",
+             "do it); a subagent or worker reports the user's message to the Director; for switch off the Director asks once "
+             "(a card or the chat) and runs the line the block shows, which looks the answer up",
      "negatives": [["Bash", "python DIRECTOR/tools/spec_gate.py check"], ["Bash", "$PY tools/other.py approve"],
                    ["Bash", "python DIRECTOR/tools/spec_gate.py approve --from-chat"],
                    ["Bash", "python DIRECTOR/tools/spec_gate.py approve --help"],
@@ -1549,8 +1612,16 @@ BLOCK_RULES = [
      "exit": "archive the session (mcp__ccd_session_mgmt__archive_session) or mv the file into an archive folder",
      "negatives": [["mcp__ccd_session_mgmt__archive_session", ""], ["Bash", "rm notes/projects/abc.jsonl"],
                    ["Bash", "ls ~/.claude/projects"], ["Bash", "rm ~/.claude/projects/p/memory/old.md"]]},
+    {"id": "CLD_STUCK_MAIL",
+     "purpose": "a job handed over reaches the one who is to do it at once: a message to a local_ conversation number is only read "
+                "when the recipient's whole turn is over, while the sender counts the job as started (KI-424)",
+     "why_not_remind": "a reminder arrives after the message is in the queue; it cannot be taken back, and the job stands still",
+     "exit": "send it to the name (the block gives it, or ListAgents); a message that may wait says 等整輪結束再讀 and goes",
+     "negatives": [["SendMessage", "a0123456789abcdef", "再補一個測試"], ["SendMessage", "worker-two [ab12cd]", "開始做"],
+                   ["SendMessage", "local_00000000-0000-4000-8000-000000000001", "不急，等整輪結束再讀：清單更新了"],
+                   ["SendMessage", "uds:\\\\.\\pipe\\LOCAL\\cc-msg-00", "收到"], ["mcp__mail__send_message", "local_club@example.invalid", "開始做"]]},
 ]
-PROBE_KINDS = {"CLD_SPEC_APPROVE": "approve:", "CLD_SELF_WRITE": "self:", "CLD_SESSION_DELETE": "session:"}
+PROBE_KINDS = {"CLD_STUCK_MAIL": "mail:", "CLD_SPEC_APPROVE": "approve:", "CLD_SELF_WRITE": "self:", "CLD_SESSION_DELETE": "session:"}
 
 
 def false_block_probe(rule_id, negative):
@@ -1559,7 +1630,7 @@ def false_block_probe(rule_id, negative):
     file and the base hook_guard / _common of this checkout (../../tools) or of the install (DIRECTOR/tools beside
     DIRECTOR/adapters/claude): both sit two folders above this file."""
     import tempfile
-    tool, value = negative[0], negative[1] if len(negative) > 1 else ""
+    tool, value, text = (list(negative) + ["", ""])[:3]
     if tool in READ_TOOLS:
         return False  # main() answers a read before anything else
     tools = HERE.parent.parent / "tools"
@@ -1575,7 +1646,8 @@ def false_block_probe(rule_id, negative):
         a = argparse.Namespace(tools=str(director / "tools"), brief=str(director / "BRIEF.md"), director=str(director),
                                snapshot_dir=None)
         value = os.path.expanduser(value) if tool in WRITE_TOOLS else value
-        given = ({"file_path": value} if tool in WRITE_TOOLS else {"command": value} if tool in SHELL_TOOLS else {})
+        given = ({"file_path": value} if tool in WRITE_TOOLS else {"command": value} if tool in SHELL_TOOLS else
+                 {"to": value, "message": text} if text else {})
         always, why = reasons({"tool_name": tool, "tool_input": given, "cwd": folder}, a, rules, common, guard)
     if rule_id == "CLD_SPEC_GATE":
         return bool(always or why)

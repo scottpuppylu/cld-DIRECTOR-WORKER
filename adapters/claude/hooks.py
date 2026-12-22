@@ -8,7 +8,7 @@
 
 --tools is the project's installed base tools (install.py install --to DIRECTOR/tools). apply:
   1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, approval_hook.py, GATE_RULES.json, hooks.py,
-     hook_json.py, VARIANT.json) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
+     hook_json.py, sent_mail.py, VARIANT.json) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
      into a rules checkout that may move;
      5.0.0 C4V (A10 / CLD4): DIRECTOR/tools/guard_check.py is the base one (BOOTSTRAP step 11, install.py puts it
      there); apply writes the base copy only when it is missing or is the old cld copy (`dw-cld-guard-check` mark);
@@ -114,7 +114,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 FILES = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "GATE_RULES.json", "hooks.py",
-         "hook_json.py", "VARIANT.json")  # 5.0.0 C4V: VARIANT.json beside the installed tools (doctor hooks, approval_how)
+         "hook_json.py", "sent_mail.py", "VARIANT.json")  # 5.0.0 C4V: VARIANT.json beside the installed tools (doctor hooks, approval_how)
 # 5.0.0 C4S (KI-263): the C4V cld guard_check.py layer is gone (base settings_replaced + the GUARDS.md row below)
 GUARDS_ROW = "cld hooks（hooks.py check）"
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")

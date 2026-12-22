@@ -21,8 +21,13 @@ Approving the brief (the spec gate asks settle() when a call waits for the brief
   record is worth nothing. A host that writes no origin on any user line (KI-018): a typed line counts, and the gate
   says DEGRADED reason=no_origin_kind; as soon as one user line has an origin, a line without it is not the user's.
 
-Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354). Off is less protection: the user runs the line himself in a
-terminal, the Director fills in the numbers for him; run by Claude it is blocked, as in 5.1.0. On may be run by the Director:
+Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354). Off is less protection, so it rests on the user's words: the spec
+gate lets the Director run it for this conversation only (--only-session) when consented_off() finds the facts, and keeps
+them in the consent records of the base (tools/consent.py), where the final report shows them. The facts: a person said
+it in this conversation; what he answered (a question card, or what the Director wrote right before it) or he himself names
+this gate; the Director has read everything he said since; that message switched nothing off before. What he meant is
+the Director's to read. Without them Claude is blocked, as in 5.1.0; the user can always run the line himself in a terminal.
+On may be run by the Director:
   <PY> -I -X utf8 <D>/adapters/claude/approval_hook.py switch off|on --message ID [--only-session] [--read ID]
   <PY> -I -X utf8 <D>/adapters/claude/approval_hook.py status
   ID      the user's message (`consent.py messages` lists them). It must be his, in the conversation --session names.
@@ -50,6 +55,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 SWITCH_KIND, SWITCH = "dw-cld-spec-gate-switch", "SPEC_GATE_SWITCH.json"  # 5.1.0 KI-286
 ROLE_ENV = "DW_SESSION_ROLE"
+GATE_NAME = "規格閘門"  # what a question about switching it off has to name, as a branch to delete is named by its name
 
 
 def load(path, name):
@@ -298,6 +304,65 @@ def digest(text):
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
 
+def off_action(director, session):
+    """What the user agreed to, as a record of consent.py: this gate, of this project, in this conversation."""
+    return {"kind": "spec-gate-off", "gone": False, "repo": os.path.normcase(os.path.realpath(director)), "remote": session,
+            "names": [GATE_NAME], "url": None, "text": f"關閉{GATE_NAME}（只有這個對話）",
+            "folder": str(pathlib.Path(director).resolve().parent)}
+
+
+def off_grants(consent, call_cwd, action):
+    """(book, its grants to switch this gate off) of this conversation."""
+    book = next((b for b in consent.books(consent.places(call_cwd, action["folder"])) if b["session"] == action["remote"]), None)
+    return book, [g for g in book["grants"] if consent.fits(g, action)] if book else []
+
+
+def question_before(consent, source, offset):
+    """The id of what the Director wrote between the user's previous message and the one at OFFSET, when it names this gate."""
+    while offset > 0:
+        offset, raw = consent.line_at(source, offset - 1)
+        entry = None if b'"api-request' in raw[:400] else consent.entry_of(raw)
+        if not entry or entry.get("isSidechain"):
+            continue
+        told = consent.spoken(entry)
+        if told and told["sure"]:
+            return None
+        if entry.get("type") == "assistant" and entry.get("uuid") and GATE_NAME in consent.words_of(entry):
+            return entry["uuid"]
+    return None
+
+
+def consented_off(call, director, tools, message):
+    """None when the user's words on record let the Director switch this gate off for this conversation, else why not (see the
+    top of this file). The first time the record is made here; the checks are those of the base consent.py."""
+    session, source = call.get("session_id"), call.get("transcript_path")
+    if not isinstance(session, str) or not session or not isinstance(source, str) or not os.path.isfile(source) \
+            or in_projects(source) is None:
+        return "讀不到這個對話的紀錄，程式對不到使用者的話"
+    consent, action = load(pathlib.Path(tools) / "consent.py", "dw_cld_consent"), off_action(director, session)
+    # the base knows the actions of git; this one is given to it as it is. A changed git remote has no part in it.
+    consent.resolve, consent.remote_changed = (lambda words, cwd: action), (lambda path, offset: False)
+    cwd = call.get("cwd") if isinstance(call.get("cwd"), str) else None
+    try:
+        if any(r.get("message_id") == message and r["want"] == "off" for r in decisions(read_record(switch_path(director)))):
+            return f"訊息 {message} 已經關過一次；同意只算那一次，要再關就再問使用者"
+        mine = [g for g in off_grants(consent, cwd, action)[1] if g["message"]["id"] == message]
+        if any(g["state"] != "open" for g in mine):
+            return f"訊息 {message} 的同意已經結束（用過，或你讀過後面的話，記成改了或取消）；要關就再問使用者"
+        if not mine:
+            entry, cite = consent.place(source, message)
+            told = consent.spoken(entry)
+            if not told or entry.get("toolDenialKind"):
+                return f"訊息 {message} 不是使用者的回答（可能是助理、背景通知、別的對話，或他按了拒絕）"
+            asked = None if GATE_NAME in told["text"] else question_before(consent, source, cite["offset"])
+            if asked is None and GATE_NAME not in told["text"]:
+                return f"訊息 {message} 和它前面你問的話都沒有講到「{GATE_NAME}」，對不出他答應的是關這道閘門"
+            consent.grant(message, [], cwd, session, source, context=[asked] if asked else [])
+        return consent.check(action, call)[1] or None
+    except (consent.NoConsent, OSError) as error:
+        return str(error)
+
+
 def switch(a, out=print):
     """Record the user's decision. 0 recorded, 1 the user's words have to be read first, 2 it cannot be recorded."""
     common, consent = load(a.tools / "_common.py", "dw_common"), load(a.tools / "consent.py", "dw_cld_consent")
@@ -313,7 +378,11 @@ def switch(a, out=print):
             raise consent.NoConsent(f"訊息 {a.message} 不是使用者說的（可能是助理、背景通知或別的對話）")
         if in_projects(source) is None:
             raise consent.NoConsent("對話紀錄不在 Claude Code 的 projects 資料夾裡")
-        later = [m for m in consent.once(consent.said_since(source, cite["offset"])[0]) if m["id"] != said["id"]]
+        session = str(entry.get("sessionId") or pathlib.Path(source).stem)
+        book, grants = off_grants(consent, None, off_action(a.director, session)) if a.want == "off" else (None, [])
+        read = {i for i, how in book["read"].items() if consent.VERDICTS.get(how.get("verdict"))} if book else ()
+        later = [m for m in consent.once(consent.said_since(source, cite["offset"])[0])
+                 if m["id"] != said["id"] and m["id"] not in read and m.get("was") not in read]
     except (consent.NoConsent, OSError) as error:
         out(f"SPEC_GATE_SWITCH: NOT_RECORDED {error}")
         return 2
@@ -323,7 +392,7 @@ def switch(a, out=print):
             out(f"  [{m['id']}] {m['text'][:600]}")
         out(f"  讀完決定沒有變，就再跑一次並加 --read {later[-1]['id']}；改了就照新的做，看不懂就用選項卡問使用者")
         return 1
-    path, session = switch_path(a.director), str(entry.get("sessionId") or pathlib.Path(source).stem)
+    path = switch_path(a.director)
     old = read_record(path) if path.is_file() else None
     past = (old or {}).get("history")
     past = [*(past if isinstance(past, list) else []), {k: v for k, v in (old or {}).items() if k != "history"}]
@@ -333,6 +402,10 @@ def switch(a, out=print):
               "verified": True, **({"only_session": session} if a.only_session else {}), "history": [p for p in past if p]}
     path.parent.mkdir(parents=True, exist_ok=True)
     write_record(common, path, record)
+    if any(g["state"] == "open" for g in grants):  # it is done: the words count once
+        for g in grants:
+            g["state"] = "done" if g["state"] == "open" else g["state"]
+        consent.save(book)
     out(state_line(record, session))
     return 0
 
