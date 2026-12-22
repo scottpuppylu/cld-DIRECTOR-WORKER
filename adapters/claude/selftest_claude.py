@@ -3772,7 +3772,8 @@ def test_ki_100_cld_stamp_any_fraction(tmp):
     """5.0.0 KI-100 (C1C sync item 6): a transcript line written with 1, 2, 4, 5, 7, 8 or 9 fraction digits (JS, .NET 7, Go)
     could not be read by Python 3.9 and the user's yes never matched. 5.2.0: cld reads no time itself any more, the base
     _runtime.parse_iso does. Expected values: the same instant read by hand, microseconds = the first 6 digits padded with
-    zeros; the gate takes a yes whose line has any of these forms, and none whose time cannot be read."""
+    zeros; the gate takes a yes whose line has any of these forms. What comes first is told by the place in the
+    conversation; the time only keeps a yes from before the last approval out (base spec_gate.older)."""
     parse = load_module(TOOLS / "_runtime.py", "cld_ki100_runtime").parse_iso
     want = datetime.datetime(2026, 12, 12, 2, 49, 3, tzinfo=datetime.timezone.utc)
     cases = {"1Z": 100000, "12Z": 120000, "1234Z": 123400, "12345Z": 123450, "123Z": 123000, "1234567Z": 123456,
@@ -3788,14 +3789,17 @@ def test_ki_100_cld_stamp_any_fraction(tmp):
     os.utime(brief, (old, old))
     hook = [HERE / "spec_gate_hook.py", "--tools", tools, "--brief", brief, "--director", director]
     second = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    for stamp, passes in ((f"{second}.1Z", True), (f"{second}.1234567Z", True), (f"{second}.123456789+00:00", True),
-                          ("yesterday", False)):
+    older = load_module(TOOLS / "spec_gate.py", "cld_ki100_spec_gate").older
+    for text in cases:
+        check(f"ki 100: a yes at .{text} is before the next approval and not before the last one",
+              older(f"2026-12-12T02:49:03.{text}", want + datetime.timedelta(seconds=1))
+              and not older(f"2026-12-12T02:49:03.{text}", want), text)
+    for stamp in (f"{second}.1Z", f"{second}.1234567Z", f"{second}.123456789+00:00"):
         shutil.rmtree(director / "brief-history", ignore_errors=True)
         talk = conversation(typed(WORDS, timestamp=stamp))
         code, _, err = run(hook, json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(repo / "src" / "a.py")},
                                              "cwd": str(repo), "session_id": talk.stem, "transcript_path": str(talk)}))
-        check(f"ki 100: a yes written at {stamp[19:] or stamp} {'approves' if passes else 'does not approve'}",
-              code == (0 if passes else 2), f"{code} {err[-400:]}")
+        check(f"ki 100: a yes written at {stamp[19:]} approves", code == 0, f"{code} {err[-400:]}")
 
 
 def test_ki_062_cld_git_sealed(tmp):
