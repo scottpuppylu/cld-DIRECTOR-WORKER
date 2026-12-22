@@ -2262,7 +2262,7 @@ def test_ki_273_cld_config_keys(tmp):
 
 
 FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "GATE_RULES.json",
-                    "hooks.py", "hook_json.py", "VARIANT.json")
+                    "hooks.py", "hook_json.py", "sent_mail.py", "VARIANT.json")
 
 
 def test_ki_018_approval_without_origin_kind(tmp):
