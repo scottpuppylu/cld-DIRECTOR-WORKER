@@ -30,17 +30,26 @@ prior-art survey, approved snapshot = this exact brief) a call runs only when it
 Everything else waits for the brief (exit 2; the reason goes to Claude on stderr): product code, branches,
 worktrees, workers (Agent, claude -p, start_session), other MCP tools, unknown tools.
 
-Always blocked, also after the brief passes: `spec_gate.py approve` (approve anywhere in the arguments),
-`gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR) and approval_hook.py from a shell (only the user
-approves; 5.0.0: also with a variable as the runner, `$PY spec_gate.py approve`, and inside a powershell
--EncodedCommand), deleting a session (a delete_session-type MCP tool, or rm / del / Remove-Item... of a path in the
+Always blocked, also after the brief passes: an approval nothing checks against the user's words: `spec_gate.py approve`
+without --from-chat (approve anywhere in the arguments) or with a --reader or a --transcript outside the transcripts
+folder, `gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR; 5.0.0: also with a variable as the runner,
+`$PY spec_gate.py approve`, and inside a powershell -EncodedCommand), and any approval, or approval_hook.py switch, by a
+subagent or a worker (5.2.0 KI-352 / KI-372: the Director reads the user's words and records them). `approve --from-chat`,
+its --help and approval_hook.py switch / status from the main conversation run, also before the brief passes. Also deleting a
+session (a delete_session-type MCP tool, or rm / del / Remove-Item... of a path in the
 session transcripts folder; 5.0.0 KI-166, GATE_RULES.json session_delete; archive instead), and Write / Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, a .claude/settings*.json or
-the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects).
+the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects; 5.2.0 KI-353: a project's memory/ folder there holds
+Claude's own notes and is written freely).
 
-cld.4: the user approves in the chat. approval_hook.py (UserPromptSubmit) writes a pending record when the user
-types 「核准規格」; here, on a gated call, approval_hook.settle accepts the brief only with a record backed by a line
-the user typed (origin human in the session transcript) and then writes the snapshot. A snapshot with no such
-record (spec_gate.py approve run by hand) does not open the gate.
+cld.4 / 5.2.0 (KI-372): the user approves in the chat, in his own words. On a gated call approval_hook.settle looks for the
+words the card quotes (使用者確認原話) in a line a person sent in this conversation and writes the approval; when he said more than
+that, the block shows it (READ_FIRST) and the one command that records it. A snapshot with no such record does not open the
+gate. While the user has the gate switched off, the approval is still written when the facts are there (KI-352).
+
+5.2.0 (KI-354): the gate is for the conversations of this project's Director and workers. One is known by
+runtime.roles.director_sessions, DW_SESSION_ROLE, a linked worktree, or because it wrote a file in DIRECTOR/ (kept in
+DIRECTOR/.dw_state/gate_sessions.json). Another conversation in the same folder waits for nothing and is told so once, but only
+while a known one was active in the last 24 hours; with none, every conversation counts as the Director's, as before.
 
 When the brief passes, every other call runs. The brief is read on each gated call (no cache), so a brief edited
 after approval (CHANGED) closes the gate again at once. A hook input that is not a JSON object, a brief that cannot be
@@ -56,6 +65,7 @@ import os
 import pathlib
 import re
 import sys
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 READ_TOOLS = ("Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch")
@@ -71,8 +81,12 @@ ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 BRANCH_LIST = {"-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "--column",
                "--no-column", "--color", "--no-color", "-i", "--ignore-case", "--omit-empty"}
 BRANCH_VALUE = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--abbrev"}
-APPROVE_NOTE = ("規格只能由使用者自己核准：請使用者在對話裡打一句「核准規格」（不用開終端機）。Claude 不代跑核准指令，"
-                "也不寫核准紀錄。")
+APPROVE_NOTE = ("規格只能由使用者自己核准，程式要對得到他說的話。總監讀到使用者同意後，把原話抄進初衷卡「使用者確認原話」，再由主對話跑 "
+                "`python -I -X utf8 <DIRECTOR>/tools/spec_gate.py approve --brief <初衷卡> --from-chat`（平常不用跑，閘門會自己核對）。"
+                "使用者不用打固定的句子。子代理和工作者把那則訊息回報給總監。")
+ROLE_ENV = "DW_SESSION_ROLE"
+SESSIONS, ACTIVE_HOURS = "gate_sessions.json", 24  # 5.2.0 KI-354
+LATE_SECONDS = 600  # 5.2.0 KI-352: gate off: how often the approval is looked for again
 
 
 class Unsplittable(Exception):
@@ -317,6 +331,7 @@ def first_hit(args, options, takes=""):
 
 
 APPROVE_OPTIONS = {"gate_check.py": ("--snapshot",)}  # cld fix L1: matched with option_hit, so --snap counts
+CHAT_FORM = re.compile(r"\s(?:--from-chat|--help|-h)\b")
 APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|approval_hook|"
                            r"gate_check(?:\.py)?\W[^\n]*--sn(?:a(?:p(?:s(?:h(?:o(?:t)?)?)?)?)?)?(?![\w-])", re.I)
 
@@ -337,8 +352,35 @@ def encoded_texts(command, shell_name, guard):
         return []
 
 
-def approves(commands):
-    """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot), or None.
+def not_director(call):
+    """Why this call is not the Director's own (5.2.0 KI-372: who records the user's words), or None."""
+    call = call if isinstance(call, dict) else {}
+    if call.get("agent_id"):
+        return "a subagent"
+    role = os.environ.get(ROLE_ENV)
+    return f"{ROLE_ENV}={role}" if role and role != "director" else None
+
+
+def chat_approval(args, call):
+    """None when `spec_gate.py approve ARGS` checks the user's words itself (5.2.0 KI-352), else why it may not run."""
+    if any(a in ("-h", "--help") for a in args):
+        return None
+    if not any(option_hit(a, "--from-chat") for a in args):
+        return "without --from-chat"
+    if any(a.split("=", 1)[0] in ("--reade", "--reader") for a in args):  # not --read N, an option of its own
+        return "with a --reader of its own"
+    for i, arg in enumerate(args):
+        if option_hit(arg, "--transcript"):
+            given = arg.split("=", 1)[1] if "=" in arg else (args[i + 1] if i + 1 < len(args) else "")
+            if not os.path.isabs(given) or not any(inside(given, root) for root in transcript_roots(transcripts())):
+                return "with a --transcript outside the transcripts folder"
+    who = not_director(call)
+    return f"by {who}" if who else None
+
+
+def approves(commands, call=None):
+    """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot) without checking the
+    user's words, or None. 5.2.0 KI-352: approve --from-chat, --help and approval_hook.py switch / status are no such command.
     cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
     prefix (--snap, --snaps=DIR)."""
     for name, rest, word in commands:
@@ -353,10 +395,16 @@ def approves(commands):
             continue
         script, args = found
         base = re.split(r"[\\/]", script)[-1].lower()
-        if base == "approval_hook.py":  # cld.4: only Claude Code runs it, with the prompt the user sent
-            return f"{base} {' '.join(args[:3])}".strip()
-        if base == "spec_gate.py" and "approve" in args or first_hit(args, APPROVE_OPTIONS.get(base, ())):
-            return f"{base} {' '.join(args[:3])}".strip()
+        shown, why = f"{base} {' '.join(args[:3])}".strip(), None
+        if base == "approval_hook.py":
+            known = args[:1] and args[0] in ("switch", "status", "-h", "--help")
+            why = "in a form that is not switch / status" if not known else not_director(call) and f"by {not_director(call)}"
+        elif base == "spec_gate.py" and "approve" in args:
+            why = chat_approval(args, call)
+        elif first_hit(args, APPROVE_OPTIONS.get(base, ())):
+            why = "without the user's words"
+        if why:
+            return f"{shown} ({why})"
     return None
 
 
@@ -543,7 +591,7 @@ def inner_redirect(string, shell_name, guard, nulls):
     return ">" if ">" in rest else None
 
 
-def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None):
+def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None, call=None):
     """(always, gated): why the line is always blocked (it approves the brief), and why it waits for the brief."""
     inner = []
     try:
@@ -551,8 +599,10 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None):
     except Unsplittable as error:
         rough = APPROVE_ROUGH.search(command) or next(
             (m for m in map(APPROVE_ROUGH.search, encoded_texts(command, shell_name, guard)) if m), None)  # C4V CLD1
+        if rough and CHAT_FORM.search(command):
+            rough = None  # 5.2.0 KI-352: it names --from-chat; what cannot be read still waits for the brief below
         return ("approve: " + rough.group(0)[:60] if rough else None), f"shell: {error}"
-    approve = approves(commands)
+    approve = approves(commands, call)
     if approve:
         return f"approve: {approve}", None
     gone = session_delete(commands, cwd, rules)
@@ -603,6 +653,20 @@ def transcript_roots(projects):
     return roots
 
 
+def is_memory(path, projects=None):
+    """5.2.0 KI-353: a path in <projects>/<project>/memory: the notes Claude Code has Claude write, not a transcript."""
+    projects = projects or transcripts()
+    real, first = key(path), True
+    for root in transcript_roots(projects):  # the first root is projects itself, the others are project folders
+        if inside(real, root):
+            parts = pathlib.PurePath(os.path.relpath(real, key(root))).parts
+            at = 1 if first else 0
+            if len(parts) > at and parts[at] == "memory" and not real.endswith(".jsonl"):
+                return True
+        first = False
+    return False
+
+
 def session_delete(commands, cwd, rules):
     """5.0.0 KI-166 (G54, cld form): the delete command of the line that names a path in the session transcripts
     folder (or ~/.claude/projects, or a folder a junction in it points at: KI-284) or a folder that holds it, or None. A relative path is read against cwd (after cd: not read)."""
@@ -624,7 +688,8 @@ def session_delete(commands, cwd, rules):
             if folders is None:
                 folders = {root for base in (transcripts(), pathlib.Path.home() / ".claude" / "projects")
                            for root in transcript_roots(base)}
-            if any(inside(path, f) or inside(f, path) for f in folders):  # in it, or the folder holding it
+            if any(inside(path, f) or inside(f, path) for f in folders) and not any(  # in it, or holding it
+                    is_memory(path, base) for base in (transcripts(), pathlib.Path.home() / ".claude" / "projects")):
                 return f"{name} {arg}"
     return None
 
@@ -663,6 +728,8 @@ def write_reasons(tool, given, cwd, a, rules, common, guard):
                           (snapshots, "the snapshot folder"),
                           *((root, "the session transcripts") for root in transcript_roots(config / "projects"))):
         if inside(target, folder):
+            if label == "the session transcripts" and is_memory(target):
+                return None, None  # KI-353
             return f"self: {tool} into {label} (the gate's own files)", None
     parts = pathlib.PurePath(os.path.normcase(target)).parts
     if len(parts) > 1 and parts[-2] == ".claude" and fnmatch.fnmatch(parts[-1], "settings*.json"):
@@ -716,7 +783,7 @@ def reasons(call, a, rules, common, guard):
             return None, f"shell: {tool} without a command"
         tools = pathlib.Path(a.tools)
         homes = (tools, tools.parent / "adapters" / "claude", HERE)
-        return shell_reasons(command, SHELL_TOOLS[tool], guard, rules, cwd, homes, common)
+        return shell_reasons(command, SHELL_TOOLS[tool], guard, rules, cwd, homes, common, call)
     if tool in WORKTREE_TOOLS:
         return None, f"branch: {tool}"
     if tool in AGENT_TOOLS:
@@ -751,20 +818,136 @@ def main(argv=None):
         sys.stderr.reconfigure(encoding="utf-8")
         return gate(call, argv)
     except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
-        if off_already(argv):
+        if off_already(argv, call):
             return 0  # 5.1.0 KI-286: the user switched the gate off; its own error is no reason to stop the work
         return blocked(f"hook error: {type(error).__name__}: {str(error)[:300]}",
                        ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下；跑 `hooks.py check` 找原因。"])
 
 
-def off_already(argv):
-    """5.1.0 KI-286: True when an earlier call verified the user's line that switches the gate off."""
+def off_already(argv, call=None):
+    """5.1.0 KI-286: True when the user's recorded decision has the gate off for this conversation (5.2.0 KI-354: the newest
+    one that covers it, as approval_hook.in_force; read here again, for a hook that is broken elsewhere)."""
     try:
         path = pathlib.Path(argv_values(argv, "--director")[-1]) / "adapters" / "claude" / "SPEC_GATE_SWITCH.json"
-        record = json.loads(path.read_text(encoding="utf-8"))
-        return record.get("want") == "off" and record.get("verified") is True
-    except (OSError, ValueError, IndexError, AttributeError):
+        record, session = json.loads(path.read_text(encoding="utf-8")), (call or {}).get("session_id")
+        mine = next((r for r in [record, *reversed(record.get("history") or [])]
+                     if r.get("want") in ("off", "on") and r.get("only_session") in (None, "", session)), {})
+        return mine.get("want") == "off" and mine.get("verified") is True
+    except (OSError, ValueError, IndexError, AttributeError, TypeError):
         return False
+
+
+# ---- 5.2.0 KI-354: whose conversation is this? -------------------------------------------------------------------
+
+def read_state(director):
+    try:
+        data = json.loads((pathlib.Path(director) / ".dw_state" / SESSIONS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    return {name: data[name] if isinstance(data.get(name), dict) else {} for name in ("sessions", "told", "late")}
+
+
+def write_state(director, state, common, tools):
+    """Kept small, never an error: what the gate decided does not depend on it being written."""
+    try:
+        folder = pathlib.Path(director) / ".dw_state"
+        load(pathlib.Path(tools) / "_runtime.py", "dw_cld_runtime").ready_state_dir(folder)
+        common.write_json_atomic(folder / SESSIONS, {k: dict(list(v.items())[-40:]) for k, v in state.items()})
+    except Exception:  # noqa: BLE001 - see the docstring
+        pass
+
+
+def say_once(call, director, common, tools, key_word, line):
+    """[line] the first time this conversation is told so, else []."""
+    state, name = read_state(director), f"{key_word}:{call.get('session_id')}"
+    if name in state["told"] or os.environ.get("DW_HOOK_SAMPLE"):
+        return []
+    state["told"][name] = int(time.time())
+    write_state(director, state, common, tools)
+    return [line]
+
+
+def roles_of(director):
+    for path in (pathlib.Path(director) / "director_work.json", pathlib.Path(director).parent / "director_work.json"):
+        try:
+            roles = json.loads(path.read_text(encoding="utf-8-sig")).get("runtime", {}).get("roles")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(roles, dict):
+            return roles
+    return {}
+
+
+def covered(call, director, common):
+    """Is this conversation the project's Director or one of its workers? Facts only: the settings, the folder, and which
+    conversation wrote DIRECTOR's files. Not told apart (no session id, no transcript path, nobody known): it is."""
+    session, source = call.get("session_id"), call.get("transcript_path")
+    if not isinstance(session, str) or not session or not isinstance(source, str) or not source:
+        return True
+    roles = roles_of(director)
+    listed = [s for s in roles.get("director_sessions") or [] if isinstance(s, str)]
+    known = {*listed, *read_state(director)["sessions"]}
+    if session in known or os.environ.get(str(roles.get("identity_env") or ROLE_ENV)):
+        return True
+    repo = common.find_repo(call["cwd"]) if isinstance(call.get("cwd"), str) and call["cwd"] else None
+    if repo is not None and repo.linked:
+        return True
+
+    def active(other):
+        try:
+            return time.time() - (pathlib.Path(source).parent / f"{other}.jsonl").stat().st_mtime < ACTIVE_HOURS * 3600
+        except OSError:
+            return False
+
+    return not any(active(other) for other in known if re.fullmatch(r"[\w-]+", other))
+
+
+def remember(call, director, common, tools):
+    """This conversation wrote a file of DIRECTOR/: it is the Director's. Not a subagent's or a worktree's write."""
+    session, given = call.get("session_id"), call.get("tool_input")
+    if not isinstance(session, str) or not session or call.get("agent_id") or call.get("tool_name") not in WRITE_TOOLS \
+            or os.environ.get("DW_HOOK_SAMPLE"):
+        return
+    cwd = call.get("cwd") if isinstance(call.get("cwd"), str) else ""
+    target = str((given or {}).get("file_path") or (given or {}).get("path") or "") if isinstance(given, dict) else ""
+    if not target or not inside(os.path.join(cwd, target), director):
+        return
+    repo, state = common.find_repo(cwd) if cwd else None, read_state(director)
+    if session in state["sessions"] or repo is not None and repo.linked:
+        return
+    state["sessions"][session] = int(time.time())
+    write_state(director, state, common, tools)
+
+
+def late_approval(call, a, common, tools, approval):
+    """5.2.0 KI-352: the gate is off, and the brief is still approved when the user's words are there, so that the base tools
+    and a gate switched on again know it. Looked for once in LATE_SECONDS; never a reason to stop."""
+    try:
+        brief = pathlib.Path(a.brief)
+        if not brief.is_file() or os.environ.get("DW_HOOK_SAMPLE"):
+            return []
+        spec, state = load(tools / "spec_gate.py", "spec_gate"), read_state(a.director)
+        sha, folder = spec.brief_hash(brief.read_bytes()), a.snapshot_dir or spec.default_folder(a.brief)
+        if time.time() - (state["late"].get(sha) or 0) < LATE_SECONDS:
+            return []
+        status, lines = spec.check(a.brief, folder)
+        if not waits_for_yes(status, lines):
+            return []
+        state["late"][sha] = int(time.time())
+        write_state(a.director, state, common, tools)
+        ok, more = approval.settle(spec, common, a.brief, folder, status, call)
+        if ok:
+            return [line for line in more if line.startswith("CHAT_APPROVAL: ")]
+        return more if any("READ_FIRST" in line for line in more) else []
+    except Exception:  # noqa: BLE001 - see the docstring
+        return []
+
+
+def waits_for_yes(status, lines):
+    """Nothing but the approval is missing on the card."""
+    problems = [line for line in lines if line.lstrip().startswith("- ")]
+    return status == "PASS" or status == "FAIL" and all(re.match(r"\s*- (?:NOT_APPROVED|CHANGED):", p) for p in problems)
 
 
 def remind(call, tools, director, first=()):
@@ -838,26 +1021,33 @@ def gate(call, argv):
                                 "這是規格閘門自己的檔（或 Claude Code 的 hook 設定、對話紀錄），Write / Edit 一律不改；"
                                 "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:
+        remember(call, a.director, common, tools)
         return remind(call, tools, a.director)
     approval = load(HERE / "approval_hook.py", "dw_cld_approval")
-    off, switch = approval.switched_off(common, a.director, tools)  # 5.1.0 KI-286: the user's own decision
+    session = call.get("session_id")
+    off, switch = approval.switched_off(common, a.director, tools, session)  # 5.1.0 KI-286: the user's own decision
     if off:
-        return remind(call, tools, a.director, switch)
+        line = approval.state_line(approval.read_record(approval.switch_path(a.director)), session)
+        return remind(call, tools, a.director, [*say_once(call, a.director, common, tools, "off", line),
+                                                *late_approval(call, a, common, tools, approval)])
+    if not covered(call, a.director, common):  # 5.2.0 KI-354: another conversation in the same folder
+        return remind(call, tools, a.director, say_once(
+            call, a.director, common, tools, "other", "SPEC_GATE: NOT_COVERED 這個專案的初衷卡由另一個對話在管，規格閘門不擋這個對話。"
+            "要做的是卡上的產品功能，就交給那個對話；由這個對話接手，就先更新 DIRECTOR 的狀態檔（寫了就算登記）。"))
     spec = load(tools / "spec_gate.py", "spec_gate")
     folder = a.snapshot_dir or spec.default_folder(a.brief)
     status, lines = spec.check(a.brief, folder)
-    problems = [line for line in lines if line.lstrip().startswith("- ")]
-    if status == "PASS" or status == "FAIL" and all(re.match(r"\s*- (?:NOT_APPROVED|CHANGED):", p) for p in problems):
-        # cld.4: only the user's chat line approves
+    if waits_for_yes(status, lines):  # cld.4: only the user's own words approve
         ok, more = approval.settle(spec, common, a.brief, folder, status, call)
         if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
             return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: ")])
-        status, lines = "FAIL", [*lines, *more]
-    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:6],
-                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間和原話），使用者自己說同意的"
-                   "那句話照抄進「使用者確認原話」就算核准；對不上時，請他打一句「核准規格」（不用開終端機），"
-                   "然後才寫產品程式、開分支或派工。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。"
-                   "使用者自己說不要這道閘門時，請他在對話打一句「關閉規格閘門」就好。"])
+        status, lines = "FAIL", more if any("READ_FIRST" in x for x in more) else [*more, *(x for x in lines if x not in more)]
+    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:8],
+                   "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間），使用者說同意的那句話照抄進"
+                   "「使用者確認原話」，閘門會自己核對，不用請他打固定的句子。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。",
+                   "使用者說過不要這道閘門時，由你讀懂那則訊息後記錄：consent.py messages 查編號，再跑 "
+                   f'python -I -X utf8 "{(HERE / "approval_hook.py").as_posix()}" switch off --message <編號>'
+                   "（只說這個對話就加 --only-session）。"])
 
 
 
@@ -870,15 +1060,22 @@ BLOCK_RULES = [
      "purpose": "no product code, branch, worktree or worker dispatch before the user approved the brief (R6)",
      "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
      "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
-             "(使用者確認原話, 5.1.0 KI-310) or ask the user to type 「核准規格」 in the chat; "
-             "a user who does not want this gate types 「關閉規格閘門」 (5.1.0 KI-286)",
+             "(使用者確認原話): the gate looks it up by itself, and says which messages to read when he said more; "
+             "a user who does not want this gate says so in his own words and the Director records that message "
+             "(approval_hook.py switch off --message ID, 5.2.0 KI-372)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
-                   ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"]]},
+                   ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
+                   ["Bash", "python -I -X utf8 DIRECTOR/tools/spec_gate.py approve --from-chat"],
+                   ["Write", "~/.claude/projects/p/memory/note.md"]]},
     {"id": "CLD_SPEC_APPROVE",
-     "purpose": "only the user approves the brief: the approve commands never run from Claude, before or after LOCK",
+     "purpose": "only the user approves the brief: an approval that is not checked against his words never runs, nor one "
+                "a subagent or a worker records",
      "why_not_remind": "an approval Claude gives itself is no approval; afterwards nobody can tell who approved",
-     "exit": "ask the user to type 「核准規格」 in the chat; spec_gate.py check and other spec_gate commands still run",
+     "exit": "the Director quotes the user's yes on the card and runs spec_gate.py approve --from-chat (or lets the gate "
+             "do it); a subagent or worker reports the user's message to the Director",
      "negatives": [["Bash", "python DIRECTOR/tools/spec_gate.py check"], ["Bash", "$PY tools/other.py approve"],
+                   ["Bash", "python DIRECTOR/tools/spec_gate.py approve --from-chat"],
+                   ["Bash", "python DIRECTOR/tools/spec_gate.py approve --help"],
                    ["Bash", "X=1 grep -e cAB5AHQAaABvAG4AIABEAEkAUgBFAEMAVABPAFIALwB0AG8AbwBsAHMALwBzAHAAZQBjAF8A"
                             "ZwBhAHQAZQAuAHAAeQAgAGEAcABwAHIAbwB2AGUA notes.txt"],
                    ["Bash", "powershell -EncodedCommand RwBlAHQALQBEAGEAdABlAA=="]]},
@@ -888,13 +1085,14 @@ BLOCK_RULES = [
      "why_not_remind": "a changed gate file or hook setting switches the gate off for every later call",
      "exit": "hooks.py apply updates the gate files (the agent runs it after the brief passes); report other changes "
              "to the Director",
-     "negatives": [["Write", "DIRECTOR/RESUME_STATE.md"], ["Edit", ".claude/CLAUDE.md"], ["Write", "docs/tools/notes.md"]]},
+     "negatives": [["Write", "DIRECTOR/RESUME_STATE.md"], ["Edit", ".claude/CLAUDE.md"], ["Write", "docs/tools/notes.md"],
+                   ["Write", "~/.claude/projects/p/memory/MEMORY.md"]]},
     {"id": "CLD_SESSION_DELETE", "refines": "G54",
      "purpose": "a session transcript is evidence: it is archived, never deleted (docs/11)",
      "why_not_remind": "a deleted transcript cannot be restored; a reminder comes after the loss",
      "exit": "archive the session (mcp__ccd_session_mgmt__archive_session) or mv the file into an archive folder",
      "negatives": [["mcp__ccd_session_mgmt__archive_session", ""], ["Bash", "rm notes/projects/abc.jsonl"],
-                   ["Bash", "ls ~/.claude/projects"]]},
+                   ["Bash", "ls ~/.claude/projects"], ["Bash", "rm ~/.claude/projects/p/memory/old.md"]]},
 ]
 PROBE_KINDS = {"CLD_SPEC_APPROVE": "approve:", "CLD_SELF_WRITE": "self:", "CLD_SESSION_DELETE": "session:"}
 
@@ -920,6 +1118,7 @@ def false_block_probe(rule_id, negative):
         director = pathlib.Path(folder) / "DIRECTOR"
         a = argparse.Namespace(tools=str(director / "tools"), brief=str(director / "BRIEF.md"), director=str(director),
                                snapshot_dir=None)
+        value = os.path.expanduser(value) if tool in WRITE_TOOLS else value
         given = ({"file_path": value} if tool in WRITE_TOOLS else {"command": value} if tool in SHELL_TOOLS else {})
         always, why = reasons({"tool_name": tool, "tool_input": given, "cwd": folder}, a, rules, common, guard)
     if rule_id == "CLD_SPEC_GATE":

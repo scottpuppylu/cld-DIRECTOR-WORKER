@@ -34,10 +34,10 @@
      - R6: adds the spec gate PreToolUse entry (matcher *, onFailure block) that runs spec_gate_hook.py --brief
        DIRECTOR/BRIEF.md (--brief to change it): no product-code write, branch, worktree or worker dispatch before
        the brief passes spec_gate. It is added in general AND beginner mode, without asking. 5.1.0 KI-286: a user
-       who typed 「關閉規格閘門」 in the chat (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py) keeps
+       who said he does not want it (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py switch) keeps
        that choice: the entry stays but nothing waits for the brief, and every run here says R6_OFF;
-     - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief /
-       --director: the user approves the brief by typing 「核准規格」 in the chat (no terminal, no `!`);
+     - 5.2.0 (KI-372): takes out the UserPromptSubmit entry that ran approval_hook.py (cld.4 - 5.1.0): no program reads
+       the user's sentences any more. The gate looks the words the card quotes up in the transcript by itself;
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
      `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,
      a plain git command), and it gives that one new worktree the hooks the main folder has NOW (5.1.0 KI-309: copied
@@ -51,8 +51,7 @@
 check, per worktree: the spec gate entry is the one this copy writes (5.0.0, cld review P2-7: run by another Python
 that still exists counts as the same, setup_project_settings.same_command, KI-105) and answers as it must (a Read
 runs, a Write of
-product code with no brief is blocked, a Write into DIRECTOR runs); the approval entry is there once and answers a
-plain prompt with nothing and exit 0; no classic post hook is left beside the
+product code with no brief is blocked, a Write into DIRECTOR runs); no approval entry of 5.1.0 or older is left; no classic post hook is left beside the
 dispatcher (an action log line twice is a FAIL) and the dispatcher writes one line per call into a temp log (the
 real log gets no test line); hook_guard is in place (matcher *, onFailure block, a profile; doctor.py tests it further)
 unless --beginner, where the base installs no classic hook_guard (docs/12); --beginner wants the --danger-guard entry
@@ -256,24 +255,9 @@ def guard_check_state(tools):
     return [], []
 
 
-def approval_command(adapter, tools, brief, director):
-    return (f'"{PY}" -I -X utf8 "{(adapter / APPROVAL).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}" '
-            f'--brief "{pathlib.Path(brief).as_posix()}" --director "{pathlib.Path(director).as_posix()}"')
-
-
 def is_approval(hook):
+    """The UserPromptSubmit entry of 4.0.1+cld.4 - 5.1.0 (5.2.0: taken out by apply)."""
     return isinstance(hook, dict) and APPROVAL in str(hook.get("command", ""))
-
-
-def approval_entry(command):
-    return {"hooks": [{"type": "command", "command": command}]}
-
-
-def approval_works(command, wt):
-    """A plain prompt gets no output and exit 0 (the hook never blocks a prompt): (ok, detail)."""
-    code, out, _ = run_hook(command, {"hook_event_name": "UserPromptSubmit", "prompt": "dw hook test",
-                                      "session_id": "dw-hook-test", "cwd": str(wt)}, wt)
-    return code == 0 and not out.strip(), f"approval={code}"
 
 
 def gate_command(adapter, tools, brief, director):
@@ -408,7 +392,7 @@ def post_entry(command):
     return {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
 
 
-def fix(data, adapter, gate_cmd, approval_cmd):
+def fix(data, adapter, gate_cmd):
     """Write the wanted hooks into data; returns a problem text or None."""
     post_cmd, problem = wanted_post(data, adapter)
     if problem:
@@ -419,7 +403,10 @@ def fix(data, adapter, gate_cmd, approval_cmd):
             want = post_entry(post_cmd) if event == "PostToolUse" or has_audit else None
             put_entry(data, event, want, ours)
     put_entry(data, "PreToolUse", gate_entry(gate_cmd), is_gate)
-    put_entry(data, "UserPromptSubmit", approval_entry(approval_cmd), is_approval)
+    if approvals(data):
+        put_entry(data, "UserPromptSubmit", None, is_approval)
+        if not data["hooks"]["UserPromptSubmit"]:
+            del data["hooks"]["UserPromptSubmit"]
     return None
 
 
@@ -440,12 +427,11 @@ def run_hook(command, call, cwd=None, swap=None):
 
 
 def gate_off(adapter):
-    """The record of the user's line that switched the spec gate off (KI-286), verified by the gate, or None."""
-    try:
-        data = json.loads((pathlib.Path(adapter) / "SPEC_GATE_SWITCH.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) and data.get("want") == "off" and data.get("verified") is True else None
+    """The user's recorded decision that has the spec gate off for the whole project (KI-286), or None. One for a single
+    conversation (only_session, 5.2.0 KI-354) is not it: the hook tests here name no conversation."""
+    approval = load(HERE / APPROVAL, "dw_cld_approval")
+    mine = approval.in_force(approval.read_record(pathlib.Path(adapter) / approval.SWITCH))
+    return mine if mine and mine.get("want") == "off" and mine.get("verified") is True else None
 
 
 def gate_works(command, wt, director, off=False):
@@ -715,7 +701,7 @@ def live(wt, data, shell, danger_mark=None):
                  "file_path": str(pathlib.Path(wt) / "README.md")}), False, None),
              ("reset-hard", "PreToolUse", dict(pre, tool_name="Bash", tool_input={"command": "git reset --hard"}),
               True, danger_mark or "\x00"),
-             ("prompt", "UserPromptSubmit", dict(base, hook_event_name="UserPromptSubmit", prompt="hello"), False, None)]
+             ("prompt", "UserPromptSubmit", dict(base, hook_event_name="UserPromptSubmit", prompt="hello"), False, "")]
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(wt), DW_HOOK_SAMPLE="1")  # a sample run is no use (KI-319)
     got, ok = [], True
     for name, event, call, block, needs in calls:
@@ -723,7 +709,7 @@ def live(wt, data, shell, danger_mark=None):
                     and matches(e.get("matcher"), call.get("tool_name"))
                     for h in e.get("hooks") or [] if isinstance(h, dict) and h.get("command")
                     and (needs is None or needs in str(h.get("command")))]
-        if needs and not commands:
+        if needs is not None and not commands:  # the danger guard or a prompt hook is not there: nothing to test
             continue
         verdicts = []
         for command in commands:
@@ -763,7 +749,12 @@ def installed(data, event, pick, wanted):
                  for h in e.get("hooks") or [] if pick(h) and h.get("command")), wanted)
 
 
-def problems(data, adapter, gate_cmd, beginner, setup, approval_cmd):
+def approvals(data):
+    return [h for e in (data.get("hooks") or {}).get("UserPromptSubmit") or [] if isinstance(e, dict)
+            for h in e.get("hooks") or [] if is_approval(h)]
+
+
+def problems(data, adapter, gate_cmd, beginner, setup):
     """What is missing in data (a list of short texts)."""
     out = []
     gates = [h for e in (data.get("hooks") or {}).get("PreToolUse") or [] if isinstance(e, dict)
@@ -773,10 +764,8 @@ def problems(data, adapter, gate_cmd, beginner, setup, approval_cmd):
     if len(gates) != 1 or not same(gates[0].get("command"), gate_cmd, setup) or gates[0].get("onFailure") != "block" \
             or (entry or {}).get("matcher") != "*":
         out.append("spec_gate")
-    approvals = [h for e in (data.get("hooks") or {}).get("UserPromptSubmit") or [] if isinstance(e, dict)
-                 for h in e.get("hooks") or [] if is_approval(h)]
-    if len(approvals) != 1 or not same(approvals[0].get("command"), approval_cmd, setup):
-        out.append("chat approval (UserPromptSubmit approval_hook.py)")
+    if approvals(data):
+        out.append("old chat approval entry (UserPromptSubmit approval_hook.py of 5.1.0: does nothing now, apply takes it out)")
     post_cmd, problem = wanted_post(data, adapter)
     if problem:
         out.append(f"post hooks ({problem})")
@@ -879,7 +868,6 @@ def run(a, passthrough):
                 print("CLAUDE_HOOKS: FAIL worktrees=0 problems=1")
                 return 1
     gate_cmd = gate_command(adapter, tools, brief, director)
-    approval_cmd = approval_command(adapter, tools, brief, director)
     doctor = load(tools / "doctor.py", "dw_doctor") if (tools / "doctor.py").is_file() else None
     fails, warns = environment(a, doctor)
     stale, more = copies(adapter)
@@ -921,7 +909,7 @@ def run(a, passthrough):
             print(f"NOT_IGNORED {wt} left untouched (bootstrap_repo.py --repo <this worktree> ignores it)")
             count += 1
             continue
-        miss = problems(data, adapter, gate_cmd, a.beginner, setup, approval_cmd)
+        miss = problems(data, adapter, gate_cmd, a.beginner, setup)
         label = "OK"
         fixable = miss and a.action == "apply" and miss != [m for m in miss if m.startswith("hook_guard")]
         requote = path.exists() and shellify(data) != disk  # KI-205: written in the old quoting
@@ -931,7 +919,7 @@ def run(a, passthrough):
                 backup.mkdir(parents=True, exist_ok=True)
                 tag = hashlib.sha1(str(wt.resolve()).encode("utf-8")).hexdigest()[:8]
                 shutil.copy2(path, backup / f"{wt.name}-{tag}-{stamp}.claude-hooks.settings.local.json")
-            problem = fix(data, adapter, gate_cmd, approval_cmd) if fixable else None
+            problem = fix(data, adapter, gate_cmd) if fixable else None
             if problem:
                 print(f"CONFLICT    {wt} ({problem}) left untouched")
                 count += 1
@@ -940,7 +928,7 @@ def run(a, passthrough):
             common.write_json_atomic(path, shellify(data))
             disk = json.loads(path.read_text(encoding="utf-8"))
             data, requote = plain(disk), False
-            miss, label = problems(data, adapter, gate_cmd, a.beginner, setup, approval_cmd), "SET"
+            miss, label = problems(data, adapter, gate_cmd, a.beginner, setup), "SET"
         if miss:
             print(f"MISSING     {wt} ({', '.join(miss)})")
             count += 1
@@ -950,8 +938,7 @@ def run(a, passthrough):
             print(f"DISABLED    {wt} (disableAllHooks is true in the {', '.join(dead)} settings: no hook runs)")
             count += 1
             continue
-        tests = [gate_works(installed(data, "PreToolUse", is_gate, gate_cmd), wt, director, off is not None),
-                 approval_works(installed(data, "UserPromptSubmit", is_approval, approval_cmd), wt)]
+        tests = [gate_works(installed(data, "PreToolUse", is_gate, gate_cmd), wt, director, off is not None)]
         post_cmd = wanted_post(data, adapter)[0]
         if post_cmd:
             tests.append(post_works(installed(data, "PostToolUse", ours, post_cmd), wt))
@@ -974,7 +961,7 @@ def run(a, passthrough):
         print(line)
     if off:  # KI-286: said on every run, so it is never forgotten; the user's own decision is no warning
         print(f"R6_OFF      使用者 {str(off.get('recorded_at'))[:10]} 關閉了規格閘門（原話：{off.get('prompt')}）：不等規格核准；"
-              "要裝回來，請使用者在對話打「開啟規格閘門」")
+              "使用者說要裝回來時，用 approval_hook.py switch on 記下那則訊息")
     count += len(fails)
     word = "FAIL" if count else "WARN" if warns else "PASS"
     print(f"CLAUDE_HOOKS: {word} worktrees={len(trees)} problems={count} warnings={len(warns)}"
