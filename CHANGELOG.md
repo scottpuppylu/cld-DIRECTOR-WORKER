@@ -4,13 +4,13 @@
 
 ## 5.2.0+cld.7 — 2026-12-22
 
-跟上基板 DIRECTOR-WORK 5.2.0（標籤 `v5.2.0`，commit `4df507c`）。MINOR：修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.2.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 5.2.0（標籤 `v5.2.0`，commit `e3aef14`）。MINOR：修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.2.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 5.2.0 的檔案（KI-340～378） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| 基板 5.2.0 的檔案（KI-340～383） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
 | `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
 | `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
 | `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
@@ -25,8 +25,9 @@
 - KI-359：停下時的提醒以前只有使用者看得到（`systemMessage`），Claude 收不到。現在同一段也放進信箱，Claude 下一次呼叫工具時收到，收到才記成已送達。
 - `post_tool_hook.py` 遮住密鑰時加一句「只有顯示被遮，檔案沒變」。
 - `hooks.py apply --only-this` 寫進 `GUARDS.md` 的那一列也帶 `--only-this`，之後檢查不會跑去看別的工作樹。
+- 印給人照跑的指令，路徑都加雙引號（KI-381）：`GUARDS.md` 那一列的重建指令、`doctor.py` 印的修復指令。專案路徑有空白時照樣能跑。
 - `hooks.py apply` 拿掉 UserPromptSubmit 裡的 `approval_hook.py`；`hooks.py check` 看到它還在會提醒。
-- 基板帶進來的：使用者的要求自動追到成品（KI-347）、檢查寫明查了什麼和沒查什麼（KI-348）、派工前先查做過沒有（KI-340、KI-341）。
+- 基板帶進來的：使用者的要求自動追到成品（KI-347）、檢查寫明查了什麼和沒查什麼（KI-348）、派工前先查做過沒有（KI-340、KI-341）、從字句猜意思的檢查只提醒不擋（KI-383）、對話資料夾是連結時同意照樣算數（KI-380）。
 
 ### 規則檔改動
 
