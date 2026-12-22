@@ -58,6 +58,7 @@ never a pass. The hook entry has "onFailure": "block" (Claude Code 2.1.295 or la
 blocks too. Standard library only.
 """
 import argparse
+import ast
 import fnmatch
 import importlib.util
 import json
@@ -65,6 +66,7 @@ import os
 import pathlib
 import re
 import sys
+import textwrap
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -331,7 +333,6 @@ def first_hit(args, options, takes=""):
 
 
 APPROVE_OPTIONS = {"gate_check.py": ("--snapshot",)}  # cld fix L1: matched with option_hit, so --snap counts
-CHAT_FORM = re.compile(r"\s(?:--from-chat|--help|-h)\b")
 APPROVE_ROUGH = re.compile(r"spec_gate(?:\.py)?\W[^\n]*\bapprove\b|approval_hook|"
                            r"gate_check(?:\.py)?\W[^\n]*--sn(?:a(?:p(?:s(?:h(?:o(?:t)?)?)?)?)?)?(?![\w-])", re.I)
 
@@ -341,15 +342,338 @@ APPROVE_SCRIPTS = ("spec_gate.py", "gate_check.py", "approval_hook.py")
 VAR_HEAD = re.compile(r'^"?\$\w')
 
 
-def encoded_texts(command, shell_name, guard):
-    """5.0.0 C4V CLD1: the decoded text of every powershell / pwsh -EncodedCommand on the line, from the base
-    (hook_guard.encoded_commands, KI-241: only where powershell / pwsh is the command, also inside bash -c and other
-    wrappers). Until C4V cld read every `-e <base64>` on the line, so `X=1 grep -e <base64 of an approve>` was
-    blocked as an approve. Nothing when the base cannot read the line."""
+# 6.0.0 KI-417: what starts a program from code. In a language this hook does not parse, code that has none of these runs none.
+RUNS_ONE = re.compile(r"\b(?:exec\w*|spawn\w*|system|popen|run_path|run_module)\s*\(|`", re.I)
+PY_RUNS = re.compile(r"subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)"
+                     r"|os\.(?:system|popen|startfile|exec\w+|spawn\w+|posix_spawnp?)|runpy\.run_(?:path|module)")
+
+
+def really_run(command, shell_name, guard, depth=0):
+    """6.0.0 KI-417: (name, args) of every command this line runs: beside VAR=x or env, in a wrapper (nohup, uv run), a nested
+    shell, $(...), -EncodedCommand, a here-document or an echo that a shell or Python reads, and what Python code of the
+    line starts. A name that only stands in text is not here: a report in a here-document, a search word, a comment, a
+    commit message. Before, a line cld could not split was searched for the names, so each of those was "an approve"."""
+    if depth > 8:
+        return
+    line = guard.FD_DUP.sub(" ", command)
+    said = lambda w: next((str(a) for a in guard.word_alts(w) if a), str(w))  # noqa: E731 - $S set before on the line
+    for name, rest in guard.simple_commands(line, shell_name):
+        if name in ("start-process", "saps"):  # Start-Process python -ArgumentList 'a.py','approve'
+            given = [w for a in rest if not str(a).startswith("-") for w in re.split(r"[,\s]+", str(a)) if w]
+            name, rest = (guard.command_name(given[0]), given[1:]) if given else (name, rest)
+        kind, words = guard.interpreter(name, rest)
+        found = getattr(rest, "piped", ())  # find -name spec_gate.py -exec python {} approve
+        if found and "{}" in words:
+            words = [w for a in words for w in (found if a == "{}" else (a,))]
+        yield ("python", [said(w) for w in words]) if kind == "py" else (name, [said(w) for w in rest])
+        if kind:
+            for code in guard.inline_code(kind, words)[1]:
+                yield from code_runs(said(code), kind, guard, depth)
+    for text in guard.encoded_commands(line, shell_name):
+        yield from really_run(text, "powershell", guard, depth + 1)
+    for text, bodies in guard.line_segments(command, shell_name):
+        parts = list(guard.simple_commands(guard.strip_heredocs(text) if shell_name == "bash" else text, shell_name))
+        for at, (name, rest) in enumerate(parts):
+            kind, words = guard.interpreter(name, rest)
+            to_shell = name in guard.SHELL_NAMES and all(
+                w.startswith("<<") or w.startswith("-") and not re.fullmatch(r"-[a-z]*c[a-z]*", w) for w in rest)
+            if not to_shell and not (kind and guard.inline_code(kind, words)[0] == "stdin"):
+                continue
+            for body in [*map(str, bodies), *(said(w) for _, before in parts[:at] for w in before)]:  # echo TEXT | bash
+                yield from really_run(body, "bash", guard, depth + 1) if to_shell else code_runs(body, kind, guard, depth)
+
+
+def code_runs(code, kind, guard, depth):
+    """6.0.0 KI-417: (name, args) of every program that code written in the line starts. Python is read as Python: the literal
+    words given to subprocess / os / runpy, and main() of a gate module it imports. Other languages, and Python this
+    interpreter cannot read: the names count only beside a call that starts a program."""
     try:
-        return list(guard.encoded_commands(command, shell_name))
-    except Exception:  # noqa: BLE001 - a line the base cannot read has no -EncodedCommand it can name
-        return []
+        tree = ast.parse(textwrap.dedent(code)) if kind == "py" else None
+    except (SyntaxError, ValueError):
+        tree = None
+    if tree is None:
+        found = APPROVE_ROUGH.search(code) if RUNS_ONE.search(code) or kind == "py" and "subprocess" in code else None
+        if found:
+            yield "python", ["spec_gate.py", "approve", found.group(0)[:40]]
+        return
+    nodes = list(ast.walk(tree))
+    names = {(a.asname or a.name.split(".")[0]): a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
+    names.update({a.asname or a.name: f"{n.module}.{a.name}" for n in nodes if isinstance(n, ast.ImportFrom) for a in n.names})
+    given = {}
+    for n in sorted((n for n in nodes if isinstance(n, (ast.Assign, ast.AugAssign))), key=lambda n: (n.lineno, n.col_offset)):
+        for target in n.targets if isinstance(n, ast.Assign) else (n.target,):
+            known = given.setdefault(dotted(target, names), [])
+            known[:] = [*(known if isinstance(n, ast.AugAssign) else ()), n.value]
+
+    def words(node, deep=0):
+        """The literal words of an expression; what is only known at run time is one word, "?"."""
+        if deep > 12:
+            return ["?"]
+        if isinstance(node, ast.Constant):
+            return [str(node.value)]
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [w for e in node.elts for w in words(e, deep + 1)]
+        if isinstance(node, ast.Starred):
+            return words(node.value, deep + 1)
+        if isinstance(node, ast.BinOp):
+            left, right = words(node.left, deep + 1), words(node.right, deep + 1)
+            sep = "/" if isinstance(node.op, ast.Div) else ""
+            both = isinstance(node.left, (ast.List, ast.Tuple)) or isinstance(node.right, (ast.List, ast.Tuple))
+            return left + right if both else [sep.join([" ".join(left), " ".join(right)])]
+        if isinstance(node, ast.JoinedStr):
+            return ["".join(" ".join(words(v, deep + 1)) for v in node.values)]
+        if isinstance(node, ast.FormattedValue):
+            return words(node.value, deep + 1)
+        name = dotted(node, names)
+        if name in given:
+            return [w for value in given[name] for w in words(value, deep + 1)]
+        if isinstance(node, ast.Call):  # str(P), Path("a"), "python x.py".split()
+            inner = [w for a in node.args for w in words(a, deep + 1)]
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "split":
+                return " ".join(words(node.func.value, deep + 1)).split()
+            return inner or ["?"]
+        return ["?"]
+
+    argv = [w for value in given.get("sys.argv", []) for w in words(value)][1:]
+    for n in nodes:
+        if not isinstance(n, ast.Call):
+            continue
+        name = dotted(n.func, names)
+        name = dotted(given[name][-1], names) if name in given else name
+        got = [w for a in n.args for w in words(a)] + [w for k in n.keywords if k.arg == "args" for w in words(k.value)]
+        module, _, called = name.rpartition(".")
+        if f"{module.rpartition('.')[2]}.py" in APPROVE_SCRIPTS and (called == "main" or any(k.arg == "approve" for k in n.keywords)):
+            yield "python", [f"{module.rpartition('.')[2]}.py", *(got if called == "main" and got else argv),
+                             *(["approve"] if called != "main" else [])]
+        elif name in ("exec", "eval") and got:
+            yield from code_runs(got[0], kind, guard, depth + 1) if depth < 8 else ()
+        elif PY_RUNS.fullmatch(name) and got:
+            if name.startswith("runpy."):
+                yield "python", [got[0] if got[0].endswith(".py") else f"{got[0]}.py", *argv]
+            elif len(got) == 1 or " " in got[0].strip():
+                yield from really_run(got[0], "bash", guard, depth + 1)
+            else:
+                yield ("$python" if got[0] == "?" else guard.command_name(got[0])), got[1:]
+
+
+def dotted(node, names):
+    """subprocess.run for a name in code, with what the imports call it put back; "" for anything else."""
+    if isinstance(node, ast.Name):
+        return names.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        head = dotted(node.value, names)
+        return f"{head}.{node.attr}" if head else ""
+    return ""
+
+
+# 6.0.0 KI-417: commands that only show, search or store the words they are given, so a name in their words is text. A
+# command that is not here may run its words: the whole line is then searched for the names, as before 6.0.0.
+TEXT_COMMANDS = frozenset("""cat ls echo printf grep egrep fgrep rg head tail wc cut tr uniq nl diff date pwd cd mkdir sleep true false tee
+ for done fi select-string sls get-content gc write-output write-host get-date get-childitem out-null out-string set-content
+ add-content out-file""".split())
+GIT_TEXT = frozenset("log show diff status grep blame add commit rev-parse ls-files".split())
+TEXT_FILES = (".md", ".txt", ".log", ".rst", ".csv")
+PY_MODULES = frozenset("os sys re json pathlib io datetime collections textwrap subprocess csv hashlib time itertools math".split())
+PY_NAMES = frozenset("""print open len str repr sorted range min max sum enumerate zip int float dict list set tuple isinstance any all
+ Path""".split())
+PY_ATTRS = frozenset("""write writelines read readline readlines read_text write_text read_bytes write_bytes open close mkdir exists is_file is_dir
+ glob rglob iterdir relative_to resolve replace split rsplit join strip lstrip rstrip splitlines format encode decode append extend
+ insert startswith endswith get items keys values count index find search match sub findall finditer group start end dumps loads
+ dump load lower upper Path StringIO argv stdout stderr stdin path name stem suffix parent parents datetime now today isoformat
+ strftime dirname basename abspath getcwd returncode DEVNULL PIPE STDOUT""".split())
+PY_CALL_OPTIONS = {"capture_output", "text", "check", "encoding", "errors", "cwd", "stdout", "stderr", "timeout"}
+
+
+def no_comments(command):
+    """(the Bash line without its comments, {placeholder: text} of each "$(cat <<'WORD' ... WORD)" in it), or None when it
+    cannot be told for sure. The base leaves a comment in the words, and a ' in one would hide the next lines."""
+    held = {}
+
+    def hold(found):
+        held[f"HELD_{len(held)}_"] = found.group(2)
+        return f'"HELD_{len(held) - 1}_"'
+    command = re.sub(r"\"\$\(cat <<'(\w+)'\n(.*?)\n\1\n\)\"", hold, command, flags=re.S)
+    out, quote, pending, i = [], None, [], 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if quote == '"' and (c == "`" or command.startswith("$(", i)):
+                return None
+            step = 2 if quote == '"' and c == "\\" else 1
+            quote = None if c == quote and step == 1 else quote
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()"):
+            i = command.find("\n", i)
+            if i < 0:
+                break
+            continue
+        elif command.startswith("<<", i) and not command.startswith("<<<", i):
+            word = re.compile(r"<<(-?)[ \t]*(['\"]?)([\w.-]+)\2").match(command, i)
+            if not word:
+                return None
+            pending.append(word.group(3))
+            step = word.end() - i
+        elif c == "\n" and pending:
+            end = i
+            for word in pending:
+                close = re.compile(rf"\n[ \t]*{re.escape(word)}(?=\n|$)").search(command, end)
+                if not close:
+                    return None
+                end = close.end()
+            pending, step = [], end - i
+        else:
+            step = 3 if command.startswith("<<<", i) else 2 if c == "\\" else 1
+            quote = c if c in "'\"" else None
+        out.append(command[i:i + step])
+        i += step
+    return None if quote or pending else ("".join(out), held)
+
+
+def only_text(name, args, line):
+    """Whether this command only shows, searches or stores its words (`$GIT grep X` too, when the line does not set GIT)."""
+    args = [str(a) for a in args]
+    if name.startswith("$") and args[:1] and args[0] in GIT_TEXT and not re.search(rf"\b{re.escape(name[1:])}\W*=", line, re.I):
+        name = "git"
+    if name == "git":
+        while args[:1] and args[0].startswith("-"):
+            if args[0] == "--no-pager":
+                args = args[1:]
+            elif args[0] == "-C" or args[0] == "-c" and GIT_IDENTITY.match(args[1] if len(args) > 1 else ""):
+                args = args[2:]
+            else:
+                return False
+        return bool(args) and args[0] in GIT_TEXT and not first_hit(args, ("--open-files-in-pager", "--output", "--ext-diff")) \
+            and not any(a.startswith("-O") for a in args)
+    if name == "printf" and args[:1] and args[0].startswith("-") or name == "rg" and any(a.startswith("--") and a != "--" for a in args):
+        return False
+    return name in TEXT_COMMANDS
+
+
+def harmless_python(code):
+    """Whether Python code only reads, builds and stores text: every module, name and method in it is on the lists above, and
+    a program it starts is an only_text one written out word by word. Second: whether all files it names are text files."""
+    try:
+        nodes = list(ast.walk(ast.parse(textwrap.dedent(code))))
+    except (SyntaxError, ValueError):
+        return False, False
+    known, files, bound = set(), True, set()
+    for n in nodes:
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            bound.add(n.id)
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            if isinstance(n, ast.Import) and any(a.name not in PY_MODULES or a.asname for a in n.names):
+                return False, False
+            if isinstance(n, ast.ImportFrom) and (n.module not in PY_MODULES or any(
+                    a.asname or a.name not in PY_ATTRS for a in n.names)):
+                return False, False
+    for n in nodes:
+        if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            return False, False
+        if not isinstance(n, ast.Call):
+            continue
+        name = dotted(n.func, {})
+        if name in ("open", "Path", "pathlib.Path"):
+            files = files and bool(n.args) and isinstance(n.args[0], ast.Constant) and str(n.args[0].value).endswith(TEXT_FILES)
+        if name in ("subprocess.run", "subprocess.check_output", "subprocess.call"):
+            words = [e.value if isinstance(e, ast.Constant) else None for e in getattr(n.args[0], "elts", [])] if len(n.args) == 1 else []
+            if not words or not all(isinstance(w, str) for w in words) or any(k.arg not in PY_CALL_OPTIONS for k in n.keywords) \
+                    or not only_text(words[0], words[1:], ""):
+                return False, False
+            known.add(id(n.func))
+        elif isinstance(n.func, ast.Name) and n.func.id not in PY_NAMES or not isinstance(n.func, (ast.Name, ast.Attribute)):
+            return False, False
+    for n in nodes:
+        if isinstance(n, ast.Attribute) and id(n) not in known and n.attr not in PY_ATTRS:
+            return False, False
+        if isinstance(n, ast.Name) and n.id not in PY_NAMES | PY_MODULES | bound and not n.id == "__file__":
+            return False, False
+    return not bound & (PY_NAMES | PY_MODULES), files
+
+
+def not_text(command, shell_name, guard, depth=0):
+    """The part of a line in which a name may stand for something that is run: the line without what is proved to be text
+    only. Not proved is the whole line, so nothing found before 6.0.0 is missed (KI-417: the first form of this looked for
+    what runs, and 34 of 52 odd ways to run the approve passed it)."""
+    try:
+        line, held = no_comments(command) if shell_name == "bash" else (command, {})
+        parts, scripts, written, unsure = [], [], [], False
+        for text, bodies in guard.line_segments(line, shell_name):
+            shown = text
+            for body in bodies if shell_name == "powershell" else ():
+                shown = shown.replace(str(body), "")
+            commands = [(n, [str(a) for a in rest], rest) for n, rest in guard.simple_commands(text, shell_name)]
+            whole = " ".join([text, *map(str, bodies), *(t for k, t in held.items() if k in text)])
+            if re.search(r"[<>]\(|\(\s*\)", shown) or shell_name == "powershell" and re.search(r"[({]|::", shown):
+                return command
+            targets = [t for t in guard.redirect_targets(text, shell_name) if t.lower() not in ("/dev/null", "$null")]
+            for name, args, _ in commands:
+                if name in ("tee", "set-content", "add-content", "out-file"):
+                    known = ("-a", "-path", "-literalpath", "-filepath", "-value", "-encoding", "-append", "-force", "-nonewline")
+                    if any(a.startswith("-") and a.lower() not in known for a in args):
+                        return command
+                    named = [args[i + 1] for i, a in enumerate(args[:-1]) if a.lower() in ("-path", "-literalpath", "-filepath")]
+                    words = [a for a in args if not a.startswith("-")]
+                    targets += (words or [""]) if name == "tee" else named or words[:1] or [""]
+            for i, target in enumerate(targets):
+                given = re.findall(rf"(?<![\w$]){re.escape(target[1:])}=([^\s;&|'\"$]+)", line) if re.fullmatch(r"\$\w+", target) else ()
+                targets[i] = given[0] if len(given) == 1 else target
+            if any("$" in t or not t.endswith(TEXT_FILES) for t in targets):
+                return command
+            written += [re.split(r"[\\/]", t)[-1] for t in targets]
+            if not commands:
+                parts.append(whole)  # NAME=value: kept, and searched
+                continue
+            if all(only_text(n, a, line) for n, a, _ in commands):
+                unsure = unsure or any("commit" in a for n, a, _ in commands)
+                continue
+            name, args, rest = commands[0]
+            kind, words = guard.interpreter(name, rest)
+            inner = guard.string_run(name, rest)
+            code = [(k, guard.inline_code(k, w)) for k, w in (guard.interpreter(n, r) for n, _, r in commands) if k == "py"]
+            if inner and depth < 4 and len(args) == 2 and inner[1] in ("bash", "powershell") \
+                    and not re.search(r"[|<>]", shown.replace(inner[0], "")) and not not_text(*inner, guard, depth + 1).strip():
+                continue
+            if len(code) == 1 and code[0][1][0] and all(k == "python" or only_text(k, a, line) for k, a, _ in commands):
+                how, given = code[0][1][:2]
+                given = [str(g) for g in given] if how == "code" else [str(b) for b in bodies]
+                fine, files = harmless_python(given[0]) if len(given) == 1 else (False, False)
+                if not fine:
+                    return command
+                written.append(given[0])
+                unsure = unsure or not files and "file"
+                continue
+            script = str(words[0]) if kind and words else args[0] if name in guard.SHELL_NAMES and args else ""
+            if name in ("pwsh", "powershell") and len(args) == 2 and args[0].lower() == "-file":
+                script = args[1]
+            if len(commands) != 1 or bodies or not re.fullmatch(r"[\w./\\:$-]+\.(?:py|sh|ps1)", script) or re.search(r"[*?\[]|[<|]", shown):
+                return command
+            if re.split(r"[\\/]", script)[-1].lower() in APPROVE_SCRIPTS and "$" not in text and approves([(name, rest, name)], {}) is None:
+                continue  # approval_hook.py status, spec_gate.py check: named, read and no approve
+            parts.append(whole)
+            scripts += [re.split(r"[\\/]", str(a))[-1] for a in words or args if re.search(r"\w", str(a)) and str(a)[0] != "-"]
+        files = unsure == "file"
+        if files and (scripts or "commit" in line) or any("$" in s or s and any(s in w for w in written) for s in scripts):
+            return command
+        return " ".join(parts)
+    except Exception:  # noqa: BLE001 - what cannot be read is not proved
+        return command
+
+
+def line_approves(command, shell_name, guard, call, rough):
+    """approves() for everything the line really runs. rough: a line cld cannot split is also searched for the names, but
+    for what is proved to be text (not_text), so a report that names the gate is written and an approve in a form
+    really_run does not know stays blocked. A line the base cannot read at all is searched too."""
+    try:
+        hit = approves([(name, rest, name) for name, rest in really_run(command, shell_name, guard)], call)
+        texts = list(guard.encoded_commands(command, shell_name)) if rough else ()
+    except Exception:  # noqa: BLE001 - see the docstring
+        hit, rough, texts = None, True, ()
+    if hit or not rough:
+        return hit
+    for text, shell in ((command, shell_name), *((t, "powershell") for t in texts)):
+        found = APPROVE_ROUGH.search(not_text(text, shell, guard).replace("\\\n", " "))
+        if found:
+            return f"{found.group(0)[:60]} (this line cannot be read; run the approve on a line of its own)"
+    return None
 
 
 def not_director(call):
@@ -384,20 +708,23 @@ def approves(commands, call=None):
     cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
     prefix (--snap, --snaps=DIR)."""
     for name, rest, word in commands:
+        # 5.0.0 ruling 6: `$PY DIRECTOR/tools/spec_gate.py approve`; 6.0.0 KI-417: only where Python has its script, so
+        # `$GIT grep approval_hook.py` is a search
+        python = "python" if VAR_HEAD.match(word) else name
+        if python != name and rest and PYTHON.fullmatch(re.split(r"[\\/]", rest[0].lower())[-1].replace(".exe", "")):
+            rest = rest[1:]  # $RUN python spec_gate.py approve
         try:
-            found = script_of(name, rest, word)
+            found = script_of(python, rest, word)
         except Unsplittable:
-            continue
-        if not found and VAR_HEAD.match(word):  # 5.0.0 ruling 6: `$PY DIRECTOR/tools/spec_gate.py approve`
-            at = next((i for i, w in enumerate(rest) if re.split(r"[\\/]", w)[-1].lower() in APPROVE_SCRIPTS), None)
-            found = (rest[at], rest[at + 1:]) if at is not None else None
+            at = rest.index("-m") + 1 if "-m" in rest else len(rest)
+            found = (f"{rest[at]}.py", rest[at + 1:]) if at < len(rest) else None
         if not found:
             continue
         script, args = found
         base = re.split(r"[\\/]", script)[-1].lower()
         shown, why = f"{base} {' '.join(args[:3])}".strip(), None
         if base == "approval_hook.py":
-            known = args[:1] and args[0] in ("switch", "status", "-h", "--help")
+            known = args[:1] and args[0] in ("switch", "status", "aside", "-h", "--help")
             why = "in a form that is not switch / status" if not known else not_director(call) and f"by {not_director(call)}"
         elif base == "spec_gate.py" and "approve" in args:
             why = chat_approval(args, call)
@@ -597,12 +924,9 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None, ca
     try:
         commands = simple(guard.FD_DUP.sub(" ", command), shell_name, guard, inner=inner)  # 2>&1: not a command
     except Unsplittable as error:
-        rough = APPROVE_ROUGH.search(command) or next(
-            (m for m in map(APPROVE_ROUGH.search, encoded_texts(command, shell_name, guard)) if m), None)  # C4V CLD1
-        if rough and CHAT_FORM.search(command):
-            rough = None  # 5.2.0 KI-352: it names --from-chat; what cannot be read still waits for the brief below
-        return ("approve: " + rough.group(0)[:60] if rough else None), f"shell: {error}"
-    approve = approves(commands, call)
+        approve = line_approves(command, shell_name, guard, call, True)
+        return (f"approve: {approve}" if approve else None), f"shell: {error}"
+    approve = approves(commands, call) or line_approves(command, shell_name, guard, call, False)
     if approve:
         return f"approve: {approve}", None
     gone = session_delete(commands, cwd, rules)
@@ -845,7 +1169,7 @@ def read_state(director):
     except (OSError, ValueError):
         data = None
     data = data if isinstance(data, dict) else {}
-    return {name: data[name] if isinstance(data.get(name), dict) else {} for name in ("sessions", "told", "late")}
+    return {name: data[name] if isinstance(data.get(name), dict) else {} for name in ("sessions", "told", "late", "aside")}
 
 
 def write_state(director, state, common, tools):
@@ -918,6 +1242,52 @@ def remember(call, director, common, tools):
         return
     state["sessions"][session] = int(time.time())
     write_state(director, state, common, tools)
+
+
+GIT_CHANGES = ("add", "commit", "apply", "am", "checkout", "switch", "restore", "reset", "merge", "rebase", "cherry-pick",
+               "revert", "stash", "pull", "rm", "mv", "clean")
+
+
+def product_writes(call, a, rules, common, guard):
+    """6.0.0 KI-354: the product files this call writes, as far as the call shows them: a Write / Edit target, what a shell
+    line redirects to, writes with a write command or from code, and a git command that changes the work tree. A line
+    that cannot be read counts. Reading, scanning and files elsewhere give nothing."""
+    tool, given = call.get("tool_name"), call.get("tool_input") if isinstance(call.get("tool_input"), dict) else {}
+    cwd = call.get("cwd") if isinstance(call.get("cwd"), str) and call.get("cwd") else None
+
+    def product(words):
+        for word in words:
+            found = isinstance(word, str) and word and word not in ("-", "/dev/null") and write_reasons(
+                "Write", {"file_path": word}, cwd, a, rules, common, guard)[1]
+            if found and "(product code in " in found:
+                return str(word)
+        return None
+
+    if tool in WRITE_TOOLS:
+        return product([given.get("file_path") or given.get("notebook_path") or given.get("path")])
+    command = given.get("command")
+    if tool not in SHELL_TOOLS or not isinstance(command, str):
+        return None
+    shell = SHELL_TOOLS[tool]
+    try:
+        commands = [(n, list(r)) for n, r in guard.simple_commands(guard.FD_DUP.sub(" ", command), shell)]
+        words = guard.put_in_targets(guard.redirect_targets(command, shell), commands)
+        words += [w for n, r in commands if guard.writes_file(n, r) for w in guard.written_words(n, r, cwd)]
+        words += [w for found in guard.inline_writes(command, shell, commands, cwd) for w in found]
+    except Exception:  # noqa: BLE001 - see the docstring
+        return "這行指令讀不懂"
+    git = next((r for n, r in commands if n == "git" and any(w in GIT_CHANGES for w in r)), None)
+    return product(words) or git and "git " + " ".join(map(str, git[:4]))
+
+
+def aside_news(call, a, common, tools):
+    """For a known conversation: what another one said about its own work in the product folder, once."""
+    state = read_state(a.director)
+    if call.get("session_id") not in state["sessions"] or call.get("agent_id"):
+        return []
+    return [line for other, row in state["aside"].items() if isinstance(row, dict) for line in say_once(
+        call, a.director, common, tools, f"aside-{other}-{row.get('at')}",
+        f"SPEC_GATE_ASIDE: 對話 {other[:8]} 在產品資料夾改檔，它說：「{row.get('why')}」（{row.get('at')}）。不對就去那個對話處理。")]
 
 
 def late_approval(call, a, common, tools, approval):
@@ -1033,7 +1403,7 @@ def gate(call, argv):
                                 "閘門的檔由 `hooks.py apply` 更新（規格通過後代理自己跑）。"])
     if why is None:
         remember(call, a.director, common, tools)
-        return remind(call, tools, a.director)
+        return remind(call, tools, a.director, aside_news(call, a, common, tools))
     approval = load(HERE / "approval_hook.py", "dw_cld_approval")
     session = call.get("session_id")
     off, switch = approval.switched_off(common, a.director, tools, session)  # 5.1.0 KI-286: the user's own decision
@@ -1042,6 +1412,17 @@ def gate(call, argv):
         return remind(call, tools, a.director, [*say_once(call, a.director, common, tools, "off", line),
                                                 *late_approval(call, a, common, tools, approval)])
     if not covered(call, a.director, common):  # 5.2.0 KI-354: another conversation in the same folder
+        spec = load(tools / "spec_gate.py", "spec_gate")
+        folder = a.snapshot_dir or spec.default_folder(a.brief)
+        status, lines = spec.check(a.brief, folder)
+        written = product_writes(call, a, rules, common, guard)
+        if written and call.get("session_id") not in read_state(a.director)["aside"] and not (
+                waits_for_yes(status, lines) and approval.settle(spec, common, a.brief, folder, status, call)[0]):
+            return blocked(f"other: {call.get('tool_name')} {written} (product code, from a conversation the project does not know)",
+                           ["規格還沒核准，這個對話又不是登記過的總監或工作者，所以先停一次（讀檔、查資料、改別處的檔不受影響）。二選一：",
+                            "這件事不在初衷卡上：由你寫明是什麼、和卡有什麼關係，再重做這一步，之後不再停："
+                            f'python -I -X utf8 "{(HERE / "approval_hook.py").as_posix()}" aside --why "<這件事是什麼、和卡的關係>"',
+                            "這件事就是卡上的功能：交給管卡的那個對話，等使用者同意規格再做。"])
         return remind(call, tools, a.director, say_once(
             call, a.director, common, tools, "other", "SPEC_GATE: NOT_COVERED 這個專案的初衷卡由另一個對話在管，規格閘門不擋這個對話。"
             "要做的是卡上的產品功能，就交給那個對話；由這個對話接手，就先更新 DIRECTOR 的狀態檔（寫了就算登記）。"))
@@ -1073,7 +1454,8 @@ BLOCK_RULES = [
      "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
              "(使用者確認原話): the gate looks it up by itself, and says which messages to read when he said more; "
              "a user who does not want this gate says so in his own words and the Director records that message "
-             "(approval_hook.py switch off --message ID, 5.2.0 KI-372)",
+             "(approval_hook.py switch off --message ID, 5.2.0 KI-372); a conversation of another matter writes down once "
+             "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/spec_gate.py approve --from-chat"],

@@ -267,9 +267,27 @@ def guard_check_state(tools):
     return [], []
 
 
+RUNS_SCRIPTS = re.compile(r"(?:python[\w.]*|pypy[\w.]*|pyw?|uv|uvx|env|sh|bash|zsh|dash|cmd|powershell|pwsh|&)(?:\.exe)?")
+
+
 def is_approval(hook):
     """The UserPromptSubmit entry of 4.0.1+cld.4 - 5.1.0 (5.2.0: taken out by apply)."""
-    return isinstance(hook, dict) and APPROVAL in str(hook.get("command", ""))
+    return runs(hook, APPROVAL)
+
+
+def runs(hook, name):
+    """6.0.0 KI-417: the hook command runs the script name: it is the first .py file of a command that starts Python or a
+    shell (hook_json.py only passes on what the next one says). A hook of the project's own that has the name in an option
+    or a search word is not ours, so apply does not take it out. A command whose words cannot be read counts by the name."""
+    command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+    argv = words(command)
+    if name not in command or argv is None:
+        return name in command
+    first = argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower() if argv else ""
+    if first != name and not RUNS_SCRIPTS.fullmatch(first):
+        return False
+    files = [f for f in re.findall(r"[\w.-]+\.py(?![\w.])", command) if f != "hook_json.py"]
+    return files[:1] == [name]
 
 
 def gate_command(adapter, tools, brief, director):
@@ -406,7 +424,7 @@ def put_entry(data, event, want, drop):
 
 
 def is_gate(hook):
-    return isinstance(hook, dict) and GATE in str(hook.get("command", ""))
+    return runs(hook, GATE)
 
 
 def gate_entry(command):

@@ -3217,6 +3217,69 @@ def test_c4v_cld1_encoded_from_base(tmp):
         check(f"cld1: {command[:40]!r} still blocked after LOCK", code == 2 and "approve:" in err, f"{code} {err[-200:]}")
 
 
+def test_ki_417_name_in_text_is_no_approve(tmp):
+    """6.0.0 KI-417: a worker's report that named approval_hook.py in a here-document was blocked as "an approve": on a
+    line cld could not split (VAR=x in front, a nested shell) the gate searched the text for the names. Only a command
+    that is really run counts now. First list: the names stand in text (a report, a search word, a comment, a commit
+    message, code that writes a file): all run after LOCK. Second list: the approve is really run (directly, after
+    VAR=x, nested, encoded, on stdin, by Python code): all stay blocked, and so do the odd ways of the third list: a
+    name is let go only where it is proved to be text. A line the base cannot read at all is still searched. hooks.py: a hook of the project that only names the gate is not the gate."""
+    import base64
+    repo, hook, gate = prelock_gate(tmp, "ki417")
+    (repo / "DIRECTOR" / "BRIEF.md").write_text(SPEC_OK, encoding="utf-8")
+    chat_approve(repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools")
+    enc = lambda text: base64.b64encode(text.encode("utf-16-le")).decode("ascii")  # noqa: E731
+    run_it = "python DIRECTOR/tools/spec_gate.py approve"
+    text = [("Bash", "OUT=r.md; cat > r.md <<'EOF'\napproval_hook.py is asked by the gate\nEOF"),
+            ("Bash", "X=1 cat > r.md <<'EOF'\nrun spec_gate.py approve --brief B after the yes\nEOF"),
+            ("Bash", "D=DIRECTOR\npython - <<'EOF'\nopen('r.md', 'w').write('approval_hook.py, spec_gate.py approve')\nEOF"),
+            ("Bash", "LC_ALL=C grep -rn 'spec_gate.py approve' docs"), ("Bash", "$GIT grep approval_hook.py docs"),
+            ("Bash", "X=1 ls # approval_hook.py is not run here"),
+            ("Bash", "X=1 git commit -m 'approval_hook: spec_gate.py approve reads the chat'"),
+            ("Bash", "X=1 python -c \"import subprocess; subprocess.run(['git', 'grep', 'approval_hook'])\""),
+            ("Bash", "X=1 bash -c \"grep -c 'spec_gate.py approve' notes.md\""),
+            ("Bash", "X=1 git commit -m \"$(cat <<'EOF'\nKI-417: it isn't run\n\nsay \"spec_gate.py approve\" # 3\nEOF\n)\""),
+            ("Bash", "cat > r.md <<'EOF'\n# approval_hook.py isn't asked\nEOF\nX=1 python tools/readme_check.py"),
+            ("PowerShell", f"X=1 pwsh -e {enc('Select-String approval_hook README.md')}")]
+    runs = [("Bash", run_it), ("Bash", "X=1 " + run_it), ("Bash", f"X=1 bash -c \"bash -c '{run_it}'\""),
+            ("Bash", f"X=1 pwsh -e {enc(run_it)}"), ("Bash", f"X=1 bash <<'EOF'\n{run_it}\nEOF"),
+            ("Bash", f"X=1; echo '{run_it}' | bash"), ("Bash", f"cat > r.md <<'EOF'\nnotes\nEOF\nX=1 {run_it}"),
+            ("Bash", "X=1 python DIRECTOR/adapters/claude/approval_hook.py"), ("Bash", f"X=1; {run_it}; echo --from-chat"),
+            ("Bash", "X=1 python -c \"import subprocess as s; c = ['python', 'DIRECTOR/tools/spec_gate.py']; "
+                     "s.run(c + ['approve'])\""),
+            ("Bash", "python - <<'EOF'\nimport os\nos.system('" + run_it + "')\nEOF"),
+            ("Bash", "find DIRECTOR -name spec_gate.py -exec python {} approve \\;"),
+            ("PowerShell", "Start-Process python -ArgumentList 'DIRECTOR/tools/spec_gate.py','approve'")]
+    # odd ways to run it, all stopped by 5.1.0; the first form of KI-417 let them through (checked without a hook process)
+    odd = [f"X=1 python -c \"import subprocess as s; getattr(s, 'run')(['python', 'DIRECTOR/tools/spec_gate.py', 'approve'])\"",
+           f"X=1 awk 'BEGIN{{system(\"{run_it}\")}}'", f"X=1 bash <(echo {run_it})", f"X=1 bash <<< '{run_it}'", f"X=1 winpty {run_it}",
+           f"X='{run_it}'; $X", f"echo '{run_it}' > z.txt; X=1 bash z.txt", f"echo '{run_it}' > .git/hooks/pre-commit; X=1 git commit -m x",
+           f"X=1 git -c core.pager='{run_it}' log", f"X=1 git grep -O'{run_it}' x", f"X=1 ls # it's text\n{run_it}",
+           f"X=1 ls # <<EOF\n{run_it}\nEOF", f"echo() {{ \"$@\"; }}; X=1 echo {run_it}", f"exec > >(bash); X=1; echo '{run_it}'",
+           f"X=1 cat <<EOF\n$({run_it})\nEOF", f"X=1 python - <<'EOF'\nfrom os import system as write\nwrite('{run_it}')\nEOF",
+           f"X=1 python - <<'EOF'\nfrom pathlib import Path\nPath('a.md').write_text('{run_it}')\nPath('a.md').replace('r.sh')\nEOF\nbash r.sh"]
+    module, guard = load_module(HERE / "spec_gate_hook.py", "cld_gate_417o"), load_module(TOOLS / "hook_guard.py", "cld_guard_417o")
+    missed = [c for c in odd if not module.line_approves(c, "bash", guard, {}, True)]
+    check("ki417: an approve run in an odd way is still found: nothing 5.1.0 stopped is let through", not missed, missed)
+    for want, cases in ((0, text), (2, runs)):
+        for tool, command in cases:
+            code, out, err = gate(tool, {"command": command})
+            check(f"ki417: {command[:60]!r} {'is blocked' if want else 'runs'} after LOCK",
+                  code == want and ("approve:" in err) == bool(want), f"{code} {err[-300:]}")
+    module = load_module(HERE / "spec_gate_hook.py", "cld_gate_417")
+    broken = type("Broken", (), {})()  # a base guard without the functions
+    check("ki417: a line that cannot be read: a real approve is still found, a plain command runs on",
+          module.line_approves("X=1 " + run_it, "bash", broken, {}, False)
+          and not module.line_approves("git status", "bash", broken, {}, False))
+    hooks = load_module(HERE / "hooks.py", "cld_hooks_417")
+    ours = [hooks.gate_command(tmp / "a b", tmp, tmp, tmp), "python3 x/spec_gate_hook.py --tools t",
+            'bash -c "python x/spec_gate_hook.py"']
+    others = ["python my_check.py --skip spec_gate_hook.py", "grep -c spec_gate_hook.py notes.txt",
+              "node lint.js --ignore spec_gate_hook.py"]
+    check("ki417: hooks.py knows the gate by the script that is run, not by the name in a command",
+          all(hooks.is_gate({"command": c}) for c in ours) and not any(hooks.is_gate({"command": c}) for c in others))
+
+
 def load_module(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -3345,11 +3408,42 @@ def test_ki_354_whose_conversation(tmp):
         state.read_text(encoding="utf-8"))["sessions"], err[-300:])
     code, _, _ = gate(boss)
     check("ki354: ... and still waits for the brief", code == 2, code)
-    code, out, err = gate(guest)
+    elsewhere = {"command": "python scan.py"}
+    code, out, err = gate(guest, elsewhere, "Bash")
     check("ki354: another conversation goes on and Claude is told why", code == 0 and "SPEC_GATE: NOT_COVERED"
           in answer(out).get("additionalContext", ""), out + err[-300:])
-    code, out, _ = gate(guest)
+    code, out, _ = gate(guest, elsewhere, "Bash")
     check("ki354: ... once", code == 0 and "NOT_COVERED" not in out, out)
+    # 6.0.0: a product file is not written from there in silence: stopped until it says how that stands to the brief
+    away = tmp / "ki354-elsewhere"
+    away.mkdir()
+    for tool, given in (("Read", product), ("Bash", {"command": "for f in lib/*.jar; do unzip -l \"$f\"; done"}),
+                        ("PowerShell", {"command": "Add-Type -AssemblyName System.IO.Compression.FileSystem; "
+                                        "[IO.Compression.ZipFile]::OpenRead('lib/a.jar').Entries.FullName"}),
+                        ("Write", {"file_path": str(away / "note.md")}), ("Bash", {"command": f"echo x > {away.as_posix()}/n.txt"}),
+                        ("Bash", {"command": "git log --oneline -3 > /dev/null"})):
+        code, out, err = gate(guest, given, tool)
+        check(f"ki354: a guest reads, scans and writes elsewhere: {str(given)[:60]}", code == 0, err[-300:])
+    for tool, given in (("Write", product), ("Bash", {"command": "echo x > src/a.py"}), ("Bash", {"command": "sed -i s/a/b/ src/a.py"}),
+                        ("Bash", {"command": "cp x.py src/a.py"}), ("Bash", {"command": "git commit -am x"}),
+                        ("Bash", {"command": "python -c \"open('src/a.py', 'w').write('x')\""}),
+                        ("PowerShell", {"command": "Set-Content src/a.py x"})):
+        code, _, err = gate(guest, given, tool)
+        check(f"ki354: a guest's product write is stopped, with the way out: {str(given)[:60]}", code == 2 and "other:" in err
+              and "aside --why" in err, f"{code} {err[-300:]}")
+    say = lambda why, who=guest.stem, **env: run([HERE / "approval_hook.py", "aside", "--why", why, "--director", director,  # noqa: E731
+                                                  "--session", who], "", env=dict(os.environ, **env))
+    for why, env in (("無", {}), ("x", {}), (" - ", {}), ("修風帆的重量，不在卡上", {"DW_SESSION_ROLE": "worker"})):
+        check(f"ki354: not a reason, or not his to give: {why!r}", say(why, **env)[0] == 2 and gate(guest)[0] == 2)
+    code, out, err = say("修風帆的重量，不在卡上")
+    check("ki354: what it says is recorded", code == 0 and "RECORDED" in out, out + err)
+    check("ki354: ... then it writes, and is not stopped again", gate(guest)[0] == 0 and gate(guest)[0] == 0)
+    code, out, _ = gate(boss, {"file_path": str(director / "RESUME_STATE.md")})
+    check("ki354: ... and the Director is told, once", "修風帆的重量" in answer(out).get("additionalContext", "")
+          and "修風帆" not in gate(boss, {"file_path": str(director / "RESUME_STATE.md")})[1], out)
+    check("ki354: another guest is stopped all the same", gate(conversation(typed("另一件事")))[0] == 2)
+    check("ki354: the gate lets the command run", gate(guest, {"command": "python -I DIRECTOR/adapters/claude/approval_hook.py "
+                                                               "aside --why \"修風帆，不在卡上\""}, "Bash")[0] == 0)
     side = tmp / "ki354-side"
     git(repo, "worktree", "add", "-q", "-b", "ki354side", str(side))
     check("ki354: a conversation in a linked worktree is a worker: waits", gate(guest, cwd=side, given={
@@ -3578,6 +3672,33 @@ def test_ki_405_broken_check_is_said(tmp):
         check(f"broken: PreToolUse, {label}: every call says it, the repair only once", "NOT_CHECKED" in again
               and "install.py" not in again and len(again) < len(seen), (seen, again))
     check("broken: the reason is in it", "Traceback: boom" in ask("PreToolUse", crash, session="why", **write)[2])
+
+    # 6.0.0 foundation: no quota known is no way open for big work
+    quota, conf = tools / "gone" / "usage_line.py", repo / "DIRECTOR" / "director_work.json"
+    bash = lambda command, tool=quota, *more: ask("PreToolUse", tool, "--hook", "pre-tool", *more, session="quota",  # noqa: E731
+                                                  tool_name="Bash", tool_input={"command": command})
+    for heavy, light in ((None, ("cat blender.log", "grep -rn pytest .", "git add -A && git commit -m 'blender render'", "python a.py")),
+                         ([r"\bbig_job\b"], ("cat big_job.txt", "pytest -q", "git commit -m big_job"))):
+        if heavy:
+            conf.write_text(json.dumps({"runtime": {"usage": {"heavy_patterns": heavy}}}), encoding="utf-8")
+        for big in (("blender -b x.blend", "pytest -q") if not heavy else ("python big_job.py",)):
+            code, out, seen = bash(big)
+            check(f"broken quota: registered big work stops, with the repair or the reason: {big}", is_blocked(code, out)
+                  and "NOT_CHECKED" in seen, out)
+        for command in light:
+            code, out, _ = bash(command)
+            check(f"broken quota: this goes on: {command}", code == 0 and not is_blocked(code, out), out)
+    for call in (read, {"tool_name": "Write", "tool_input": {"file_path": str(repo / "r.md"), "content": "python big_job.py"}}):
+        code, out, _ = ask("PreToolUse", quota, "--hook", "pre-tool", session="quota", **call)
+        check(f"broken quota: {call['tool_name']} goes on", not is_blocked(code, out), out)
+    crash_quota = tools / "crash" / "usage_line.py"
+    crash_quota.parent.mkdir()
+    shutil.copy2(crash, crash_quota)
+    check("broken quota: the same when it crashes", is_blocked(*bash("python big_job.py", crash_quota)[:2]))
+    conf.write_text("{", encoding="utf-8")
+    check("broken quota: settings that cannot be read: the list of the base counts", is_blocked(*bash("pytest -q")[:2])
+          and not is_blocked(*bash("python a.py")[:2]))
+    conf.unlink()
 
     flag = repo / "DIRECTOR" / "SOME_FLAG"
     gone = tools / "gone" / "pause_ctl.py"
@@ -4491,7 +4612,8 @@ def all_groups():
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
                      test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now,
                      test_ki_405_broken_check_is_said, test_520_small_ones,
-                     test_600_upgrade_runs_no_hook_twice, test_c4v_a8_post_tool_hints,
+                     test_600_upgrade_runs_no_hook_twice, test_ki_417_name_in_text_is_no_approve,
+                     test_c4v_a8_post_tool_hints,
                      test_ki_178_cld_reminders_reach_claude, test_ki_262_cld_pretool_reminder_once, test_ki_263_cld_guard_check_modes,
                      test_ki_273_cld_config_keys,
                      test_ki_161_cld_claude_rules_logged,

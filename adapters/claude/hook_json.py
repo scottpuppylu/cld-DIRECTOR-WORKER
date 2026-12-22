@@ -34,7 +34,9 @@ stop_hook_active forbids that too, the user is told that only he sees it (NOT_KE
 
 A check that is broken (6.0.0 KI-411): before, exit 1. Under Stop only the user's screen said so; before a tool call
 "onFailure": "block" stopped every call, reads too. Now the model hears it in the field it gets, with the repair the
-first time, and work goes on. The danger guard does not run through this file: broken, it still blocks.
+first time, and work goes on. The danger guard does not run through this file: broken, it still blocks. Nor does broken
+quota checking (usage_line.py) open the way for big work: a line that runtime.usage.heavy_patterns names is stopped,
+reading and saving (what may run under a pause too) is not.
 """
 import hashlib
 import importlib.util
@@ -134,6 +136,42 @@ def not_checked(call, tool, why, effect):
             f'--tools "{director.as_posix()}/tools"；回報時寫明這項沒查。')
 
 
+def big_work(call, argv):
+    """What runtime.usage.heavy_patterns of the project (else the default of the base) names in this call, or None. Reading
+    and saving are never it. A list that cannot be read stops every command but reading, saving and the repair."""
+    given = call.get("tool_input") if isinstance(call.get("tool_input"), dict) else {}
+    command = next((given[k] for k in ("command", "cmd", "script") if isinstance(given.get(k), str)), None)
+    if call.get("tool_name") in (*READS, "Write", "Edit", "MultiEdit", "NotebookEdit"):
+        return None
+    folder, text = tools_beside(argv[0]), command if command is not None else json.dumps(given, ensure_ascii=False)
+    try:
+        if load(folder / "pause_ctl.py", "dw_cld_pause").shared_pause_verdict(call):
+            return None  # what goes on under a pause: reading, git add / commit
+        guard, gate = load(folder / "hook_guard.py", "dw_cld_guard"), load(HERE / "spec_gate_hook.py", "dw_cld_gate")
+        shell = "powershell" if call.get("tool_name") == "PowerShell" else "bash"
+        commands = list(guard.simple_commands(guard.FD_DUP.sub(" ", text), shell)) if command else []
+        if commands and not guard.has_redirect(command, shell) and all(gate.only_text(n, r, command) for n, r in commands):
+            return None  # cat, grep, git log: reading
+    except Exception:  # noqa: BLE001 - not known to be reading or saving
+        pass
+    given_config = next((pathlib.Path(b) for a, b in zip(argv, argv[1:]) if a == "--config"), None)
+    base = pathlib.Path(call.get("cwd") or ".")
+    config = next((p for p in (given_config, base / "director_work.json", base / "DIRECTOR" / "director_work.json",
+                               HERE.parent.parent / "director_work.json") if p is not None and p.is_file()), None)
+    patterns = None
+    try:
+        patterns = json.loads(config.read_text(encoding="utf-8-sig"))["runtime"]["usage"]["heavy_patterns"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        try:
+            patterns = load(folder / "_runtime.py", "dw_cld_runtime").DEFAULTS["usage"]["heavy_patterns"]
+        except Exception:  # noqa: BLE001 - see the docstring
+            pass
+    if patterns is None:
+        fix = re.search(r"tools[\\/]install\.py\"? install\b|adapters[\\/]claude[\\/]hooks\.py\"? apply\b", text)
+        return None if fix or command is None else "讀不到大工作清單"
+    return next((p for p in patterns if isinstance(p, str) and re.search(p, text, re.I)), None)
+
+
 def broken(event, call, argv, why):
     """The answer for a tool that did not check anything."""
     tool = argv[0]
@@ -144,6 +182,10 @@ def broken(event, call, argv, why):
     if paused and call.get("tool_name") not in READS:
         line = not_checked(call, tool, why, f"專案暫停中（{flag.as_posix()} 還在），分不出這個動作能不能放行，所以先擋；讀檔照常")
         return pre_answer(permissionDecision="deny", permissionDecisionReason=line + " 要解除暫停由使用者決定。")
+    big = big_work(call, argv) if pathlib.Path(tool).name == "usage_line.py" else None
+    if big:
+        line = not_checked(call, tool, why, f"查不到額度，登記過的大工作先停（{big}）；讀檔、存檔、git add／commit 和其他工作照常")
+        return pre_answer(permissionDecision="deny", permissionDecisionReason=line)
     return pre_answer(additionalContext=not_checked(call, tool, why, "這個動作沒有查就放行，工作可以繼續"))
 
 

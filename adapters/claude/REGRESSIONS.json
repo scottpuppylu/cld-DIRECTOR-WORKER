@@ -353,7 +353,7 @@
         "KI-354"
       ],
       "added": "5.2.0",
-      "expect": "Claude's notes in projects/<p>/memory/ can be written and deleted; a transcript beside them cannot; another conversation in the same folder waits for nothing and is told once; the Director's, a worker's, and every one where nobody is known wait as before; what is always blocked stays blocked for all",
+      "expect": "Claude's notes in projects/<p>/memory/ can be written and deleted; a transcript beside them cannot; another conversation in the same folder is told once and reads, scans and writes elsewhere freely, while its first product write stops until it records how that stands to the brief, which the Director's conversation is shown; the Director's, a worker's, and every one where nobody is known wait as before; what is always blocked stays blocked for all",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -377,7 +377,15 @@
       "name": "test_ki_405_broken_check_is_said",
       "ki": "KI-405",
       "added": "6.0.0",
-      "expect": "a missing or crashing check (Stop, PreToolUse, each part of the PostToolUse hook, the spec gate's reminders) says NOT_CHECKED with the repair in a field the model gets; work goes on, and a pause that is on still holds",
+      "expect": "a missing or crashing check (Stop, PreToolUse, each part of the PostToolUse hook, the spec gate's reminders) says NOT_CHECKED with the repair in a field the model gets; work goes on, a pause that is on still holds, and with quota checking broken the registered big work stops while reading and saving do not",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_417_name_in_text_is_no_approve",
+      "ki": "KI-417",
+      "added": "6.0.0",
+      "expect": "the name of an approval program in a report, a heredoc, a search word, a comment or a commit message does not stop the call; every form that runs it (direct, python, nested shell, encoded, through another program) and every line that cannot be shown to be text stops as before",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },

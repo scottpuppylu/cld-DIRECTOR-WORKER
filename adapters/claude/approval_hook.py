@@ -43,6 +43,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -335,6 +336,28 @@ def switch(a, out=print):
     return 0
 
 
+def aside(a, out=print):
+    """6.0.0 KI-354: a conversation that is not the Director's says how what it does stands to the brief, before it writes
+    product files. Recorded as it is written; the Director's conversation is told. Nothing here reads what it means."""
+    session = a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    role = os.environ.get(ROLE_ENV)
+    if role and role != "director" or not session:
+        out("SPEC_GATE_ASIDE: NOT_RECORDED " + ("工作者照工單做，回報給總監" if role else "不知道是哪個對話，加 --session <編號>"))
+        return 2
+    if len(re.sub(r"[\W_]+", "", a.why)) < 4:
+        out("SPEC_GATE_ASIDE: NOT_RECORDED --why 要寫這件事是什麼、和初衷卡有什麼關係")
+        return 2
+    gate, common = load(HERE / "spec_gate_hook.py", "dw_cld_gate"), load(a.tools / "_common.py", "dw_common")
+    state = gate.read_state(a.director)
+    state["aside"][session] = {"why": " ".join(a.why.split())[:400], "at": now().isoformat(timespec="seconds")}
+    gate.write_state(a.director, state, common, a.tools)
+    if session not in gate.read_state(a.director)["aside"]:
+        out("SPEC_GATE_ASIDE: NOT_RECORDED 紀錄寫不進 DIRECTOR/.dw_state")
+        return 2
+    out(f"SPEC_GATE_ASIDE: RECORDED {state['aside'][session]['why']}（總監的對話會看到）")
+    return 0
+
+
 def state_line(record, session=None):
     """One line about the gate as it stands for this conversation."""
     mine = in_force(record, session)
@@ -350,13 +373,15 @@ def state_line(record, session=None):
 def command_line(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
-    for name in ("switch", "status"):
+    for name in ("switch", "status", "aside"):
         p = sub.add_parser(name)
         if name == "switch":
             p.add_argument("want", choices=("off", "on"))
             p.add_argument("--message", required=True, metavar="ID", help="the user's message (consent.py messages)")
             p.add_argument("--only-session", action="store_true", help="for this conversation only")
             p.add_argument("--read", metavar="ID", help="his later messages are read up to this one")
+        if name == "aside":
+            p.add_argument("--why", required=True, help="what this is, and how it stands to the brief")
         p.add_argument("--director", type=pathlib.Path, default=HERE.parent.parent, help="default: the one this file is in")
         p.add_argument("--tools", type=pathlib.Path, help="default: tools/ in --director")
         p.add_argument("--session", help="default: CLAUDE_CODE_SESSION_ID")
@@ -369,7 +394,7 @@ def command_line(argv):
     if a.action == "status":
         print(state_line(read_record(switch_path(a.director)), a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")))
         return 0
-    return switch(a)
+    return aside(a) if a.action == "aside" else switch(a)
 
 
 def main(argv=None):
