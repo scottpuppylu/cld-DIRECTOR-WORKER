@@ -130,7 +130,8 @@ set yet (5.0.0 KI-034: paths over 260 characters on Windows), one LONGPATHS line
         study blocks the stop once, then reminds; PATHs are relative to the config folder, default that folder)
         through hook_json.py
   --pause-hook FLAG (config pause_hook)
-        PreToolUse matcher *: pause_ctl.py hook pre-tool --flag FLAG (N1), on every worktree but the Director's
+        PreToolUse matcher *: pause_ctl.py hook pre-tool --flag FLAG (N1) through hook_json.py, on every worktree but
+        the Director's
   --rules-load-log [FILE] (config rules_load_hook: true; FILE default runtime.rules_load.log)
         InstructionsLoaded: doctor.py --rules-load-record FILE (N11; records only); with runtime.rules_load.sessions_log
         also SessionStart: doctor.py --rules-load-record SESSIONS_LOG
@@ -155,7 +156,7 @@ set yet (5.0.0 KI-034: paths over 260 characters on Windows), one LONGPATHS line
 4.0.0+cld.3: --stop-gate, --usage-line and --round-guard run the base tool through adapters/claude/hook_json.py (in
 DIRECTOR/adapters/claude/, where adapters/claude/hooks.py apply copies it), which turns the base exit codes into the
 JSON Claude Code reads: a Stop block is {"decision": "block"}, a PreToolUse block is hookSpecificOutput
-permissionDecision "deny", a reminder is systemMessage (Stop) or additionalContext (PreToolUse); exit 0 always.
+permissionDecision "deny", a reminder is additionalContext; exit 0 always. --pause-hook runs through it since 6.0.0.
 The judging stays in the base tools. The setup test run expects these blocks as "2(json)".
 Every cld PreToolUse entry (danger_guard, usage_line, pause_hook) has "onFailure": "block" (Claude Code >= 2.1.295):
 a hook that cannot start, times out or exits other than 0 / 2 blocks the call instead of letting it through. Stop,
@@ -362,7 +363,8 @@ def cld_wants(opts, director):
     if opts.get("usage_line"):
         want["usage_line"] = cld_entry(USAGE, "--hook pre-tool" + cfg, "*", event="PreToolUse")
     if opts.get("pause_hook") and not director:
-        want["pause_hook"] = cld_entry(PAUSE_CTL, f'hook pre-tool --flag "{opts["pause_hook"].as_posix()}"', "*")
+        want["pause_hook"] = cld_entry(PAUSE_CTL, f'hook pre-tool --flag "{opts["pause_hook"].as_posix()}"', "*",
+                                       event="PreToolUse")  # 6.0.0 KI-405: its reminder reaches the model
     if opts.get("rules_log"):
         want["rules_load"] = cld_entry(DOCTOR, f'--rules-load-record "{opts["rules_log"].as_posix()}"')
     if opts.get("sessions_log"):
@@ -710,7 +712,7 @@ def cld_works(want, status, director):
             flag = tmp / "PAUSE"
             checks.append(("pause_off", want["pause_hook"], allow, {"swap": ("--flag", str(flag))}, 0))
             checks.append(("pause_on", want["pause_hook"], dict(allow, tool_input={"command": "echo x"}),
-                           {"swap": ("--flag", str(tmp / "PAUSE_ON"))}, 2))
+                           {"swap": ("--flag", str(tmp / "PAUSE_ON"))}, "2(json)"))
             (tmp / "PAUSE_ON").write_text("setup test\n", encoding="utf-8")
         for name in ("rules_load", "sessions_load"):
             if name in want:
@@ -1386,10 +1388,11 @@ def cld_options(a, cfg, cfg_path, repo, director_wt):
     opts["remove"] = remove
     need_cfg = [f for f, on in (("--stop-gate", opts["stop_gate"]), ("--usage-line", opts["usage_line"]),
                                 ("--round-guard", opts["round_guard"] is not None)) if on]
+    need_wrap = [*need_cfg, *(["--pause-hook"] if opts["pause_hook"] else [])]
     if need_cfg and not cfg_path:
         sys.exit(f"{', '.join(need_cfg)} need a director_work.json (--config FILE)")
-    if need_cfg and not HOOK_JSON.is_file():
-        sys.exit(f"{', '.join(need_cfg)} need {HOOK_JSON.as_posix()} (the Claude Code JSON wrapper): run "
+    if need_wrap and not HOOK_JSON.is_file():
+        sys.exit(f"{', '.join(need_wrap)} need {HOOK_JSON.as_posix()} (the Claude Code JSON wrapper): run "
                  "adapters/claude/hooks.py apply, which copies it there, or copy adapters/claude/hook_json.py by hand")
     runtime = base = None
     if cfg_path and (opts["usage_line"] or rules is not None):

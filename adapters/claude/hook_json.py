@@ -11,78 +11,217 @@ exit 0, text on stdout; pass: exit 0, nothing). This wrapper does no judging of 
   exit 2 (block)         {"decision": "block", "reason": R}     {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                                  "permissionDecision": "deny",
                                                                  "permissionDecisionReason": R}}
-  exit 0 with text       {"systemMessage": T} (shown to the     {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-  (remind)               user; the stop is not undone, so a      "additionalContext": T}} (Claude sees it, the tool
-                         reminder never becomes a block)         call goes on)
+  exit 0 with text       {"hookSpecificOutput": {               {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+  (remind)               "hookEventName": "Stop",               "additionalContext": T}} (Claude sees it, the tool
+                         "additionalContext": T}} (below)        call goes on)
   exit 0, nothing left   nothing                                nothing
+  any other exit code,   additionalContext: NOT_CHECKED, what   the same; the call goes on, said each time. While the
+  no tool file, cannot   was not checked and the repair         pause flag of the command is there: deny, reads go on
+  start
 
-A Stop systemMessage is on the user's screen only; the model never gets it (5.2.0 KI-359). So the same text also waits in
-the project's box (tools/notices.py), and the next hook whose text the model does get hands it out: additionalContext of a
-tool call, or the start of a round. stop_gate.py puts its reminders there itself; only what it left out is added here. It
-counts as given when that hook gave it, not when the user saw it.
+Always exit 0 for those. R is the tool's stderr plus its stdout notes; T is its stdout without the `NAME: PASS ...` lines
+(a pass prints nothing). Stdout that is already one JSON object is passed on as it is; one that has only a systemMessage
+under Stop is a reminder too.
 
-and always exits 0 for those. R is the tool's stderr plus its stdout notes; T is its stdout without the
-`NAME: PASS ...` lines (a pass prints nothing). Any other exit code is passed on unchanged with the tool's output (a
-non-blocking error for Claude Code); stdout that is already one JSON object is passed on as it is. When the tool
-file is missing or cannot be started: a message on stderr, exit 1. Under Stop that is not a block; the PreToolUse
-entries setup_project_settings.py writes have "onFailure": "block" (cld review P2-2), so there any exit but 0 / 2,
-a missing tool or a timeout blocks the call (https://code.claude.com/docs/en/hooks).
+A Stop reminder (6.0.0 KI-405; it was systemMessage, which only the user sees): additionalContext reaches the model at once
+and the turn goes on (Claude Code >= 2.1.163), so it is given with care:
+  - never when stop_hook_active is true: the turn already goes on because of a Stop hook;
+  - a line wakes one conversation once. The same line with other numbers is the same line;
+  - at most MOST_LINES lines, what is broken first, `~ ` notes last.
+What is not given that way is shown to the user (systemMessage) and, when its text is new, waits in the project's box
+(tools/notices.py) for the next tool call. A box that cannot be written: every new line is given at once; when
+stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT).
+
+A check that is broken (6.0.0 KI-411): before, exit 1. Under Stop only the user's screen said so; before a tool call
+"onFailure": "block" stopped every call, reads too. Now the model hears it in the field it gets, with the repair the
+first time, and work goes on. The danger guard does not run through this file: broken, it still blocks.
 """
+import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
 
+HERE = pathlib.Path(__file__).resolve().parent
 EVENTS = ("Stop", "PreToolUse")
 PASS = re.compile(r"^[A-Z][A-Z_]*: PASS\b")
+MOST_LINES = 3
+TOLD, KEEP_SESSIONS, KEEP_LINES = "told_cld.json", 20, 60
+READS = ("Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch")  # go on under a pause nobody can check
+STOP_HEAD = "停下時的提醒（不是擋下；該處理就處理，不適用就直接結束，不用重寫剛才的回覆）：\n"
+BOX_HEAD = "上一次停下時的提醒（使用者看得到，你當時收不到）："
 
 
-def answer(event, code, out, err):
-    """(exit code, stdout, stderr) for Claude Code from the base tool's (exit code, stdout, stderr)."""
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---- what a conversation has been told ---------------------------------------------------------------------------
+
+def tools_beside(tool):
+    """The installed tools folder: the tool's own, or DIRECTOR/tools two folders above this file."""
+    return next((d for d in (pathlib.Path(tool).parent, HERE.parent.parent / "tools") if (d / "notices.py").is_file()), None)
+
+
+def mailbox(call, tool):
+    """(notices module, the project's state folder), or (None, None): no project here, or a sample run of the install."""
+    try:
+        folder = tools_beside(tool)
+        if folder is None or os.environ.get("DW_HOOK_SAMPLE"):
+            return None, None
+        box = load(folder / "notices.py", "dw_cld_notices")
+        state = box.home(call.get("cwd") or ".")
+        return (box, state) if state is not None else (None, None)
+    except Exception:  # noqa: BLE001 - no memory: the answer says more, never less
+        return None, None
+
+
+def keys(line):
+    """(the line itself, the line without its numbers), as digests."""
+    return [hashlib.sha256(text.encode("utf-8")).hexdigest()[:12] for text in (line, re.sub(r"\d+", "#", line))]
+
+
+def told(state, session):
+    try:
+        data = json.loads((pathlib.Path(state) / TOLD).read_text(encoding="utf-8"))
+        return [x for x in data.get(session) or [] if isinstance(x, str)]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+
+
+def tell(box, state, session, lines):
+    """Remember that SESSION got LINES. Not written: it is told again, never less."""
+    if state is None or not lines:
+        return
+    try:
+        try:
+            data = json.loads((pathlib.Path(state) / TOLD).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        old = data.pop(session, None)
+        have = [x for x in old if isinstance(x, str)] if isinstance(old, list) else []
+        data[session] = list(dict.fromkeys([*have, *(k for line in lines for k in keys(line))]))[-2 * KEEP_LINES:]
+        folder = pathlib.Path(box.__file__).parent
+        load(folder / "_runtime.py", "dw_cld_runtime").ready_state_dir(pathlib.Path(state))
+        load(folder / "_common.py", "dw_cld_common").write_json_atomic(
+            pathlib.Path(state) / TOLD, dict(list(data.items())[-KEEP_SESSIONS:]))
+    except Exception:  # noqa: BLE001 - see the docstring
+        pass
+
+
+# ---- a check that is broken --------------------------------------------------------------------------------------
+
+def not_checked(call, tool, why, effect):
+    """One NOT_CHECKED line for the model: with the reason and the repair the first time in this conversation, short after."""
+    name, call = pathlib.Path(tool).name, call if isinstance(call, dict) else {}
+    session, (box, state) = str(call.get("session_id") or "-"), mailbox(call, tool)
+    mark, short = f"NOT_CHECKED {name} {why}", f"NOT_CHECKED {name} 還是壞的：{effect}。"
+    if state is not None and keys(mark)[1] in told(state, session):
+        return short
+    tell(box, state, session, [mark, short])
+    director = HERE.parent.parent if HERE.parent.name == "adapters" else pathlib.Path(tool).parent.parent
+    repo = str(call.get("cwd") or director.parent).replace("\\", "/")
+    return (f"NOT_CHECKED {name}（{why}）：{effect}。壞的是檢查工具，不是你的指令。修法（由你執行）："
+            f'python -I -X utf8 "<DW rules checkout>/tools/install.py" install --to "{director.as_posix()}/tools" --execute，再跑 '
+            f'python -I -X utf8 "<DW rules checkout>/adapters/claude/hooks.py" apply --repo "{repo}" '
+            f'--tools "{director.as_posix()}/tools"；回報時寫明這項沒查。')
+
+
+def broken(event, call, argv, why):
+    """The answer for a tool that did not check anything."""
+    tool = argv[0]
+    if event == "Stop":
+        return stop_answer(call, tool, [not_checked(call, tool, why, "這次停下沒有查")])
+    flag = next((pathlib.Path(b) for a, b in zip(argv, argv[1:]) if a == "--flag"), None)
+    paused = flag is not None and flag.exists()
+    if paused and call.get("tool_name") not in READS:
+        line = not_checked(call, tool, why, f"專案暫停中（{flag.as_posix()} 還在），分不出這個動作能不能放行，所以先擋；讀檔照常")
+        return pre_answer(permissionDecision="deny", permissionDecisionReason=line + " 要解除暫停由使用者決定。")
+    return pre_answer(additionalContext=not_checked(call, tool, why, "這個動作沒有查就放行，工作可以繼續"))
+
+
+# ---- the answers -------------------------------------------------------------------------------------------------
+
+def pre_answer(**fields):
+    return {"hookSpecificOutput": dict({"hookEventName": "PreToolUse"}, **fields)}
+
+
+def rank(line):
+    return 0 if line.startswith("NOT_CHECKED") else 2 if line.startswith("~ ") else 1
+
+
+def stop_answer(call, tool, lines):
+    """The answer of a Stop with reminder LINES (see the top of this file); with none, the box forgets the old ones."""
+    session, (box, state) = str(call.get("session_id") or "-"), mailbox(call, tool)
+    lines, stem = sorted(lines, key=rank), pathlib.Path(tool).stem
+    mine, base = f"stop:{stem}:{session}", f"stop:{session}" if stem == "stop_gate" else None  # stop_gate posts its own text
+    entries = box.read_box(state) if box else {}
+    handed = "\n".join(e.get("text", "") for e in (entries.get(mine) or {}, entries.get(base) or {})
+                       if session in (e.get("given") or []))
+    tell(box, state, session, [line for line in lines if line in handed])
+    known = told(state, session) if state is not None else []
+    fresh = [line for line in lines if keys(line)[1] not in known]
+    now = [] if call.get("stop_hook_active") is True else fresh[:MOST_LINES]
+    wait = [line for line in lines if line not in now and keys(line)[0] not in known]
+    kept = keep(box, state, session, mine, base, wait, bool(now))
+    if wait and not kept and call.get("stop_hook_active") is not True:
+        now, wait = fresh, []
+    tell(box, state, session, now)
+    value, rest = {}, [line for line in lines if line not in now]
+    if now:
+        more = f"\n（還有 {len(wait)} 則，下一次呼叫工具時給你）" if wait else ""
+        value["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": STOP_HEAD + "\n".join(now) + more}
+    if rest:
+        value["systemMessage"] = "\n".join(rest) + (
+            "\nNOT_KEPT 這段只有使用者看得到：信箱寫不進去，沒辦法轉給 Claude" if wait and not kept else "")
+    return value
+
+
+def keep(box, state, session, mine, base, wait, now_given):
+    """Put WAIT in the box for the next tool call. True when it is there (or there is nothing to put)."""
+    if box is None:
+        return not wait
+    try:
+        there = (box.read_box(state).get(base) or {}).get("text", "") if base else ""
+        if now_given and base:
+            box.given(state, session, [base])  # told now, or in WAIT below
+            there = ""
+        left = "\n".join(line for line in wait if line.split(" ", 2)[-1].strip() not in there)
+        box.post(state, mine, BOX_HEAD + left if left else "", session=session)
+        return not left or left[:200] in (box.read_box(state).get(mine) or {}).get("text", "")
+    except Exception:  # noqa: BLE001 - the caller says that it is not kept
+        return not wait
+
+
+def answer(event, code, out, err, call, argv):
+    """The JSON value for Claude Code from the base tool's (exit code, stdout, stderr), or None for nothing."""
     try:
         own = json.loads(out) if out.strip() else None
     except ValueError:
         own = None
-    if code not in (0, 2) or isinstance(own, dict):
-        return code, out, err
-    notes = "\n".join(line.rstrip() for line in out.splitlines() if line.strip() and not PASS.match(line))
+    if code not in (0, 2):
+        last = next((line.strip() for line in reversed((err or out).splitlines()) if line.strip()), "沒有說原因")
+        return broken(event, call, argv, f"結束碼 {code}：{last[:160]}")
+    said = code == 0 and event == "Stop" and isinstance(own, dict) and set(own) == {"systemMessage"}
+    if code == 0 and isinstance(own, dict) and not said:
+        return own
+    text = str(own["systemMessage"]) if said else out
+    notes = [line.rstrip() for line in text.splitlines() if line.strip() and not PASS.match(line)]
     if code == 2:
-        reason = "\n".join(part for part in (err.strip(), notes) if part) or "blocked (the tool gave no reason)"
+        reason = "\n".join(part for part in (err.strip(), "\n".join(notes)) if part) or "blocked (the tool gave no reason)"
         if event == "Stop":
-            value = {"decision": "block", "reason": reason}
-        else:
-            value = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                            "permissionDecisionReason": reason}}
-        return 0, json.dumps(value) + "\n", ""
-    if not notes:
-        return 0, "", err
+            return {"decision": "block", "reason": reason}
+        return pre_answer(permissionDecision="deny", permissionDecisionReason=reason)
     if event == "Stop":
-        value = {"systemMessage": notes}
-    else:
-        value = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": notes}}
-    return 0, json.dumps(value) + "\n", err
-
-
-def keep_for_model(tool, raw, notes):
-    """5.2.0 KI-359: the text of a Stop reminder also waits in notices.py for this conversation; "" takes the old one away.
-    A failure only loses the reminder."""
-    try:
-        call = json.loads(raw.decode("utf-8", "replace"))
-        session, path = str(call.get("session_id") or "-"), pathlib.Path(tool).with_name("notices.py")
-        spec = importlib.util.spec_from_file_location("dw_cld_notices", path)
-        box = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(box)
-        state = box.home(call.get("cwd") or ".")
-        if state is None:
-            return
-        there = (box.read_box(state).get(f"stop:{session}") or {}).get("text", "") if tool.endswith("stop_gate.py") else ""
-        left = [line for line in notes.splitlines() if line.split(" ", 2)[-1].strip() not in there]
-        box.post(state, f"stop:{pathlib.Path(tool).stem}:{session}",
-                 "上一次停下時的提醒（使用者看得到，你當時收不到）：" + "\n".join(left) if left else "", session=session)
-    except Exception:  # noqa: BLE001 - a reminder never changes the answer
-        pass
+        return stop_answer(call, argv[0], notes)
+    return pre_answer(additionalContext="\n".join(notes)) if notes else None
 
 
 def main(argv):
@@ -91,25 +230,26 @@ def main(argv):
         return 1
     event, tool = argv[1], argv[2:]
     raw = sys.stdin.buffer.read()
-    if not pathlib.Path(tool[0]).is_file():
-        sys.stderr.write(f"HOOK_JSON: no tool file {tool[0]}; not blocked\n")
-        return 1
     try:
-        done = subprocess.run([sys.executable, "-I", "-X", "utf8", *tool], input=raw, capture_output=True)
-    except OSError as error:
-        sys.stderr.write(f"HOOK_JSON: cannot start {tool[0]}: {type(error).__name__}; not blocked\n")
-        return 1
-    code, out, err = answer(event, done.returncode, done.stdout.decode("utf-8", "replace"),
-                            done.stderr.decode("utf-8", "replace"))
-    if event == "Stop" and code == 0:
+        call = json.loads(raw.decode("utf-8-sig"))
+    except ValueError:
+        call = None
+    call, err = call if isinstance(call, dict) else {}, ""
+    if not pathlib.Path(tool[0]).is_file():
+        value = broken(event, call, tool, "找不到檔案")
+    else:
         try:
-            said = json.loads(out).get("systemMessage") if out.strip() else ""
-        except (ValueError, AttributeError):
-            said = ""
-        keep_for_model(tool[0], raw, said if isinstance(said, str) else "")
-    sys.stdout.write(out)
+            done = subprocess.run([sys.executable, "-I", "-X", "utf8", *tool], input=raw, capture_output=True)
+        except OSError as error:
+            value = broken(event, call, tool, f"啟動不了：{type(error).__name__}")
+        else:
+            err = done.stderr.decode("utf-8", "replace")
+            value = answer(event, done.returncode, done.stdout.decode("utf-8", "replace"), err, call, tool)
+            err = "" if done.returncode == 2 else err
+    if value:
+        sys.stdout.write(json.dumps(value) + "\n")
     sys.stderr.write(err)
-    return code
+    return 0
 
 
 if __name__ == "__main__":

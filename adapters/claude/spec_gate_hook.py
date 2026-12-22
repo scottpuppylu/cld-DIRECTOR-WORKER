@@ -940,8 +940,19 @@ def late_approval(call, a, common, tools, approval):
         if ok:
             return [line for line in more if line.startswith("CHAT_APPROVAL: ")]
         return more if any("READ_FIRST" in line for line in more) else []
-    except Exception:  # noqa: BLE001 - see the docstring
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        return broken(call, pathlib.Path(tools) / "spec_gate.py", type(error).__name__, "這次沒有查卡上的同意有沒有成立")
+
+
+def broken(call, tool, why, effect):
+    """6.0.0 KI-405: something this hook asks did not run: one NOT_CHECKED line for the model, never a block. Not in the
+    sample runs of the install, which take any text for a reminder."""
+    if os.environ.get("DW_HOOK_SAMPLE"):
         return []
+    try:
+        return [load(HERE / "hook_json.py", "dw_cld_hook_json").not_checked(call, tool, why, effect)]
+    except Exception:  # noqa: BLE001 - said shorter, never not said
+        return [f"NOT_CHECKED {pathlib.Path(tool).name}（{why}）：{effect}。"]
 
 
 def waits_for_yes(status, lines):
@@ -955,8 +966,8 @@ def remind(call, tools, director, first=()):
     base rule_hints itself for the reminders of a call that goes ahead (H-178S start_session outside a PO round, H-182
     a subagent prompt with no language line, H-181, H-185 ...) and gives them to Claude as additionalContext, after
     the gate's own notes (first; KI-018 CHAT_APPROVAL: DEGRADED). Claude Code reads stdout as JSON only when it is one
-    JSON object, so nothing else is printed. Only a reminder: exit 0 either way, and any failure gives none (a broken
-    reminder never blocks).
+    JSON object, so nothing else is printed. Only a reminder: exit 0 either way; a broken reminder never blocks, and
+    says NOT_CHECKED (6.0.0 KI-405).
     5.0.0 C4S (KI-262, base C4B B4): the once-a-round state is the one the danger guard (hook_guard --hook pre-tool
     --config <repo>/director_work.json) uses, runtime.stop_gate.state_dir of that config, and a reminder is marked
     shown only after it was printed (pending, then rule_hints.delivered), as hook_guard does."""
@@ -968,8 +979,8 @@ def remind(call, tools, director, first=()):
         state = guard_state_dir(tools, repo)
         hints = load(tools / "rule_hints.py", "dw_cld_rule_hints")
         lines = hints.hook_lines("PreToolUse", call, repo, state_dir=state, pending=pending)
-    except Exception:  # noqa: BLE001 - see the docstring
-        lines = []
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        lines = broken(call, pathlib.Path(tools) / "rule_hints.py", type(error).__name__, "這次沒有規則提醒")
     lines = [*first, *lines]
     if lines:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

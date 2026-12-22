@@ -200,8 +200,19 @@ def guard_row_text(director, tools, repo, beginner, only_this=False):
             f"在某個 worktree 沒生效：寫產品碼、危險指令不再被擋，動作紀錄少一行或多一行 | `run: {words}` | `{rebuild}` |")
 
 
+def other_tree(line, repo):
+    """True when a GUARDS_ROW row checks another folder than repo, one that is still there."""
+    found = option(words(line.partition("`run: ")[2].partition("`")[0]) or [], "--repo")
+    try:
+        return bool(found) and pathlib.Path(found).is_dir() and not os.path.samefile(found, repo)
+    except OSError:
+        return False
+
+
 def place_guard_row(director, tools, repo, beginner, common, only_this=False):
-    """Keep exactly one GUARDS_ROW row in DIRECTOR/GUARDS.md (base guard_check `all` runs its `run:`). Lines to print."""
+    """Keep exactly one GUARDS_ROW row in DIRECTOR/GUARDS.md (base guard_check `all` runs its `run:`). Lines to print.
+    6.0.0: an apply --only-this of one worktree leaves the row of another folder alone; it had moved the check of the main
+    folder to that worktree, and the row went wrong with the worktree (KI-309)."""
     path = pathlib.Path(director) / "GUARDS.md"
     row = guard_row_text(director, tools, repo, beginner, only_this)
     try:
@@ -213,7 +224,7 @@ def place_guard_row(director, tools, repo, beginner, common, only_this=False):
     if lines and lines[-1] == "":
         lines.pop()
     mine = [i for i, line in enumerate(lines) if line.lstrip().startswith(f"| {GUARDS_ROW} |")]
-    if [lines[i] for i in mine] == [row]:
+    if [lines[i] for i in mine] == [row] or only_this and len(mine) == 1 and other_tree(lines[mine[0]], repo):
         return []
     for i in reversed(mine[1:]):
         del lines[i]
@@ -344,6 +355,19 @@ def post_hooks(data, event):
     return [h for e in entries if isinstance(e, dict) for h in e.get("hooks") or [] if ours(h)]
 
 
+PATH_KEYS = ("audit", "log", "inject", "poll", "poll-state-dir")
+
+
+def same_value(key, one, other):
+    """6.0.0: one file written in two ways (a Windows short name such as RUNNER~1, a junction, other letter case) is one
+    value. Compared as text, an old entry beside the new one was "two values": nothing was put together, so the project
+    kept both and every action was logged twice."""
+    if one == other or key not in PATH_KEYS or not (one and other):
+        return one == other
+    real = [os.path.normcase(os.path.realpath(w)) for w in (one, other)]
+    return real[0] == real[1]
+
+
 def wanted_post(data, adapter):
     """(dispatcher command or None, problem or None) for the post hooks now in data."""
     conf = {}
@@ -356,9 +380,9 @@ def wanted_post(data, adapter):
             if not got and not script(words(command) or [], DISPATCHER):
                 return None, f"a hook that names a cld script in a form hooks.py does not know: {command[:120]!r}"
             for key, value in got.items():
-                if key in conf and conf[key] != value:
+                if key in conf and not same_value(key, conf[key], value):
                     return None, f"two values for {key}: {conf[key]} and {value}"
-                conf[key] = value
+                conf.setdefault(key, value)
     if conf.get("audit") and not conf.get("log"):
         return None, "an audit_log.py hook without --log"
     return (dispatcher_command(adapter, conf) if conf else None), None
@@ -468,10 +492,11 @@ def post_works(command, wt):
         if "--poll-state-dir" in command:
             swap["--poll-state-dir"] = str(pathlib.Path(tmp) / "poll")
         base = {"session_id": "dw-hook-test", "cwd": str(wt), "tool_name": "Bash", "tool_input": {"command": "git status"}}
-        a, _, _ = run_hook(command, dict(base, hook_event_name="PostToolUse", tool_response={"stdout": "ok", "stderr": ""}), wt, swap)
+        a, out, _ = run_hook(command, dict(base, hook_event_name="PostToolUse", tool_response={"stdout": "ok", "stderr": ""}), wt, swap)
         b, _, _ = run_hook(command, dict(base, hook_event_name="PostToolUseFailure", error="exit 1"), wt, swap)
         lines = len(log.read_text(encoding="utf-8").splitlines()) if log.is_file() else 0
-    return a == 0 and b == 0 and lines == 2, f"post={a} failure={b} lines={lines}"
+    dead = " NOT_CHECKED (a part of it is broken)" if "NOT_CHECKED" in out else ""  # 6.0.0 KI-405
+    return a == 0 and b == 0 and lines == 2 and not dead, f"post={a} failure={b} lines={lines}{dead}"
 
 
 def copies(adapter):

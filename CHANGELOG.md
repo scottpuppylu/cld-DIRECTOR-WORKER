@@ -22,7 +22,12 @@
 - KI-286 改法：關掉或打開閘門改由總監記下使用者那則訊息（`approval_hook.py switch off|on --message 編號`），可以只對這個對話有效（`--only-session`）。舊的紀錄照樣有效。
 - KI-353：Claude 可以寫自己的筆記資料夾（`~/.claude/projects/<專案>/memory/`），不再被當成對話紀錄擋下。
 - KI-354：同一個資料夾裡使用者另外開的對話不用等規格，閘門只告訴它一次。分不出來時和以前一樣，每個對話都要等。
-- KI-359：停下時的提醒以前只有使用者看得到（`systemMessage`），Claude 收不到。現在同一段也放進信箱，Claude 下一次呼叫工具時收到，收到才記成已送達。
+- KI-359：停下時的提醒以前只有使用者看得到（`systemMessage`），Claude 收不到。現在同一段也放進信箱，Claude 下一次呼叫工具時收到，收到才記成已送達（當下就送到的做法見 KI-405）。
+- KI-405：停下時的提醒改用官方支援的 `additionalContext`，Claude 當下就看到，不必等下一次呼叫工具。`stop_hook_active` 時不再叫醒，同一句在同一個對話只叫醒一次，一次最多 3 行，其餘放信箱。
+- KI-405、KI-411：檢查工具不見了、啟動不了或當掉時，Claude 會收到 `NOT_CHECKED`：哪支、為什麼、這次沒查什麼、怎麼修。停下和動作前（`hook_json.py`）、動作後（`post_tool_hook.py` 的每一部分）、規格閘門的提醒都一樣。以前停下時只有使用者看得到，動作前會把每一次呼叫都擋掉，動作後完全沒說。危險指令守門壞掉照舊擋。
+- KI-405：`--pause-hook` 也經過 `hook_json.py`，擋下和提醒都送到 Claude 看得到的欄位。`pause_ctl.py` 不見時，暫停旗標還在就照樣擋寫入，讀檔照常。舊的設定照樣會擋；重跑一次 `hooks.py apply -- --pause-hook <旗標檔>` 就換成新的寫法。
+- 升級後同一個 hook 不會跑兩次：舊項目用另一種寫法指到同一個檔（Windows 短檔名、目錄連結、大小寫）時，`hooks.py apply` 照樣合成一個。以前會說「two values」而停住，新舊兩個都留著，一個動作記兩行。
+- `hooks.py apply --only-this` 在別的 worktree 跑時，不再把 `GUARDS.md` 那一列從主要資料夾改指到那個 worktree（KI-309）。
 - `post_tool_hook.py` 遮住密鑰時加一句「只有顯示被遮，檔案沒變」。
 - `hooks.py apply --only-this` 寫進 `GUARDS.md` 的那一列也帶 `--only-this`，之後檢查不會跑去看別的工作樹。
 - 印給人照跑的指令，路徑都加雙引號（KI-381）：`GUARDS.md` 那一列的重建指令、`doctor.py` 印的修復指令。專案路徑有空白時照樣能跑。

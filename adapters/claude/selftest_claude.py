@@ -235,10 +235,12 @@ def test_dispatcher(tmp):
     check("g3: every call one line", lines_of(log) == 8, lines_of(log))
 
     code, out, err = run(hook, "not json")
-    check("g3: input that is not JSON: audit fails, exit 1", code == 1 and not answer(out), f"{code} {err}")
+    check("g3: input that is not JSON: audit fails, exit 1, and it is said", code == 1
+          and "NOT_CHECKED" in answer(out).get("additionalContext", ""), f"{code} {out} {err}")
     bad = [HERE / "post_tool_hook.py", "--audit", TOOLS / "audit_log.py", "--log", d]  # a folder: cannot append
     code, out, err = run(bad, call("PostToolUse", "Read", "plain", tool_input={"file_path": "x"}))
-    check("g3: audit line not written -> exit 1", code == 1 and "NOT written" not in out, f"{code} {out} {err}")
+    check("g3: audit line not written -> exit 1, and the model hears it (6.0.0 KI-405)", code == 1
+          and "NOT_CHECKED audit_log.py" in answer(out).get("additionalContext", ""), f"{code} {out} {err}")
     code, out, err = run(bad, call("PostToolUse", "Bash", {"stdout": SECRET, "stderr": ""}))
     check("g3: not written but masked -> exit 0 with the note", code == 0 and "NOT written" in out
           and SECRET not in out, f"{code} {out}")
@@ -1532,8 +1534,7 @@ def said(out, word):
 
 def test_cld_json(tmp):
     """cld.3 (ruling 4): hook_json.py gives Claude Code its JSON answer for the base tools, which keep exit codes.
-    Stop block -> decision block, PreToolUse block -> permissionDecision deny, a reminder -> systemMessage (Stop) or
-    additionalContext (PreToolUse), a pass -> nothing; exit 0 for all of these. The setup test run sees the real
+    Stop block -> decision block, PreToolUse block -> permissionDecision deny, a reminder -> additionalContext, a pass -> nothing; exit 0 for all of these. The setup test run sees the real
     stop_gate and usage_line answer through it (block and allow); each mapping has a mutation that is caught."""
     wrap = HERE / "hook_json.py"
     fake = tmp / "fake_tool.py"
@@ -1562,10 +1563,11 @@ def test_cld_json(tmp):
           code == 0 and inner.get("hookEventName") == "PreToolUse" and inner.get("permissionDecision") == "deny"
           and "FAKE: BLOCK" in inner.get("permissionDecisionReason", "") and "decision" not in value, (code, out, err))
     code, out, err = wrapped("Stop", "remind")
-    value = json_answer(out) or {}
-    check("json: Stop reminder is systemMessage only (no decision, no additionalContext: the stop is not undone)",
-          code == 0 and value.get("systemMessage") == "FAKE: REMIND look at this" and "decision" not in value
-          and "hookSpecificOutput" not in value, (code, out))
+    check("json: Stop reminder is additionalContext (6.0.0 KI-405: the field the model gets), no decision",
+          code == 0 and "FAKE: REMIND look at this" in model_sees("Stop", code, out) and not is_blocked(code, out), (code, out))
+    code, out, err = run([wrap, "--event", "Stop", fake, "remind"], json.dumps(dict(json.loads(stdin), stop_hook_active=True)))
+    check("json: ... under stop_hook_active only systemMessage", code == 0 and not model_sees("Stop", code, out)
+          and "FAKE: REMIND look at this" in (json_answer(out) or {}).get("systemMessage", ""), (code, out))
     code, out, err = wrapped("PreToolUse", "remind")
     inner = (json_answer(out) or {}).get("hookSpecificOutput") or {}
     check("json: PreToolUse reminder is additionalContext, no permissionDecision (the tool call goes on)",
@@ -1576,16 +1578,17 @@ def test_cld_json(tmp):
         code, out, err = wrapped(event, "pass")
         check(f"json: {event} pass prints nothing, exit 0", code == 0 and out.strip() == "", (code, out))
         code, out, err = wrapped(event, "crash")
-        check(f"json: {event} other exit code is passed on with the tool's stderr (not a block)",
-              code == 1 and "Traceback: boom" in err and not out.strip(), (code, out, err))
+        check(f"json: {event} other exit code: the model hears NOT_CHECKED and why, exit 0, not a block (6.0.0 KI-405)",
+              code == 0 and "NOT_CHECKED" in model_sees(event, code, out) and "Traceback: boom" in model_sees(event, code, out)
+              and not is_blocked(code, out), (code, out, err))
         code, out, err = wrapped(event, "json")
         check(f"json: {event} stdout that is already a JSON object is passed on as it is",
               code == 0 and json_answer(out) == {"decision": "block", "reason": "own"}, (code, out))
     code, out, err = run([wrap, "--event", "Notification", fake, "pass"], "{}")
     check("json: an unknown event is a usage error (exit 1, not a block)", code == 1 and "usage" in err, (code, err))
     code, out, err = run([wrap, "--event", "Stop", tmp / "no_such_tool.py"], "{}")
-    check("json: a tool that is not there is passed on as a non-blocking error", code not in (0, 2) and not out.strip(),
-          (code, out, err))
+    check("json: a tool that is not there: the model hears NOT_CHECKED, no block", code == 0 and not is_blocked(code, out)
+          and "NOT_CHECKED no_such_tool.py" in model_sees("Stop", code, out), (code, out, err))
 
     # the real base tools through the installed entries (the setup's own test run: allow and block)
     repo, tools, cfg = cld_project(tmp, "cldjson")
@@ -1665,12 +1668,13 @@ def test_cld_json(tmp):
 
     # mutations of the wrapper: each mapping broken on purpose is caught by the setup's own test run
     mutations = (
-        ("Stop block is not a block", [('value = {"decision": "block", "reason": reason}',
-                                        'value = {"systemMessage": reason}')], ["--stop-gate"], "stop_block=0(json)"),
-        ("PreToolUse deny turned into allow", [('"PreToolUse", "permissionDecision": "deny",', '"PreToolUse", "permissionDecision": "allow",')],
+        ("Stop block is not a block", [('return {"decision": "block", "reason": reason}',
+                                        'return {"systemMessage": reason}')], ["--stop-gate"], "stop_block=0(json)"),
+        ("PreToolUse deny turned into allow", [('permissionDecision="deny", permissionDecisionReason=reason)',
+                                                'permissionDecision="allow", permissionDecisionReason=reason)')],
          ["--usage-line"], "usage_stop=0(json)"),
-        ("Stop reminder turned into a block", [('value = {"systemMessage": notes}',
-                                                'value = {"decision": "block", "reason": notes}')],
+        ("Stop reminder turned into a block", [('        return stop_answer(call, argv[0], notes)\n',
+                                                '        return {"decision": "block", "reason": str(notes)}\n')],
          ["--stop-gate"], "stop_again=2(json)"),
         ("PASS lines not dropped (a pass speaks)", [("if line.strip() and not PASS.match(line)", "if line.strip()")],
          ["--round-guard"], "round_allow=0(json)"),
@@ -3394,7 +3398,8 @@ def test_ki_359_stop_reminder_reaches_claude(tmp):
     """5.2.0 KI-359: Claude Code shows a Stop hook's systemMessage to the user only; the model never got the reminder, and
     nothing said so. Expected: the text also waits in the project's box (notices.py) and the next hook whose text the model
     gets hands it out, once, in the same conversation only; it leaves the box when that hook gave it, not when the
-    systemMessage was printed; a Stop with nothing to say takes the old text away. What stop_gate.py put there itself is
+    systemMessage was printed; a Stop with nothing to say takes the old text away. 6.0.0 KI-405: the box is for what could
+    not be said at once, so these stops are ones that already go on (stop_hook_active). What stop_gate.py put there itself is
     not added twice. A box that cannot be written changes nothing of the answer. Mutation: without keep_for_model the next
     tool call hears nothing."""
     repo, tools = project(tmp, "ki359")
@@ -3406,8 +3411,8 @@ def test_ki_359_stop_reminder_reaches_claude(tmp):
                     encoding="utf-8")
 
     def stop(say, session="s-359", wrap=HERE / "hook_json.py"):
-        return run([wrap, "--event", "Stop", fake], json.dumps({"session_id": session, "cwd": str(repo), "say": say}),
-                   cwd=repo)
+        return run([wrap, "--event", "Stop", fake], json.dumps({"session_id": session, "cwd": str(repo), "say": say,
+                                                                "stop_hook_active": True}), cwd=repo)
 
     def box():
         return {k: v.get("text", "") for k, v in notices.read_box(home).items()}
@@ -3434,11 +3439,265 @@ def test_ki_359_stop_reminder_reaches_claude(tmp):
         {"session_id": "s", "cwd": str(tmp / "not-there"), "say": "hello"}))
     check("ki359: no box for this folder: the answer is the same", code == 0 and "hello" in out, out)
     prompt()
-    mutant = mutant_file(HERE / "hook_json.py", [("        keep_for_model(tool[0], raw,", "        (lambda *a: None)(tool[0], raw,")],
+    mutant = mutant_file(HERE / "hook_json.py", [("    kept = keep(box, state,", "    kept = (lambda *a: None)(box, state,")],
                          tmp / "ki359-m" / "hook_json.py")
     if mutant:
         stop("沒人聽到", wrap=mutant)
         check("ki359 mutant killed: without the box the model hears nothing", "沒人聽到" not in prompt())
+
+
+def model_sees(event, code, out, err=""):
+    """What Claude Code gives the model of one hook answer (https://code.claude.com/docs/en/hooks): additionalContext, the
+    reason of a block, and the stderr of an exit 2. Not systemMessage, not plain stdout, not the stderr of another exit."""
+    value = json_answer(out) or {}
+    inner = value.get("hookSpecificOutput") if isinstance(value.get("hookSpecificOutput"), dict) else {}
+    seen = [inner.get("additionalContext") if inner.get("hookEventName") == event else None,
+            inner.get("permissionDecisionReason") if inner.get("permissionDecision") == "deny" else None,
+            value.get("reason") if value.get("decision") == "block" else None, err if code == 2 else None]
+    return "\n".join(x for x in seen if isinstance(x, str) and x)
+
+
+def is_blocked(code, out):
+    value = json_answer(out) or {}
+    return code == 2 or value.get("decision") == "block" or (value.get("hookSpecificOutput") or {}).get(
+        "permissionDecision") == "deny"
+
+
+def test_ki_405_stop_reminder_now(tmp):
+    """6.0.0 KI-405 (audit items 14, 15): a Stop reminder is additionalContext, the field the model gets at once (Claude Code
+    >= 2.1.163), not only systemMessage. It wakes the model, so: never when stop_hook_active is true, once for the same
+    line in one conversation (a number that changed is the same line), at most three lines; what is left waits in the box
+    and comes with the next tool call. A box that cannot be written loses nothing. Three that must not wake it: nothing
+    to say, a stop that already goes on because of a stop hook, a line it has been told."""
+    wrap = HERE / "hook_json.py"
+    repo, tools = project(tmp, "ki405")
+    (repo / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
+    fake = tools / "fake_stop.py"
+    fake.write_text("import json, sys\ncall = json.load(sys.stdin)\nprint(call.get('say') or 'FAKE: PASS fine')\n"
+                    "sys.exit(2 if call.get('block') else 0)\n", encoding="utf-8")
+
+    def stop(say, session="s-405", hook=wrap, tool=fake, folder=repo, **more):
+        return run([hook, "--event", "Stop", tool], json.dumps({"session_id": session, "cwd": str(folder), "say": say,
+                   "hook_event_name": "Stop", "stop_hook_active": False, **more}, ensure_ascii=False), cwd=folder)
+
+    def next_tool_call(session="s-405"):
+        code, out, err = run([tools / "hook_guard.py", "--hook", "pre-tool", "--hook-format", "pretool-json"], json.dumps({
+            "session_id": session, "cwd": str(repo), "hook_event_name": "PreToolUse", "tool_name": "Read",
+            "tool_input": {"file_path": str(repo / "app.py")}}), cwd=repo)
+        return model_sees("PreToolUse", code, out, err)
+
+    code, out, err = stop("FAKE: REMIND 先寫下一步")
+    check("ki405: the model sees a Stop reminder at once (additionalContext), and it is no block", code == 0
+          and "先寫下一步" in model_sees("Stop", code, out, err) and not is_blocked(code, out), (code, out, err))
+    check("ki405: told at once, so the next tool call does not say it again", "先寫下一步" not in next_tool_call())
+    code, out, err = stop("FAKE: REMIND 先寫下一步")
+    check("ki405: the same line does not wake the model twice; the user still sees it", not model_sees("Stop", code, out)
+          and "先寫下一步" in (json_answer(out) or {}).get("systemMessage", ""), out)
+    stop("FAKE: REMIND 還有 3 件")
+    code, out, err = stop("FAKE: REMIND 還有 2 件")
+    check("ki405: only a number changed: not woken, but the new text comes with the next tool call",
+          not model_sees("Stop", code, out) and "還有 2 件" in next_tool_call(), out)
+    code, out, err = stop("FAKE: REMIND 別的事", stop_hook_active=True)
+    check("ki405: stop_hook_active: never woken again", code == 0 and not model_sees("Stop", code, out)
+          and "別的事" in (json_answer(out) or {}).get("systemMessage", ""), out)
+    check("ki405: ... and the text is not lost, the next tool call has it", "別的事" in next_tool_call())
+    code, out, err = stop("FAKE: REMIND 別的事")
+    check("ki405: what the box handed out does not wake the model later", not model_sees("Stop", code, out), out)
+    code, out, err = stop("FAKE: REMIND 先寫下一步", session="s-405b")
+    check("ki405: another conversation is told for itself", "先寫下一步" in model_sees("Stop", code, out), out)
+    code, out, err = stop("")
+    check("ki405: nothing to say, nothing printed", code == 0 and not out.strip(), out)
+    code, out, err = stop("FAKE: BLOCK 不能停", block=True)
+    check("ki405: a block stays a block", is_blocked(code, out) and "不能停" in model_sees("Stop", code, out), out)
+
+    code, out, err = stop("~ note\nA: REMIND 一\nB: REMIND 二\nC: REMIND 三\nD: REMIND 四", session="s-405c")
+    seen = model_sees("Stop", code, out)
+    check("ki405: at most three lines, notes last, and it says how many are left",
+          all(w in seen for w in ("一", "二", "三", "還有 2 則")) and "四" not in seen and "note" not in seen, seen)
+    later = next_tool_call("s-405c")
+    check("ki405: the rest comes with the next tool call", "四" in later and "note" in later and "REMIND 一" not in later, later)
+
+    alone = tmp / "ki405-nobox"  # the box cannot be written: .dw_state is a file
+    (alone / "DIRECTOR").mkdir(parents=True)
+    (alone / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
+    (alone / "DIRECTOR" / ".dw_state").write_text("a file, not a folder\n", encoding="utf-8")
+    code, out, err = stop("A: REMIND 一\nB: REMIND 二\nC: REMIND 三\nD: REMIND 四", folder=alone)
+    check("ki405: no box: the model gets every line now", all(w in model_sees("Stop", code, out) for w in "一二三四"), out)
+    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True)
+    check("ki405: no box and already going on: not woken, and it says that only the user sees it", code == 0
+          and not model_sees("Stop", code, out) and "NOT_KEPT" in (json_answer(out) or {}).get("systemMessage", ""), out)
+
+    # the real stop_gate.py: its own text is in the box too; told once, not twice
+    cfg = repo / "DIRECTOR" / "director_work.json"
+    cfg.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    raw = json.dumps({"session_id": "s-real", "cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": True,
+                      "last_assistant_message": "All done."})
+    code, out, err = run([wrap, "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", cfg], raw, cwd=repo)
+    said_to_user = (json_answer(out) or {}).get("systemMessage", "")
+    first, second = next_tool_call("s-real"), next_tool_call("s-real")
+    check("ki405: the real stop_gate under stop_hook_active: the user now, the model at its next tool call, once",
+          code == 0 and "STOP_GATE" in said_to_user and not model_sees("Stop", code, out)
+          and first.count("already blocked once") <= 1 and "上一次停下時的提醒" in first and "上一次停下時的提醒" not in second,
+          (out[:300], first[:600], second[:300]))
+
+    for label, swaps, wakes in (
+            ("stop_hook_active not looked at", [('call.get("stop_hook_active") is True', "False")], True),
+            ("systemMessage instead of additionalContext", [('"additionalContext": STOP_HEAD +', '"nobody": STOP_HEAD +')], False)):
+        mutant = mutant_file(wrap, swaps, tmp / "ki405-m" / str(wakes) / "hook_json.py")
+        if mutant:
+            code, out, err = stop("FAKE: REMIND 反向", session=f"m-{wakes}", hook=mutant, stop_hook_active=wakes)
+            check(f"ki405 mutant killed: {label}", ("反向" in model_sees("Stop", code, out)) == wakes, out)
+
+
+def test_ki_405_broken_check_is_said(tmp):
+    """6.0.0 KI-405 / KI-411 (audit items 16, 18, 19): a check that is missing or crashes says so in the field the model gets,
+    with the repair; a call is neither let through in silence nor is all work stopped. Must go on as before: a fresh
+    install, no python on PATH, reading while the check is broken. A pause that is on still holds when pause_ctl.py is
+    gone (the flag file is a fact)."""
+    wrap = HERE / "hook_json.py"
+    repo, tools = project(tmp, "ki405b")
+    (repo / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
+    crash = tools / "crash_tool.py"
+    crash.write_text("import sys\nsys.stderr.write('Traceback: boom\\n')\nsys.exit(1)\n", encoding="utf-8")
+    write = {"tool_name": "Write", "tool_input": {"file_path": str(repo / "app.py"), "content": "x"}}
+    read = {"tool_name": "Read", "tool_input": {"file_path": str(repo / "app.py")}}
+
+    def ask(event, tool, *args, session="b1", hook=wrap, **call):
+        code, out, err = run([hook, "--event", event, tool, *args], json.dumps(dict(
+            {"session_id": session, "cwd": str(repo), "hook_event_name": event}, **call)), cwd=repo)
+        return code, out, model_sees(event, code, out, err)
+
+    for label, tool in (("missing", tools / "no_such_tool.py"), ("crash", crash)):
+        code, out, seen = ask("Stop", tool, session=label)
+        check(f"broken: Stop, {label}: the model hears NOT_CHECKED with the repair, no block", code == 0
+              and "NOT_CHECKED" in seen and tool.name in seen and "install.py" in seen and not is_blocked(code, out), out)
+        code, out, seen = ask("PreToolUse", tool, session=label + "-pre", **write)
+        check(f"broken: PreToolUse, {label}: the call goes on (exit 0: onFailure block would stop every call) and is said",
+              code == 0 and not is_blocked(code, out) and "NOT_CHECKED" in seen and "install.py" in seen, out)
+        code, out, again = ask("PreToolUse", tool, session=label + "-pre", **write)
+        check(f"broken: PreToolUse, {label}: every call says it, the repair only once", "NOT_CHECKED" in again
+              and "install.py" not in again and len(again) < len(seen), (seen, again))
+    check("broken: the reason is in it", "Traceback: boom" in ask("PreToolUse", crash, session="why", **write)[2])
+
+    flag = repo / "DIRECTOR" / "SOME_FLAG"
+    gone = tools / "gone" / "pause_ctl.py"
+    code, out, seen = ask("PreToolUse", gone, "hook", "pre-tool", "--flag", flag, **write)
+    check("broken pause: no pause on: the call goes on", not is_blocked(code, out) and "NOT_CHECKED" in seen, out)
+    flag.write_text("PAUSE by user\n", encoding="utf-8")
+    code, out, seen = ask("PreToolUse", gone, "hook", "pre-tool", "--flag", flag, **write)
+    check("broken pause: the pause is on: a write is blocked, with why and the way out", is_blocked(code, out)
+          and "NOT_CHECKED" in seen and flag.name in seen, out)
+    code, out, seen = ask("PreToolUse", gone, "hook", "pre-tool", "--flag", flag, **read)
+    check("broken pause: reading goes on", code == 0 and not is_blocked(code, out), out)
+    mutant = mutant_file(wrap, [("if paused and ", "if False and ")], tmp / "ki405b-m" / "hook_json.py")
+    if mutant:
+        code, out, _ = ask("PreToolUse", gone, "hook", "pre-tool", "--flag", flag, hook=mutant, **write)
+        check("broken pause mutant killed: the flag not looked at lets the write through", not is_blocked(code, out), out)
+
+    # PostToolUse: a part that is broken
+    bad = tmp / "ki405-bad"
+    bad.mkdir()
+    for name in ("inject_scan.py", "poll_hint.py", "audit_log.py"):
+        (bad / name).write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
+
+    def post(*args, session="p1"):
+        code, out, err = run([HERE / "post_tool_hook.py", *args], json.dumps({
+            "session_id": session, "cwd": str(repo), "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "echo"}, "tool_response": {"stdout": "x", "stderr": ""}}), cwd=repo)
+        return code, model_sees("PostToolUse", code, out, err)
+
+    good = ("--audit", TOOLS / "audit_log.py", "--log", repo / "a.jsonl")
+    for part, args, want in (("inject_scan.py", (*good, "--inject", bad / "inject_scan.py"), 0),
+                             ("poll_hint.py", (*good, "--poll", bad / "poll_hint.py"), 0),
+                             ("audit_log.py", ("--audit", bad / "audit_log.py", "--log", repo / "a.jsonl"), 1),
+                             ("audit_log.py", ("--audit", TOOLS / "audit_log.py", "--log", repo), 1),
+                             ("rule_hints.py", ("--inject", bad / "inject_scan.py"), 0)):
+        code, seen = post(*args, session=f"{part}{want}{len(args)}{args[1]}")
+        check(f"broken: PostToolUse {part}: the model hears it", code == want and "NOT_CHECKED" in seen and part in seen,
+              (code, seen))
+    check("post: nothing broken, nothing said", post(*good, "--inject", TOOLS / "inject_scan.py", session="fine") == (0, ""))
+
+    # the spec gate: its reminders cannot be made
+    brief = repo / "DIRECTOR" / "BRIEF.md"
+
+    def gate_says(folder, call, session="g1"):
+        code, out, err = run([HERE / "spec_gate_hook.py", "--tools", folder, "--brief", brief, "--director",
+                              repo / "DIRECTOR"], json.dumps(dict({"session_id": session, "cwd": str(repo),
+                              "hook_event_name": "PreToolUse"}, **call)), cwd=repo)
+        return code, out, model_sees("PreToolUse", code, out, err)
+
+    look = {"tool_name": "Bash", "tool_input": {"command": "git status"}}
+    code, out, seen = gate_says(tools, look)
+    check("gate: nothing broken, nothing said", code == 0 and "NOT_CHECKED" not in seen, out)
+    broken = tmp / "ki405-tools"
+    shutil.copytree(tools, broken, ignore=shutil.ignore_patterns("__pycache__"))
+    (broken / "rule_hints.py").write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
+    code, out, seen = gate_says(broken, look)
+    check("gate: rule_hints.py broken: the call goes on and the model hears it", code == 0 and "NOT_CHECKED" in seen
+          and "rule_hints.py" in seen, out)
+    check("gate: the gate itself still blocks", gate_says(broken, write)[0] == 2)
+
+
+def second_name(path, link):
+    """Another way to write path: a junction (Windows) or a symlink; None when this PC makes neither."""
+    try:
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(path), str(link))
+        else:
+            os.symlink(path, link)
+    except (OSError, AttributeError, ImportError):
+        return None
+    return link
+
+
+def test_600_upgrade_runs_no_hook_twice(tmp):
+    """6.0.0 (first cloud run): the old post hooks of a project were written with another name of the same folder (there
+    the short name RUNNER~1, here a junction). hooks.py read that as "two values for audit" and put nothing together, so
+    after an upgrade each action would be logged twice. Two files that differ are still a CONFLICT, nothing is written."""
+    repo, tools, hooks = cld_hooks_project(tmp, "twice", "--runtime-guard", "--inject-scan")
+    link = second_name(repo, tmp / "twice-link")
+    if link is None:
+        print("NOTE upgrade: no junction or symlink here, one name only")
+        link = repo
+    local = repo / ".claude" / "settings.local.json"
+    post = commands(settings(repo), "PostToolUse")
+    log = pathlib.Path(option_of(post[0], "--log"))
+    named = link / log.relative_to(repo.resolve())
+    good = local.read_bytes()
+
+    def beside(log_path):
+        data = json.loads(good)
+        for tool, more in (("audit_log.py", ["append", "--log", log_path]), ("inject_scan.py", ["hook"])):
+            words = " ".join(f'"{pathlib.Path(w).as_posix()}"' for w in (PY, link / "DIRECTOR" / "tools" / tool, *more))
+            data["hooks"]["PostToolUse"].append({"hooks": [{"type": "command", "command": words}]})
+        local.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    beside(named)
+    code, out, err = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
+    check("upgrade: check says that the old entries are beside the new one", code == 1 and "two values" not in out
+          and "G3 PostToolUse" in out, out + err)
+    code, out, err = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this"])
+    post = commands(settings(repo), "PostToolUse")
+    check("upgrade: apply leaves one hook for the log and the scan", code == 0 and "CONFLICT" not in out and len(post) == 1
+          and post[0].count("audit_log.py") == 1 and post[0].count("inject_scan.py") == 1, (post, out[-500:] + err))
+    lines = lambda: sum(p.read_text(encoding="utf-8").count("\n") for p in log.parent.glob("*.jsonl"))  # noqa: E731
+    before = lines()
+    done = subprocess.run(shlex.split(post[0]), input=json.dumps({"hook_event_name": "PostToolUse", "session_id": "twice",
+                          "tool_name": "Bash", "tool_input": {"command": "git status"}, "tool_response": "x"}),
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
+    check("upgrade: one action is one line in the log", done.returncode == 0
+          and lines() == before + 1, (before, done.stderr[-300:]))
+    beside(named.with_name("other.jsonl"))
+    kept = local.read_bytes()
+    code, out, _ = run(hooks + ["apply", "--repo", repo, "--tools", tools, "--only-this"])
+    check("upgrade: two logs that differ: CONFLICT, nothing written", code == 1 and "CONFLICT" in out
+          and local.read_bytes() == kept, out)
+
+
+def option_of(command, name):
+    words = shlex.split(command)
+    return words[words.index(name) + 1]
 
 
 def test_520_small_ones(tmp):
@@ -3459,8 +3718,8 @@ def test_520_small_ones(tmp):
           and row().count("--only-this") == 2, row() + out[-300:] + err[-300:])
     rebuild = row().rsplit("`", 2)[-2].split(" [--")[0]
     check("ki381: the repair command printed in the row keeps its paths in one word (a project path may hold spaces)",
-          f'--repo "{repo.as_posix()}" --tools "{tools.as_posix()}"' in rebuild
-          and {repo.as_posix(), tools.as_posix()} <= set(shlex.split(rebuild)), rebuild)
+          f'--repo "{repo.resolve().as_posix()}" --tools "{tools.resolve().as_posix()}"' in rebuild
+          and {repo.resolve().as_posix(), tools.resolve().as_posix()} <= set(shlex.split(rebuild)), rebuild)
     guard_row_test_opts(director, home, managed)
     code, out, err = run([tools / "guard_check.py", "all", "--director", director, "--repo", repo])
     check("xn11: guard_check all: the row is OK though the other worktree has nothing installed",
@@ -4065,7 +4324,7 @@ def test_ki_204_live_shell_probe(tmp):
     code, out, err = run(hooks + ["check", "--live", "--repo", repo, "--tools", tools, "--only-this"])
     shell = "LIVE " in out
     check("live: check --live runs the hooks through the hook shell (or WARNs there is none)", code in (0, 1)
-          and (shell and code == 0 and "self-write=" in out and "prompt=0" in out
+          and (shell and code == 0 and "self-write=" in out and "read=0" in out
                or "WARN" in out and "--live" in out), out[-800:] + err[-300:])
     if not shell:
         return
@@ -4230,7 +4489,9 @@ def all_groups():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
-                     test_ki_359_stop_reminder_reaches_claude, test_520_small_ones, test_c4v_a8_post_tool_hints,
+                     test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now,
+                     test_ki_405_broken_check_is_said, test_520_small_ones,
+                     test_600_upgrade_runs_no_hook_twice, test_c4v_a8_post_tool_hints,
                      test_ki_178_cld_reminders_reach_claude, test_ki_262_cld_pretool_reminder_once, test_ki_263_cld_guard_check_modes,
                      test_ki_273_cld_config_keys,
                      test_ki_161_cld_claude_rules_logged,

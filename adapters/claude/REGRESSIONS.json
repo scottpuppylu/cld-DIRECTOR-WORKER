@@ -321,9 +321,12 @@
     },
     {
       "name": "test_ki_310_the_users_own_yes_approves",
-      "ki": "KI-310",
+      "ki": [
+        "KI-310",
+        "KI-352"
+      ],
       "added": "5.1.0",
-      "expect": "the words quoted on the card approve it when they are the user's whole last message after the card was written; an old line, an agent's or another session's line does not; a message that says more is shown first (READ_FIRST), a yes, a no and a question alike",
+      "expect": "the words quoted on the card approve it when they are the user's whole last message after the card was written; an old line, an agent's or another session's line does not; a message that says more is shown first (READ_FIRST), a yes, a no and a question alike; approve --from-chat works from the main conversation before the brief passes; without --from-chat, with --reader, with a transcript outside projects/ or from a subagent or worker it is blocked; with the gate off a yes that is there is still recorded",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -344,26 +347,13 @@
       "suite": "adapters/claude/selftest_claude.py"
     },
     {
-      "name": "test_ki_310_the_users_own_yes_approves",
-      "ki": "KI-352",
-      "added": "5.2.0",
-      "expect": "approve --from-chat works from the main conversation before the brief passes; without --from-chat, with --reader, with a transcript outside projects/ or from a subagent or worker it is blocked; with the gate off a yes that is there is still recorded",
-      "layer": "cld",
-      "suite": "adapters/claude/selftest_claude.py"
-    },
-    {
       "name": "test_ki_354_whose_conversation",
-      "ki": "KI-353",
+      "ki": [
+        "KI-353",
+        "KI-354"
+      ],
       "added": "5.2.0",
-      "expect": "Claude's notes in projects/<p>/memory/ can be written and deleted; a transcript beside them cannot",
-      "layer": "cld",
-      "suite": "adapters/claude/selftest_claude.py"
-    },
-    {
-      "name": "test_ki_354_whose_conversation",
-      "ki": "KI-354",
-      "added": "5.2.0",
-      "expect": "another conversation in the same folder waits for nothing and is told once; the Director's, a worker's, and every one where nobody is known wait as before; what is always blocked stays blocked for all",
+      "expect": "Claude's notes in projects/<p>/memory/ can be written and deleted; a transcript beside them cannot; another conversation in the same folder waits for nothing and is told once; the Director's, a worker's, and every one where nobody is known wait as before; what is always blocked stays blocked for all",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -372,6 +362,30 @@
       "ki": "KI-359",
       "added": "5.2.0",
       "expect": "a Stop reminder (systemMessage, shown to the user only) also waits in the notices box and the next hook the model hears hands it out once; only then it counts as given",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_405_stop_reminder_now",
+      "ki": "KI-405",
+      "added": "6.0.0",
+      "expect": "a Stop reminder is additionalContext, which the model gets at once: never under stop_hook_active, once per line and conversation, three lines at most; the rest waits in the box, and a box that cannot be written loses nothing",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_405_broken_check_is_said",
+      "ki": "KI-405",
+      "added": "6.0.0",
+      "expect": "a missing or crashing check (Stop, PreToolUse, each part of the PostToolUse hook, the spec gate's reminders) says NOT_CHECKED with the repair in a field the model gets; work goes on, and a pause that is on still holds",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_600_upgrade_runs_no_hook_twice",
+      "ki": "KI-381",
+      "added": "6.0.0",
+      "expect": "an old post hook that names the same folder another way is put together with the new one: one hook, one log line for one action; two logs that differ are a CONFLICT and nothing is written (the failure of the first cloud run on Windows)",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
