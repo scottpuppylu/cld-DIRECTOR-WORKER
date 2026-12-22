@@ -28,7 +28,7 @@
         "test_c4v_cld1_encoded_from_base"
       ],
       "added": "4.0.0",
-      "changed": "5.2.0"
+      "changed": "6.0.0"
     },
     {
       "id": "CLD_SELF_WRITE",

@@ -238,7 +238,7 @@ def script_entries(data, event, script):
 
 
 def runs_more(hook, script):
-    """5.2.0 (KI-358): a hook command that runs script inside another program (one entry for the action log, the scan and
+    """6.0.0 (KI-358): a hook command that runs script inside another program (one entry for the action log, the scan and
     the poll hint): it names a second .py file. Such an entry is in place for each of them and is never taken out."""
     command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
     # cld: script may be a mark (a file name and its options), and hook_json.py only changes the form of an answer
@@ -439,7 +439,7 @@ def cld_missing(data, want, status, director, remove=()):
 
 
 def cld_taken(data, remove):
-    """5.2.0 (KI-358): {(event, script)} this run takes out because it was asked to (--remove-cld-hooks, KI-287)."""
+    """6.0.0 (KI-358): {(event, script)} this run takes out because it was asked to (--remove-cld-hooks, KI-287)."""
     out = set()
     for event, mark in (CLD_HOOKS[name] for name in remove if name in CLD_HOOKS):
         hooks = [h for e in script_entries(data, event, mark) for h in e["hooks"] if mark in str(h.get("command", ""))]
@@ -1711,7 +1711,7 @@ def main():
             wt_protect = None if is_director else protect
             if protect is None and not is_director and installed and protect_arg(installed):  # keep an installed --protect
                 wt_protect = pathlib.Path(protect_arg(installed))
-            wt_pause = pause or (wt_protect / "PAUSE" if wt_protect else None) if wt_profile == "worker" else None
+            wt_pause = pause or (load_tool("pause_ctl").flag_of(wt_protect) if wt_protect else None) if wt_profile == "worker" else None
             want = hook_entry(wt_protect, wt_profile, wt_pause, wt_audit_arg, review or (keep_review and bool(installed and review_arg(installed))),
                               smap, wt_mode, wt_loop, wt_loop_config, only)
         if hooks and want is None:  # without --protect-director / --guard-profile the installed entry keeps both
@@ -1787,7 +1787,7 @@ def main():
         reread = plain_settings(json.loads(path.read_text(encoding="utf-8")))
         again = wanted_missing(reread, window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
         again += [m for m in cld_missing(reread, cld_want, cld_status, cld_dir, remove) if "another command" not in m]
-        again += [f"{event} no longer runs {name}: {backup.as_posix()} has the settings from before"  # 5.2.0 (KI-358)
+        again += [f"{event} no longer runs {name}: {backup.as_posix()} has the settings from before"  # 6.0.0 (KI-358)
                   for event, name in sorted(before - hook_scripts(reread))]
         if again:
             print(f"FAIL        {wt} (still missing: {', '.join(again)})")

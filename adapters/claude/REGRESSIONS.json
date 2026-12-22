@@ -6,7 +6,7 @@
       "name": "test_ki_018_approval_without_origin_kind",
       "ki": "KI-018",
       "added": "5.0.0",
-      "expect": "no origin on any user line of the transcript -> a plain user line (not meta, sidechain, compact summary or tool result) holding the words the card quotes approves, said as DEGRADED reason=no_origin_kind; a transcript that has origin keeps the strict rule (5.2.0: no UserPromptSubmit record, no 180 s)",
+      "expect": "no origin on any user line of the transcript -> a plain user line (not meta, sidechain, compact summary or tool result) holding the words the card quotes approves, said as DEGRADED reason=no_origin_kind; a transcript that has origin keeps the strict rule (6.0.0: no UserPromptSubmit record, no 180 s)",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -341,7 +341,7 @@
     {
       "name": "test_chat_approval",
       "ki": "KI-372",
-      "added": "5.2.0",
+      "added": "6.0.0",
       "expect": "no wording regex decides an approval: the gate looks up who said the quoted words, when, and what was said after; approve --from-chat [--read N] is let through for the main conversation and its record is checked again; a forged record, a tool result, Claude's own text and a peer message are refused",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -352,7 +352,7 @@
         "KI-353",
         "KI-354"
       ],
-      "added": "5.2.0",
+      "added": "6.0.0",
       "expect": "Claude's notes in projects/<p>/memory/ can be written and deleted; a transcript beside them cannot; another conversation in the same folder is told once and reads, scans and writes elsewhere freely, while its first product write stops until it records how that stands to the brief, which the Director's conversation is shown; the Director's, a worker's, and every one where nobody is known wait as before; what is always blocked stays blocked for all",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -360,7 +360,7 @@
     {
       "name": "test_ki_359_stop_reminder_reaches_claude",
       "ki": "KI-359",
-      "added": "5.2.0",
+      "added": "6.0.0",
       "expect": "a Stop reminder (systemMessage, shown to the user only) also waits in the notices box and the next hook the model hears hands it out once; only then it counts as given",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
@@ -400,7 +400,7 @@
     {
       "name": "test_520_small_ones",
       "ki": "KI-371",
-      "added": "5.2.0",
+      "added": "6.0.0",
       "expect": "an old UserPromptSubmit approval entry is named by check, taken out by apply and silent until then; apply --only-this writes a GUARDS.md row that checks only this worktree; a masked answer says the file is unchanged; the repair command in that row quotes its paths (KI-381)",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"

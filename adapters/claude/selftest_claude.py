@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test of the Claude Code adapter (5.2.0+cld.7). Run from anywhere:
+"""Self-test of the Claude Code adapter (6.0.0+cld.7). Run from anywhere:
 
   python -I -X utf8 adapters/claude/selftest_claude.py [--keep] [--only NAME[,NAME]]
 
@@ -13,7 +13,7 @@ base_sync_check.py, the 4.0.0 setup flags (--stop-gate, --danger-guard, --usage-
 hook_json.py (block and allow, Stop and PreToolUse) and --round-guard, each with mutations, the cld review fixes
 (test_review_fixes: danger rules after approval in beginner and general installs, Director state writes,
 onFailure block on every cld PreToolUse entry), the chat approval (test_chat_approval: the user's own words
-approve, whatever they are; 5.2.0 KI-372; a forged record, a tool result, Claude's own text, a peer or scheduled message, a PostToolUse event
+approve, whatever they are; 6.0.0 KI-372; a forged record, a tool result, Claude's own text, a peer or scheduled message, a PostToolUse event
 are refused, with mutations), the base guard_check.py put in place by hooks.py apply and the cld GUARDS.md row
 (test_guard_check; no cld guard_check layer since 5.0.0 C4S KI-263) and
 setup_project_settings.py --user-snippet --apply (test_user_snippet_apply), plus the variant's version files.
@@ -173,7 +173,7 @@ def conversation(*lines, project_dir="D--proj"):
 
 
 def chat_approve(brief, tools, words=None, entry=None, before=(), project_dir="D--proj", more=()):
-    """5.2.0 (KI-372): the user says words in the chat (default: what the card quotes) and the Director records it with
+    """6.0.0 (KI-372): the user says words in the chat (default: what the card quotes) and the Director records it with
     the command the gate lets through. entry replaces keys of the user's line. (code, stdout, stderr, transcript)."""
     quoted = re.search(r"使用者確認原話：「(.*)」", pathlib.Path(brief).read_text(encoding="utf-8"))
     transcript = conversation(*before, typed(words or (quoted.group(1) if quoted else WORDS), **(entry or {})),
@@ -841,7 +841,7 @@ def test_hooks(tmp):
 
     code, out, err = run([tools / "setup_project_settings.py", "--repo", repo, "--apply", "--runtime-guard", "--inject-scan"])
     post = commands(settings(repo), "PostToolUse")
-    check("hooks: a later setup_project_settings --apply adds no second entry beside the dispatcher (5.2.0, KI-358)",
+    check("hooks: a later setup_project_settings --apply adds no second entry beside the dispatcher (6.0.0, KI-358)",
           code == 0 and len(post) == 1 and "post_tool_hook.py" in post[0], post)
     data = settings(repo)  # what the setup of 5.1.0 and older did: its own entries, same log, beside the dispatcher
     log = shlex.split(post[0])[shlex.split(post[0]).index("--log") + 1]
@@ -1832,7 +1832,7 @@ def test_hook_fail_expected(tmp):
 
 
 def test_chat_approval(tmp):
-    """cld.4 (WO_CLD4 item 3), 5.2.0 KI-372: the user approves the brief in the chat, in any words. Expected values are the
+    """cld.4 (WO_CLD4 item 3), 6.0.0 KI-372: the user approves the brief in the chat, in any words. Expected values are the
     rule itself: a message a person sent, holding the words the card quotes, with nothing said after it unread, approves; no
     sentence is special (the same facts give the same answer whatever the words mean). Refused: a record Claude forges, a
     tool result, Claude's own text, a message from another session or a scheduled task, a transcript outside projects/, an
@@ -2041,7 +2041,7 @@ def test_guard_check(tmp):
     --guard-row`) that hooks.py apply keeps, once, which `guard_check.py all` runs. hooks.py apply writes the base
     copy only when it is missing or is the old cld copy (mark); a guard_check.py without the mark is left alone;
     hooks.py check fails without one and on the old cld copy. An old C4V layer file is named UNUSED, not deleted.
-    5.2.0 (KI-358): the base sees the scan inside the one entry by itself, so settings is OK without settings_replaced
+    6.0.0 (KI-358): the base sees the scan inside the one entry by itself, so settings is OK without settings_replaced
     too; that list stays for an older base copy. Mutation: apply without place_guard_check leaves
     the old cld copy."""
     home, managed = tmp / "gc-home", tmp / "gc-managed.json"
@@ -2073,7 +2073,7 @@ def test_guard_check(tmp):
     check("guard_check: a second apply keeps one row", len(row()) == 1, row())
     data = settings(repo)
     approvals = entries_of(data, "UserPromptSubmit", "approval_hook.py")
-    check("guard_check: apply puts no approval entry in (5.2.0: no program reads the user's sentences)", not approvals, approvals)
+    check("guard_check: apply puts no approval entry in (6.0.0: no program reads the user's sentences)", not approvals, approvals)
     command = "python DIRECTOR/tools/guard_check.py"
     verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command}), repo)
     check("guard_check: the gate lets tools/guard_check.py run before the brief passes", verdict == "allow", codes)
@@ -2106,7 +2106,7 @@ def test_guard_check(tmp):
     data_v.pop("settings_replaced", None)
     variant.write_text(json.dumps(data_v), encoding="utf-8")
     code, out, err = run(gc)
-    check("guard_check: settings stays OK without settings_replaced (5.2.0: the base sees the scan inside the one entry)",
+    check("guard_check: settings stays OK without settings_replaced (6.0.0: the base sees the scan inside the one entry)",
           any(l.startswith("OK      settings") for l in item_lines(out)), out[-800:])
     variant.write_text(text, encoding="utf-8")
     # the project's own guard_check.py (no mark) is left alone; a missing one fails check; the old cld copy is STALE
@@ -2259,7 +2259,7 @@ def test_ki_018_approval_without_origin_kind(tmp):
     user no way to approve. Expected values come from the inventory's rule: when no user line of the session transcript
     carries `origin` at all, a plain user message (not meta, sidechain, compact summary or tool result) counts and the gate
     says `CHAT_APPROVAL: DEGRADED reason=no_origin_kind`. A transcript where the host does write origin keeps the strict
-    rule (a line without it is refused). 5.2.0: the same rule, for the words the card quotes."""
+    rule (a line without it is refused). 6.0.0: the same rule, for the words the card quotes."""
     repo, tools = project(tmp, "ki018")
     director = repo / "DIRECTOR"
     brief = director / "BRIEF.md"
@@ -2471,7 +2471,7 @@ def test_ki_311_read_only_filters_run(tmp):
 def test_ki_310_the_users_own_yes_approves(tmp):
     """5.1.0 KI-310: a user who answered the finished card with 「對，就是這樣，開始做」 was still asked for a fixed line.
     Expected: the words quoted on the card approve it when they are what the user said in this session after the card was
-    written. Words of Claude, another session or an earlier card approve nothing. 5.2.0 KI-372: a message that says more
+    written. Words of Claude, another session or an earlier card approve nothing. 6.0.0 KI-372: a message that says more
     than the card quotes (a no, a question and a yes alike) is read by the Director first; no word list decides."""
     repo, hook, _ = prelock_gate(tmp, "ki310")
     brief = repo / "DIRECTOR" / "BRIEF.md"
@@ -2553,7 +2553,7 @@ def test_ki_310_the_users_own_yes_approves(tmp):
 
 def test_ki_286_chat_line_switches_the_gate(tmp):
     """5.1.0 KI-286: a user who does not want the spec gate had to run a command in a terminal, and the gate came back with
-    the next hooks.py apply. 5.2.0 KI-372: he says so in his own words; the Director reads the message and records it with
+    the next hooks.py apply. 6.0.0 KI-372: he says so in his own words; the Director reads the message and records it with
     approval_hook.py switch. Expected: only a message a person sent in this conversation, with the later ones read; no
     sentence is special; the choice stays through apply, check and a new worktree, and every hooks.py run says so. KI-354:
     --only-session keeps it to one conversation. What only the user may do stays blocked while it is off. An old switch
@@ -2873,7 +2873,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 5.2.0+cld.7", version == "5.2.0+cld.7", version)
+    check("identity: VERSION is 6.0.0+cld.7", version == "6.0.0+cld.7", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -3299,7 +3299,7 @@ def test_c4v_variant_json(tmp):
     data = json.loads(variant.read_text(encoding="utf-8")) if variant.is_file() else {}
     check("variant: adapters/claude/VARIANT.json is there", variant.is_file())
     events = sorted(h.get("event") for h in data.get("hooks") or [])
-    check("variant: hooks lists the two cld hooks with path, event and repair (5.2.0: none at UserPromptSubmit)",
+    check("variant: hooks lists the two cld hooks with path, event and repair (6.0.0: none at UserPromptSubmit)",
           events == ["PostToolUse", "PreToolUse"]
           and all(h.get("path") and h.get("repair") and h.get("installed_as") for h in data["hooks"]), data.get("hooks"))
     check("variant: block_rule_modules / history_writers / rule_files are there",
@@ -3355,7 +3355,7 @@ def test_c4v_variant_json(tmp):
 
 def test_c4v_cld3_chat_approval_kept(tmp):
     """5.0.0 C4V A6 / CLD3 (base KI-185, R-4): an approval from the chat is also kept in <repo>/.dw_state/approvals.json
-    with the brief's 使用者確認原話 and items=[BRIEF.md@rev1] (what it settles). 5.2.0: whichever way it was recorded (the
+    with the brief's 使用者確認原話 and items=[BRIEF.md@rev1] (what it settles). 6.0.0: whichever way it was recorded (the
     gate's own look at the card's words, or the command after READ_FIRST), once; a block keeps nothing."""
     for label in ("by the gate", "by the command"):
         repo, tools = project(tmp, "cld3-" + label.split()[-1])
@@ -3381,13 +3381,14 @@ def test_c4v_cld3_chat_approval_kept(tmp):
 
 
 def test_ki_354_whose_conversation(tmp):
-    """5.2.0 KI-353 / KI-354. KI-354: another conversation in the same folder (a question, a repair of something else) was
+    """6.0.0 KI-353 / KI-354. KI-354: another conversation in the same folder (a question, a repair of something else) was
     blocked by the brief of the project's Director. Expected: once a conversation is known as the Director's (it wrote a file
     in DIRECTOR/, or the settings list it), one that is not known waits for nothing and is told so once; the known one, a
     worker (DW_SESSION_ROLE, a linked worktree) and every conversation of a project where nobody is known, or where the
-    known one was silent for a day, wait as before; what the gate always blocks stays blocked for all; a state file that
+    known one was silent for a day, wait as before; the first product write of an unknown one stops while the brief is not
+    approved, until it says how that stands to the brief (approval_hook.py aside); what the gate always blocks stays blocked for all; a state file that
     cannot be read counts as nobody known. KI-353: Claude's own notes (projects/<p>/memory/) can be written and deleted,
-    a transcript beside them cannot. Mutations: covered() always true; is_memory() always false."""
+    a transcript beside them cannot. Mutations: covered() always true; no stop; is_memory() always false."""
     repo, tools = project(tmp, "ki354")
     director = repo / "DIRECTOR"
     hook = [HERE / "spec_gate_hook.py", "--tools", tools, "--brief", director / "BRIEF.md", "--director", director]
@@ -3478,6 +3479,8 @@ def test_ki_354_whose_conversation(tmp):
     for name, text, swap, call in (
             ("covered() always true", "spec_gate_hook.py", ("    if not covered(call, a.director, common):", "    if False:"),
              lambda cmd: gate(guest, cmd=cmd)),
+            ("first write not stopped", "spec_gate_hook.py", ("        if written and call", "        if False and call"),
+             lambda cmd: (0 if gate(conversation(typed("第三件事")), cmd=cmd)[0] else 2,)),
             ("no memory folder", "spec_gate_hook.py",
              ('            if label == "the session transcripts" and is_memory(target):', "            if False:"),
              lambda cmd: gate(boss, {"file_path": str(memory / "MEMORY.md")}, cmd=cmd))):
@@ -3486,10 +3489,16 @@ def test_ki_354_whose_conversation(tmp):
             for other in ("approval_hook.py", "GATE_RULES.json"):
                 shutil.copy2(HERE / other, target / other)
             check(f"ki354 mutant killed: {name}", call([target / text, *hook[1:]])[0] == 2)
+    (director / "BRIEF.md").write_text(SPEC_OK, encoding="utf-8")
+    late = conversation(typed("第四件事"))
+    check("ki354: the card waits for the user's yes: a guest's product write is stopped", gate(late)[0] == 2)
+    yes = conversation(typed(WORDS))
+    gate(yes, {"file_path": str(director / "RESUME_STATE.md")})
+    check("ki354: ... and once the card is approved it is not", gate(yes)[0] == 0 and gate(late)[0] == 0)
 
 
 def test_ki_359_stop_reminder_reaches_claude(tmp):
-    """5.2.0 KI-359: Claude Code shows a Stop hook's systemMessage to the user only; the model never got the reminder, and
+    """6.0.0 KI-359: Claude Code shows a Stop hook's systemMessage to the user only; the model never got the reminder, and
     nothing said so. Expected: the text also waits in the project's box (notices.py) and the next hook whose text the model
     gets hands it out, once, in the same conversation only; it leaves the box when that hook gave it, not when the
     systemMessage was printed; a Stop with nothing to say takes the old text away. 6.0.0 KI-405: the box is for what could
@@ -3822,7 +3831,7 @@ def option_of(command, name):
 
 
 def test_520_small_ones(tmp):
-    """5.2.0: XN-11: hooks.py apply --only-this wrote a GUARDS.md row that checked every worktree, also those nobody had
+    """6.0.0: XN-11: hooks.py apply --only-this wrote a GUARDS.md row that checked every worktree, also those nobody had
     installed anything in, and so said MISSING; the row now holds the option the install was made with. A masked tool
     answer says that only what is shown was masked (someone wrote [MASKED:...] back into the file). An old settings file
     with the UserPromptSubmit entry of 5.1.0: check names it, apply takes it out, and until then it says nothing."""
@@ -4154,7 +4163,7 @@ def test_ki_166_session_delete_cld(tmp):
 
 def test_ki_100_cld_stamp_any_fraction(tmp):
     """5.0.0 KI-100 (C1C sync item 6): a transcript line written with 1, 2, 4, 5, 7, 8 or 9 fraction digits (JS, .NET 7, Go)
-    could not be read by Python 3.9 and the user's yes never matched. 5.2.0: cld reads no time itself any more, the base
+    could not be read by Python 3.9 and the user's yes never matched. 6.0.0: cld reads no time itself any more, the base
     _runtime.parse_iso does. Expected values: the same instant read by hand, microseconds = the first 6 digits padded with
     zeros; the gate takes a yes whose line has any of these forms. What comes first is told by the place in the
     conversation; the time only keeps a yes from before the last approval out (base spec_gate.older)."""
@@ -4667,7 +4676,7 @@ def main(argv=None):
             except Exception as error:  # noqa: BLE001 - a crash is a failure of that test, the others still run
                 failures.append(f"{test.__name__} crashed: {type(error).__name__}: {error}")
             print(f"[{at}/{len(groups)}] {test.__name__} {time.time() - began:.0f}s failures={len(failures) - bad}",
-                  file=sys.stderr, flush=True)  # 5.2.0: a long run shows where it is and what failed
+                  file=sys.stderr, flush=True)  # 6.0.0: a long run shows where it is and what failed
             for failure in failures[bad:]:
                 print(f"  FAIL {failure[:400]}", file=sys.stderr, flush=True)
     finally:

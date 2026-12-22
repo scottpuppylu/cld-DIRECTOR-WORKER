@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (5.2.0+cld.7): the user approves the brief, or switches the spec gate off, in his own words.
+"""Claude Code adapter (6.0.0+cld.7): the user approves the brief, or switches the spec gate off, in his own words.
 
 What a sentence means is read by the model (the Director). This file only looks up facts, and holds no list of words
-that mean yes, no, on or off; none may be added (5.2.0 KI-372, the same rule as the base consent.py). The user types
+that mean yes, no, on or off; none may be added (6.0.0 KI-372, the same rule as the base consent.py). The user types
 nothing special and runs nothing.
 
 Approving the brief (the spec gate asks settle() when a call waits for the brief):
@@ -21,7 +21,7 @@ Approving the brief (the spec gate asks settle() when a call waits for the brief
   record is worth nothing. A host that writes no origin on any user line (KI-018): a typed line counts, and the gate
   says DEGRADED reason=no_origin_kind; as soon as one user line has an origin, a line without it is not the user's.
 
-Switching the gate off or on (5.1.0 KI-286; 5.2.0 KI-354): the Director reads what the user said and records it:
+Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354): the Director reads what the user said and records it:
   <PY> -I -X utf8 <D>/adapters/claude/approval_hook.py switch off|on --message ID [--only-session] [--read ID]
   <PY> -I -X utf8 <D>/adapters/claude/approval_hook.py status
   ID      the user's message (`consent.py messages` lists them). It must be his, in this conversation.
@@ -265,7 +265,7 @@ def decisions(record):
 
 
 def in_force(record, session=None):
-    """The newest decision that covers this conversation (5.2.0 KI-354), or None. session None: the whole project's."""
+    """The newest decision that covers this conversation (6.0.0 KI-354), or None. session None: the whole project's."""
     return next((r for r in decisions(record) if r.get("only_session") in (None, "", session)), None)
 
 

@@ -70,12 +70,12 @@
 
 ## 所屬系列
 
-本變體＝基板 `5.2.0`（`e3aef14`）＋`adapters/claude/`。
+本變體＝基板 `6.0.0`（`a6f34ce`）＋`adapters/claude/`。
 
 | repo | 給哪個平台用 | 目前版號 |
 |---|---|---|
-| 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限：做新變體，或只讀規則和工具 | `5.2.0` |
-| cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `5.2.0+cld.7` |
+| 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限：做新變體，或只讀規則和工具 | `6.0.0` |
+| cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `6.0.0+cld.7` |
 | dsh https://github.com/scottpuppylu/dsh-DIRECTOR-WORKER | DeepSeek | `5.1.0+ds.12` |
 | cdx https://github.com/scottpuppylu/cdx-DIRECTOR-WORKER | OpenAI Codex | `5.1.0+cdx.19` |
 | agy https://github.com/scottpuppylu/agy-DIRECTOR-WORKER | Google Antigravity | `5.1.0+agy.12` |

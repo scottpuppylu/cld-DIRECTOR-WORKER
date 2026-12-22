@@ -36,7 +36,7 @@
        the brief passes spec_gate. It is added in general AND beginner mode, without asking. 5.1.0 KI-286: a user
        who said he does not want it (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py switch) keeps
        that choice: the entry stays but nothing waits for the brief, and every run here says R6_OFF;
-     - 5.2.0 (KI-372): takes out the UserPromptSubmit entry that ran approval_hook.py (cld.4 - 5.1.0): no program reads
+     - 6.0.0 (KI-372): takes out the UserPromptSubmit entry that ran approval_hook.py (cld.4 - 5.1.0): no program reads
        the user's sentences any more. The gate looks the words the card quotes up in the transcript by itself;
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
      `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,
@@ -189,7 +189,7 @@ def place_guard_check(tools, adapter, common):
 
 
 def guard_row_text(director, tools, repo, beginner, only_this=False):
-    """The GUARDS.md row of the cld hooks check (5.0.0 C4S, KI-263), with the options this install was made with (5.2.0:
+    """The GUARDS.md row of the cld hooks check (5.0.0 C4S, KI-263), with the options this install was made with (6.0.0:
     --only-this too; without it the row checked worktrees nobody installed anything in). No | inside a cell."""
     adapter = pathlib.Path(director) / "adapters" / "claude"
     words = (f'"{PY}" -I -X utf8 "{(adapter / "hooks.py").as_posix()}" check --guard-row --repo '
@@ -271,7 +271,7 @@ RUNS_SCRIPTS = re.compile(r"(?:python[\w.]*|pypy[\w.]*|pyw?|uv|uvx|env|sh|bash|z
 
 
 def is_approval(hook):
-    """The UserPromptSubmit entry of 4.0.1+cld.4 - 5.1.0 (5.2.0: taken out by apply)."""
+    """The UserPromptSubmit entry of 4.0.1+cld.4 - 5.1.0 (6.0.0: taken out by apply)."""
     return runs(hook, APPROVAL)
 
 
@@ -471,7 +471,7 @@ def run_hook(command, call, cwd=None, swap=None):
 
 def gate_off(adapter):
     """The user's recorded decision that has the spec gate off for the whole project (KI-286), or None. One for a single
-    conversation (only_session, 5.2.0 KI-354) is not it: the hook tests here name no conversation."""
+    conversation (only_session, 6.0.0 KI-354) is not it: the hook tests here name no conversation."""
     approval = load(HERE / APPROVAL, "dw_cld_approval")
     mine = approval.in_force(approval.read_record(pathlib.Path(adapter) / approval.SWITCH))
     return mine if mine and mine.get("want") == "off" and mine.get("verified") is True else None

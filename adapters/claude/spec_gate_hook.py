@@ -34,19 +34,19 @@ Always blocked, also after the brief passes: an approval nothing checks against 
 without --from-chat (approve anywhere in the arguments) or with a --reader or a --transcript outside the transcripts
 folder, `gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR; 5.0.0: also with a variable as the runner,
 `$PY spec_gate.py approve`, and inside a powershell -EncodedCommand), and any approval, or approval_hook.py switch, by a
-subagent or a worker (5.2.0 KI-352 / KI-372: the Director reads the user's words and records them). `approve --from-chat`,
+subagent or a worker (6.0.0 KI-352 / KI-372: the Director reads the user's words and records them). `approve --from-chat`,
 its --help and approval_hook.py switch / status from the main conversation run, also before the brief passes. Also deleting a
 session (a delete_session-type MCP tool, or rm / del / Remove-Item... of a path in the
 session transcripts folder; 5.0.0 KI-166, GATE_RULES.json session_delete; archive instead), and Write / Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, a .claude/settings*.json or
-the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects; 5.2.0 KI-353: a project's memory/ folder there holds
+the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects; 6.0.0 KI-353: a project's memory/ folder there holds
 Claude's own notes and is written freely).
 
-cld.4 / 5.2.0 (KI-372): the user approves in the chat, in his own words. On a gated call approval_hook.settle looks for the
+cld.4 / 6.0.0 (KI-372): the user approves in the chat, in his own words. On a gated call approval_hook.settle looks for the
 words the card quotes (使用者確認原話) in a line a person sent in this conversation and writes the approval; when he said more than
 that, the block shows it (READ_FIRST) and the one command that records it. A snapshot with no such record does not open the
 gate. While the user has the gate switched off, the approval is still written when the facts are there (KI-352).
 
-5.2.0 (KI-354): the gate is for the conversations of this project's Director and workers. One is known by
+6.0.0 (KI-354): the gate is for the conversations of this project's Director and workers. One is known by
 runtime.roles.director_sessions, DW_SESSION_ROLE, a linked worktree, or because it wrote a file in DIRECTOR/ (kept in
 DIRECTOR/.dw_state/gate_sessions.json). Another conversation in the same folder waits for nothing and is told so once, but only
 while a known one was active in the last 24 hours; with none, every conversation counts as the Director's, as before.
@@ -87,8 +87,8 @@ APPROVE_NOTE = ("規格只能由使用者自己核准，程式要對得到他說
                 "`python -I -X utf8 <DIRECTOR>/tools/spec_gate.py approve --brief <初衷卡> --from-chat`（平常不用跑，閘門會自己核對）。"
                 "使用者不用打固定的句子。子代理和工作者把那則訊息回報給總監。")
 ROLE_ENV = "DW_SESSION_ROLE"
-SESSIONS, ACTIVE_HOURS = "gate_sessions.json", 24  # 5.2.0 KI-354
-LATE_SECONDS = 600  # 5.2.0 KI-352: gate off: how often the approval is looked for again
+SESSIONS, ACTIVE_HOURS = "gate_sessions.json", 24  # 6.0.0 KI-354
+LATE_SECONDS = 600  # 6.0.0 KI-352: gate off: how often the approval is looked for again
 
 
 class Unsplittable(Exception):
@@ -677,7 +677,7 @@ def line_approves(command, shell_name, guard, call, rough):
 
 
 def not_director(call):
-    """Why this call is not the Director's own (5.2.0 KI-372: who records the user's words), or None."""
+    """Why this call is not the Director's own (6.0.0 KI-372: who records the user's words), or None."""
     call = call if isinstance(call, dict) else {}
     if call.get("agent_id"):
         return "a subagent"
@@ -686,7 +686,7 @@ def not_director(call):
 
 
 def chat_approval(args, call):
-    """None when `spec_gate.py approve ARGS` checks the user's words itself (5.2.0 KI-352), else why it may not run."""
+    """None when `spec_gate.py approve ARGS` checks the user's words itself (6.0.0 KI-352), else why it may not run."""
     if any(a in ("-h", "--help") for a in args):
         return None
     if not any(option_hit(a, "--from-chat") for a in args):
@@ -704,7 +704,7 @@ def chat_approval(args, call):
 
 def approves(commands, call=None):
     """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot) without checking the
-    user's words, or None. 5.2.0 KI-352: approve --from-chat, --help and approval_hook.py switch / status are no such command.
+    user's words, or None. 6.0.0 KI-352: approve --from-chat, --help and approval_hook.py switch / status are no such command.
     cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
     prefix (--snap, --snaps=DIR)."""
     for name, rest, word in commands:
@@ -978,7 +978,7 @@ def transcript_roots(projects):
 
 
 def is_memory(path, projects=None):
-    """5.2.0 KI-353: a path in <projects>/<project>/memory: the notes Claude Code has Claude write, not a transcript."""
+    """6.0.0 KI-353: a path in <projects>/<project>/memory: the notes Claude Code has Claude write, not a transcript."""
     projects = projects or transcripts()
     real, first = key(path), True
     for root in transcript_roots(projects):  # the first root is projects itself, the others are project folders
@@ -1149,7 +1149,7 @@ def main(argv=None):
 
 
 def off_already(argv, call=None):
-    """5.1.0 KI-286: True when the user's recorded decision has the gate off for this conversation (5.2.0 KI-354: the newest
+    """5.1.0 KI-286: True when the user's recorded decision has the gate off for this conversation (6.0.0 KI-354: the newest
     one that covers it, as approval_hook.in_force; read here again, for a hook that is broken elsewhere)."""
     try:
         path = pathlib.Path(argv_values(argv, "--director")[-1]) / "adapters" / "claude" / "SPEC_GATE_SWITCH.json"
@@ -1161,7 +1161,7 @@ def off_already(argv, call=None):
         return False
 
 
-# ---- 5.2.0 KI-354: whose conversation is this? -------------------------------------------------------------------
+# ---- 6.0.0 KI-354: whose conversation is this? -------------------------------------------------------------------
 
 def read_state(director):
     try:
@@ -1291,7 +1291,7 @@ def aside_news(call, a, common, tools):
 
 
 def late_approval(call, a, common, tools, approval):
-    """5.2.0 KI-352: the gate is off, and the brief is still approved when the user's words are there, so that the base tools
+    """6.0.0 KI-352: the gate is off, and the brief is still approved when the user's words are there, so that the base tools
     and a gate switched on again know it. Looked for once in LATE_SECONDS; never a reason to stop."""
     try:
         brief = pathlib.Path(a.brief)
@@ -1411,7 +1411,7 @@ def gate(call, argv):
         line = approval.state_line(approval.read_record(approval.switch_path(a.director)), session)
         return remind(call, tools, a.director, [*say_once(call, a.director, common, tools, "off", line),
                                                 *late_approval(call, a, common, tools, approval)])
-    if not covered(call, a.director, common):  # 5.2.0 KI-354: another conversation in the same folder
+    if not covered(call, a.director, common):  # 6.0.0 KI-354: another conversation in the same folder
         spec = load(tools / "spec_gate.py", "spec_gate")
         folder = a.snapshot_dir or spec.default_folder(a.brief)
         status, lines = spec.check(a.brief, folder)
@@ -1454,7 +1454,7 @@ BLOCK_RULES = [
      "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
              "(使用者確認原話): the gate looks it up by itself, and says which messages to read when he said more; "
              "a user who does not want this gate says so in his own words and the Director records that message "
-             "(approval_hook.py switch off --message ID, 5.2.0 KI-372); a conversation of another matter writes down once "
+             "(approval_hook.py switch off --message ID, 6.0.0 KI-372); a conversation of another matter writes down once "
              "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
