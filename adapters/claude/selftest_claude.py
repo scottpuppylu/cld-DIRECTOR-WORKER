@@ -3264,7 +3264,7 @@ def test_c4v_variant_json(tmp):
     gaps = [g for g in doctor.install_gaps(repo, variant=TOOLS, director=director, home=tmp / "variant-home")
             if g[0] == "NOT_ENFORCED"]
     check("variant A2: before apply doctor says NOT_ENFORCED for each cld hook, with the hooks.py apply repair",
-          len(gaps) == 2 and all("hooks.py apply --repo " + repo.as_posix() in (g[2] or "") for g in gaps)
+          len(gaps) == 2 and all(f'hooks.py" apply --repo "{repo.as_posix()}" --tools "' in (g[2] or "") for g in gaps)
           and {g[1].split(" hook ")[0] for g in gaps} == {"PreToolUse", "PostToolUse"}, gaps)
     home, managed = tmp / "variant-home", tmp / "variant-managed.json"
     (home / ".claude").mkdir(parents=True, exist_ok=True)
@@ -3457,6 +3457,10 @@ def test_520_small_ones(tmp):
     code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--only-this", "--", "--runtime-guard"])
     check("xn11: apply --only-this PASS; the row carries --only-this in the check and the repair", code == 0
           and row().count("--only-this") == 2, row() + out[-300:] + err[-300:])
+    rebuild = row().rsplit("`", 2)[-2].split(" [--")[0]
+    check("ki381: the repair command printed in the row keeps its paths in one word (a project path may hold spaces)",
+          f'--repo "{repo.as_posix()}" --tools "{tools.as_posix()}"' in rebuild
+          and {repo.as_posix(), tools.as_posix()} <= set(shlex.split(rebuild)), rebuild)
     guard_row_test_opts(director, home, managed)
     code, out, err = run([tools / "guard_check.py", "all", "--director", director, "--repo", repo])
     check("xn11: guard_check all: the row is OK though the other worktree has nothing installed",

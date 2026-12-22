@@ -5,10 +5,10 @@
   "hooks": [
     {"name": "spec_gate_hook", "event": "PreToolUse", "path": "adapters/claude/spec_gate_hook.py",
      "installed_as": "{director}/adapters/claude/spec_gate_hook.py",
-     "repair": "python -I -X utf8 <DW rules checkout>/adapters/claude/hooks.py apply --repo {repo} --tools {director}/tools"},
+     "repair": "python -I -X utf8 \"<DW rules checkout>/adapters/claude/hooks.py\" apply --repo \"{repo}\" --tools \"{director}/tools\""},
     {"name": "post_tool_hook", "event": "PostToolUse", "path": "adapters/claude/post_tool_hook.py",
      "installed_as": "{director}/adapters/claude/post_tool_hook.py",
-     "repair": "python -I -X utf8 <DW rules checkout>/adapters/claude/hooks.py apply --repo {repo} --tools {director}/tools"}
+     "repair": "python -I -X utf8 \"<DW rules checkout>/adapters/claude/hooks.py\" apply --repo \"{repo}\" --tools \"{director}/tools\""}
   ],
   "_why_hooks": "5.0.0 C4V A2 (base KI-240): doctor reads this list and prints NOT_ENFORCED with the repair line when a cld hook file is not where the settings run it from; hooks.py apply copies them into DIRECTOR/adapters/claude (and this file too, so the installed DIRECTOR/tools see it); approval_hook.py is no hook since 5.2.0: spec_gate_hook.py loads it; whether the settings entries are there is hooks.py check's job (5.0.0 C4S: the GUARDS.md row that guard_check all runs)",
   "block_rule_modules": ["adapters/claude/spec_gate_hook.py"],

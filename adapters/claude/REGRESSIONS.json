@@ -379,7 +379,7 @@
       "name": "test_520_small_ones",
       "ki": "KI-371",
       "added": "5.2.0",
-      "expect": "an old UserPromptSubmit approval entry is named by check, taken out by apply and silent until then; apply --only-this writes a GUARDS.md row that checks only this worktree; a masked answer says the file is unchanged",
+      "expect": "an old UserPromptSubmit approval entry is named by check, taken out by apply and silent until then; apply --only-this writes a GUARDS.md row that checks only this worktree; a masked answer says the file is unchanged; the repair command in that row quotes its paths (KI-381)",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     }

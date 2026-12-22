@@ -194,8 +194,8 @@ def guard_row_text(director, tools, repo, beginner, only_this=False):
     adapter = pathlib.Path(director) / "adapters" / "claude"
     words = (f'"{PY}" -I -X utf8 "{(adapter / "hooks.py").as_posix()}" check --guard-row --repo '
              f'"{pathlib.Path(repo).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}"{" --beginner" if beginner else ""}{" --only-this" if only_this else ""}')
-    rebuild = (f"python -I -X utf8 <rules>/adapters/claude/hooks.py apply --repo {pathlib.Path(repo).as_posix()} "
-               f"--tools {pathlib.Path(tools).as_posix()}{' --beginner' if beginner else ''}{' --only-this' if only_this else ''} [-- <setup options>]")
+    rebuild = (f'python -I -X utf8 "<rules>/adapters/claude/hooks.py" apply --repo "{pathlib.Path(repo).as_posix()}" '
+               f'--tools "{pathlib.Path(tools).as_posix()}"{" --beginner" if beginner else ""}{" --only-this" if only_this else ""} [-- <setup options>]')
     return (f"| {GUARDS_ROW} | Claude Code adapter（hooks.py apply 寫這一列） | spec gate、對話核准、post 合併或 danger guard "
             f"在某個 worktree 沒生效：寫產品碼、危險指令不再被擋，動作紀錄少一行或多一行 | `run: {words}` | `{rebuild}` |")
 
