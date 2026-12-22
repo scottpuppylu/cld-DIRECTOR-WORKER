@@ -3384,6 +3384,57 @@ def test_ki_354_whose_conversation(tmp):
             check(f"ki354 mutant killed: {name}", call([target / text, *hook[1:]])[0] == 2)
 
 
+def test_ki_359_stop_reminder_reaches_claude(tmp):
+    """5.2.0 KI-359: Claude Code shows a Stop hook's systemMessage to the user only; the model never got the reminder, and
+    nothing said so. Expected: the text also waits in the project's box (notices.py) and the next hook whose text the model
+    gets hands it out, once, in the same conversation only; it leaves the box when that hook gave it, not when the
+    systemMessage was printed; a Stop with nothing to say takes the old text away. What stop_gate.py put there itself is
+    not added twice. A box that cannot be written changes nothing of the answer. Mutation: without keep_for_model the next
+    tool call hears nothing."""
+    repo, tools = project(tmp, "ki359")
+    (repo / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
+    notices = load_module(tools / "notices.py", "cld_notices_test")
+    home = notices.home(str(repo))
+    fake = tools / "fake_stop.py"
+    fake.write_text("import json, sys\ncall = json.load(sys.stdin)\nif call.get('say'):\n    print('FAKE: REMIND ' + call['say'])\n",
+                    encoding="utf-8")
+
+    def stop(say, session="s-359", wrap=HERE / "hook_json.py"):
+        return run([wrap, "--event", "Stop", fake], json.dumps({"session_id": session, "cwd": str(repo), "say": say}),
+                   cwd=repo)
+
+    def box():
+        return {k: v.get("text", "") for k, v in notices.read_box(home).items()}
+
+    def prompt(session="s-359"):
+        return run([tools / "lang_check.py", "--hook", "prompt"], json.dumps({
+            "session_id": session, "cwd": str(repo), "prompt": "hi", "hook_event_name": "UserPromptSubmit"}), cwd=repo)[1]
+
+    code, out, _ = stop("先寫下一步")
+    check("ki359: the user sees it (systemMessage), and that is not counted as given to the model", code == 0
+          and "先寫下一步" in (json_answer(out) or {}).get("systemMessage", "") and any("先寫下一步" in t for t in box().values()),
+          (out, box()))
+    check("ki359: another conversation does not get it", "先寫下一步" not in prompt("s-other") and box())
+    first, second = prompt(), prompt()
+    check("ki359: the next prompt of this conversation hands it out once", "先寫下一步" in first and "先寫下一步" not in second,
+          (first[-400:], second[-200:]))
+    stop("舊的提醒")
+    stop("")
+    check("ki359: a Stop with nothing to say takes the old text away", not any("舊的提醒" in t for t in box().values()), box())
+    stop("x1")
+    stop("x2")
+    check("ki359: a newer reminder replaces the older one", sum("FAKE" in t for t in box().values()) == 1, box())
+    code, out, _ = run([HERE / "hook_json.py", "--event", "Stop", fake], json.dumps(
+        {"session_id": "s", "cwd": str(tmp / "not-there"), "say": "hello"}))
+    check("ki359: no box for this folder: the answer is the same", code == 0 and "hello" in out, out)
+    prompt()
+    mutant = mutant_file(HERE / "hook_json.py", [("        keep_for_model(tool[0], raw,", "        (lambda *a: None)(tool[0], raw,")],
+                         tmp / "ki359-m" / "hook_json.py")
+    if mutant:
+        stop("沒人聽到", wrap=mutant)
+        check("ki359 mutant killed: without the box the model hears nothing", "沒人聽到" not in prompt())
+
+
 def test_c4v_a8_post_tool_hints(tmp):
     """5.0.0 C4V A8: the base audit_log append prints its rule hints (H-178M, ...) as plain stdout when it has no JSON
     answer (5.0.0 C3W hook #1). Claude Code shows a PostToolUse hook's plain stdout to the user only, so
@@ -4119,7 +4170,7 @@ def all_groups():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
-                     test_c4v_a8_post_tool_hints,
+                     test_ki_359_stop_reminder_reaches_claude, test_c4v_a8_post_tool_hints,
                      test_ki_178_cld_reminders_reach_claude, test_ki_262_cld_pretool_reminder_once, test_ki_263_cld_guard_check_modes,
                      test_ki_273_cld_config_keys,
                      test_ki_161_cld_claude_rules_logged,
