@@ -34,8 +34,10 @@ Always blocked, also after the brief passes: an approval nothing checks against 
 without --from-chat (approve anywhere in the arguments) or with a --reader or a --transcript outside the transcripts
 folder, `gate_check.py --snapshot` (also --snap, --sn, --snaps=DIR; 5.0.0: also with a variable as the runner,
 `$PY spec_gate.py approve`, and inside a powershell -EncodedCommand), and any approval, or approval_hook.py switch, by a
-subagent or a worker (6.0.0 KI-352 / KI-372: the Director reads the user's words and records them). `approve --from-chat`,
-its --help and approval_hook.py switch / status from the main conversation run, also before the brief passes. Also deleting a
+subagent or a worker (6.0.0 KI-352 / KI-372: the Director reads the user's words and records them). approval_hook.py switch
+off is blocked for every conversation, as in 5.1.0: the gate off is less protection, so the user runs that line himself.
+`approve --from-chat`, its --help and approval_hook.py switch on / status from the main conversation run, also before the
+brief passes. Also deleting a
 session (a delete_session-type MCP tool, or rm / del / Remove-Item... of a path in the
 session transcripts folder; 5.0.0 KI-166, GATE_RULES.json session_delete; archive instead), and Write / Edit into DIRECTOR/tools, DIRECTOR/adapters, the snapshot folder, a .claude/settings*.json or
 the session transcripts (<CLAUDE_CONFIG_DIR or ~/.claude>/projects; 6.0.0 KI-353: a project's memory/ folder there holds
@@ -86,6 +88,7 @@ BRANCH_VALUE = {"--contains", "--no-contains", "--merged", "--no-merged", "--poi
 APPROVE_NOTE = ("規格只能由使用者自己核准，程式要對得到他說的話。總監讀到使用者同意後，把原話抄進初衷卡「使用者確認原話」，再由主對話跑 "
                 "`python -I -X utf8 <DIRECTOR>/tools/spec_gate.py approve --brief <初衷卡> --from-chat`（平常不用跑，閘門會自己核對）。"
                 "使用者不用打固定的句子。子代理和工作者把那則訊息回報給總監。")
+SWITCH_OFF = "only the user switches the gate off"
 ROLE_ENV = "DW_SESSION_ROLE"
 SESSIONS, ACTIVE_HOURS = "gate_sessions.json", 24  # 6.0.0 KI-354
 LATE_SECONDS = 600  # 6.0.0 KI-352: gate off: how often the approval is looked for again
@@ -704,7 +707,8 @@ def chat_approval(args, call):
 
 def approves(commands, call=None):
     """The words of a command that approves the brief (spec_gate.py approve, gate_check.py --snapshot) without checking the
-    user's words, or None. 6.0.0 KI-352: approve --from-chat, --help and approval_hook.py switch / status are no such command.
+    user's words, or None. 6.0.0 KI-352: approve --from-chat, --help and approval_hook.py
+    switch on / status are no such command; switch off is (5.1.0: Claude never switches the gate off).
     cld fix L1: `approve` counts anywhere in the arguments (spec_gate.py --brief B approve), --snapshot also as a
     prefix (--snap, --snaps=DIR)."""
     for name, rest, word in commands:
@@ -724,8 +728,10 @@ def approves(commands, call=None):
         base = re.split(r"[\\/]", script)[-1].lower()
         shown, why = f"{base} {' '.join(args[:3])}".strip(), None
         if base == "approval_hook.py":
-            known = args[:1] and args[0] in ("switch", "status", "aside", "-h", "--help")
-            why = "in a form that is not switch / status" if not known else not_director(call) and f"by {not_director(call)}"
+            if any(a in ("-h", "--help") for a in args) or args[:1] and args[0] in ("status", "aside") or args[:2] == ["switch", "on"]:
+                why = not_director(call) and f"by {not_director(call)}"
+            else:
+                why = SWITCH_OFF if args[:1] == ["switch"] else "in a form that is not switch on / status"
         elif base == "spec_gate.py" and "approve" in args:
             why = chat_approval(args, call)
         elif first_hit(args, APPROVE_OPTIONS.get(base, ())):
@@ -856,7 +862,50 @@ def form_reason(sub, args, form):
     return None
 
 
-def tool_reason(script, args, rules, cwd, homes):
+def alone_reason(commands, command, rules):
+    """6.0.0 KI-352: consent.py and the others marked `alone` in GATE_RULES run before the brief only on a line of their own:
+    no other command before, after or behind a pipe, and no variable set for them (GIT_DIR=... moves what they write)."""
+    for name, rest, word in commands:
+        try:
+            found = script_of(name, rest, word)
+        except Unsplittable:
+            continue
+        base = re.split(r"[\\/]", found[0])[-1].lower() if found else ""
+        entry = rules["shell"]["dw_tools"].get(base)
+        if isinstance(entry, dict) and entry.get("alone") and (
+                len(commands) != 1 or re.match(r"\s*(?:env\b|\w+\+?=|\$env:)", command, re.I)):
+            return f"{base} with something else on the line: before the brief it runs alone (no other command, pipe or variable)"
+    return None
+
+
+def writes_elsewhere(base, entry, args, cwd, director, common):
+    """6.0.0 KI-352: why a DW tool that records would write outside this project's DIRECTOR/ (or, for consent.py, its own
+    records), or None. An option left out counts with its default, seen from the folder the call runs in."""
+    for kind in ("director", "project"):
+        for option, default in (entry.get(kind) or {}).items():
+            given = [a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "")
+                     for k, a in enumerate(args) if option_hit(a, option)] or [default]
+            for value in given:
+                if cwd is None and not os.path.isabs(value):
+                    return f"{base} {option} {value} with no cwd"
+                path, home = os.path.join(cwd or "", value), os.path.normpath(str(director))
+                same = key(path) == key(home) if kind == "director" else inside(path, os.path.dirname(home))
+                if not same and common is not None:  # another worktree of this project
+                    there, here = common.find_repo(path), common.find_repo(home)
+                    same = there and here and key(there.common_dir) == key(here.common_dir) and (
+                        kind == "project" or os.path.relpath(key(path), key(there.root)) == os.path.relpath(key(home), key(here.root)))
+                if not same:
+                    return f"{base} {option} {value} writes outside this project's {'DIRECTOR/' if kind == 'director' else 'records'}"
+    for option in entry.get("names") or []:
+        for k, a in enumerate(args):
+            if option_hit(a, option):
+                value = a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "")
+                if not re.fullmatch(r"[\w-]+", value):
+                    return f"{base} {option} {value} is no name"
+    return None
+
+
+def tool_reason(script, args, rules, cwd, homes, common=None):
     base = re.split(r"[\\/]", script)[-1].lower()
     entry = rules["shell"]["dw_tools"].get(base)
     if not isinstance(entry, dict) or base == "about":
@@ -878,7 +927,8 @@ def tool_reason(script, args, rules, cwd, homes):
                 value = arg.split("=", 1)[1] if "=" in arg else (args[k + 1] if k + 1 < len(args) else "")
                 if value not in allowed:
                     return f"{base} {option} {value} (only {', '.join(allowed)} before the brief)"
-    return None
+    own = args[:args.index("--")] if "--" in args else args  # consent.py grant ... -- <the command the user agreed to>
+    return writes_elsewhere(base, entry, own, cwd, pathlib.Path(homes[0]).parent, common)
 
 
 def command_reason(name, rest, word, rules, cwd, homes, common=None):
@@ -893,7 +943,7 @@ def command_reason(name, rest, word, rules, cwd, homes, common=None):
     except Unsplittable as error:
         return str(error)
     if found:
-        return tool_reason(*found, rules, cwd, homes)
+        return tool_reason(*found, rules, cwd, homes, common)
     if name in ("foreach-object", "foreach", "%") and rest and all(w == READ_WORD for w in rest):
         return None  # KI-311: only prints properties; with a name (% Delete) it calls a method, so that waits
     if name not in shell["commands"]:
@@ -940,6 +990,9 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None, ca
         target = inner_redirect(string, inner_shell, guard, nulls)
         if target:
             return None, f"shell: output to a file inside a wrapped command ({target})"
+    crowd = alone_reason(commands, command, rules)
+    if crowd:
+        return None, f"shell: {crowd}"
     for name, rest, word in commands:
         why = command_reason(name, rest, word, rules, cwd, homes, common)
         if name in CHANGE_DIR:
@@ -1379,6 +1432,15 @@ def guard_state_dir(tools, repo):
     return state if state.is_absolute() else base / state
 
 
+def switch_note(call):
+    """How the gate is switched off: a line for the user. Claude runs it: blocked, as in 5.1.0."""
+    session = call.get("session_id") if isinstance(call, dict) else None
+    return ("使用者說過不要這道閘門時：關閉是放鬆安全，Claude 不能代關，要由使用者自己在終端機跑。你用 consent.py messages 查到"
+            "他那則訊息的編號，填好這一行交給他："
+            f'python -I -X utf8 "{(HERE / "approval_hook.py").as_posix()}" switch off --message <編號> --session {session or "<對話編號>"}'
+            "（只關這個對話就加 --only-session）。不想關，就把規格談完、請他同意，閘門就會放行。")
+
+
 def gate(call, argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tools", required=True, help="the installed DIRECTOR/tools (spec_gate.py, hook_guard.py, _common.py)")
@@ -1396,7 +1458,7 @@ def gate(call, argv):
     rules = load_rules(a.rules or HERE / "GATE_RULES.json")
     always, why = reasons(call, a, rules, common, guard)
     if always:
-        return blocked(always, [APPROVE_NOTE if always.startswith("approve:") else
+        return blocked(always, [switch_note(call) if SWITCH_OFF in always else APPROVE_NOTE if always.startswith("approve:") else
                                 "對話紀錄是證據，只封存不刪除（docs/11）：改用 mcp__ccd_session_mgmt__archive_session，"
                                 "或把檔案 mv 到封存資料夾，再回報總監。" if always.startswith("session:") else
                                 "這是規格閘門自己的檔（或 Claude Code 的 hook 設定、對話紀錄），Write / Edit 一律不改；"
@@ -1437,9 +1499,7 @@ def gate(call, argv):
     return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:8],
                    "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間），使用者說同意的那句話照抄進"
                    "「使用者確認原話」，閘門會自己核對，不用請他打固定的句子。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。",
-                   "使用者說過不要這道閘門時，由你讀懂那則訊息後記錄：consent.py messages 查編號，再跑 "
-                   f'python -I -X utf8 "{(HERE / "approval_hook.py").as_posix()}" switch off --message <編號>'
-                   "（只說這個對話就加 --only-session）。"])
+                   switch_note(call)])
 
 
 
@@ -1453,22 +1513,25 @@ BLOCK_RULES = [
      "why_not_remind": "work built on a brief the user never approved is wasted, and a reminder is easy to read past",
      "exit": "read files, look things up and write DIRECTOR state files; quote the user's own yes on the card "
              "(使用者確認原話): the gate looks it up by itself, and says which messages to read when he said more; "
-             "a user who does not want this gate says so in his own words and the Director records that message "
-             "(approval_hook.py switch off --message ID, 6.0.0 KI-372); a conversation of another matter writes down once "
+             "a user who does not want this gate runs the line the block shows (approval_hook.py switch off --message ID; Claude "
+             "cannot run it, as in 5.1.0); a conversation of another matter writes down once "
              "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/spec_gate.py approve --from-chat"],
+                   ["Bash", "python -I -X utf8 DIRECTOR/tools/consent.py status"],
                    ["Write", "~/.claude/projects/p/memory/note.md"]]},
     {"id": "CLD_SPEC_APPROVE",
      "purpose": "only the user approves the brief: an approval that is not checked against his words never runs, nor one "
-                "a subagent or a worker records",
+                "a subagent or a worker records; nor does Claude switch the gate off (approval_hook.py switch off)",
      "why_not_remind": "an approval Claude gives itself is no approval; afterwards nobody can tell who approved",
      "exit": "the Director quotes the user's yes on the card and runs spec_gate.py approve --from-chat (or lets the gate "
-             "do it); a subagent or worker reports the user's message to the Director",
+             "do it); a subagent or worker reports the user's message to the Director; the user runs switch off himself",
      "negatives": [["Bash", "python DIRECTOR/tools/spec_gate.py check"], ["Bash", "$PY tools/other.py approve"],
                    ["Bash", "python DIRECTOR/tools/spec_gate.py approve --from-chat"],
                    ["Bash", "python DIRECTOR/tools/spec_gate.py approve --help"],
+                   ["Bash", "python DIRECTOR/adapters/claude/approval_hook.py switch on --message message-1"],
+                   ["Bash", "python DIRECTOR/adapters/claude/approval_hook.py status"],
                    ["Bash", "X=1 grep -e cAB5AHQAaABvAG4AIABEAEkAUgBFAEMAVABPAFIALwB0AG8AbwBsAHMALwBzAHAAZQBjAF8A"
                             "ZwBhAHQAZQAuAHAAeQAgAGEAcABwAHIAbwB2AGUA notes.txt"],
                    ["Bash", "powershell -EncodedCommand RwBlAHQALQBEAGEAdABlAA=="]]},

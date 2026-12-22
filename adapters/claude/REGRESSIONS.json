@@ -299,7 +299,7 @@
       "name": "test_ki_286_chat_line_switches_the_gate",
       "ki": "KI-286",
       "added": "5.1.0",
-      "expect": "the user says in his own words that he does not want the gate and the Director records that message (approval_hook.py switch): only a message a person sent, later ones read first; kept through apply and new worktrees; --only-session covers one conversation; a 5.1.0 switch file stays valid",
+      "expect": "a user who does not want the gate runs one line himself (approval_hook.py switch off --message ID); Claude running it is blocked, as in 5.1.0, and the block shows the line: only a message a person sent, later ones read first; kept through apply and new worktrees; --only-session covers one conversation; a 5.1.0 switch file stays valid",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -378,6 +378,14 @@
       "ki": "KI-405",
       "added": "6.0.0",
       "expect": "a missing or crashing check (Stop, PreToolUse, each part of the PostToolUse hook, the spec gate's reminders) says NOT_CHECKED with the repair in a field the model gets; work goes on, a pause that is on still holds, and with quota checking broken the registered big work stops while reading and saving do not",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_352_record_tools_run_alone",
+      "ki": "KI-352",
+      "added": "6.0.0",
+      "expect": "consent.py, request_ledger.py, have_it.py and prior_art_check.py run before the brief passes, alone on the line; with another command, a pipe, a variable, output to a file or a write outside this project's DIRECTOR/ they wait",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },

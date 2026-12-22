@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code adapter (6.0.0+cld.7): the user approves the brief, or switches the spec gate off, in his own words.
+"""Claude Code adapter (6.0.0+cld.7): the user approves the brief in his own words, or switches the spec gate off himself.
 
 What a sentence means is read by the model (the Director). This file only looks up facts, and holds no list of words
 that mean yes, no, on or off; none may be added (6.0.0 KI-372, the same rule as the base consent.py). The user types
@@ -21,16 +21,17 @@ Approving the brief (the spec gate asks settle() when a call waits for the brief
   record is worth nothing. A host that writes no origin on any user line (KI-018): a typed line counts, and the gate
   says DEGRADED reason=no_origin_kind; as soon as one user line has an origin, a line without it is not the user's.
 
-Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354): the Director reads what the user said and records it:
+Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354). Off is less protection: the user runs the line himself in a
+terminal, the Director fills in the numbers for him; run by Claude it is blocked, as in 5.1.0. On may be run by the Director:
   <PY> -I -X utf8 <D>/adapters/claude/approval_hook.py switch off|on --message ID [--only-session] [--read ID]
   <PY> -I -X utf8 <D>/adapters/claude/approval_hook.py status
-  ID      the user's message (`consent.py messages` lists them). It must be his, in this conversation.
+  ID      the user's message (`consent.py messages` lists them). It must be his, in the conversation --session names.
   --read  when he said more after it: the id of the last message read (the command shows them and gives the line).
   --only-session   he meant this conversation only: the gate stays on for every other one.
 It is kept in <D>/adapters/claude/SPEC_GATE_SWITCH.json with the whole message, and older decisions in its history; the
 newest one that covers a conversation counts. Then nothing waits for the brief there; what the gate always blocks
 (its own files, deleting transcripts, an approval without the user's words) stays blocked.
-A subagent or a worker cannot do either (the gate stops it). Records of 5.0.0 - 5.1.0 stay valid.
+A subagent or a worker can do neither, nor approve (the gate stops it). Records of 5.0.0 - 5.1.0 stay valid.
 
 As a UserPromptSubmit hook (5.0.0 - 5.1.0 settings still call it so) this file does nothing and exits 0; hooks.py apply
 takes that entry out. Limits: a Director who misreads the user is not caught here; the whole message is on record.
@@ -287,7 +288,7 @@ def switched_off(common, director, tools, session=None):
     real = in_projects(source) if isinstance(source, str) and source else None
     if real is None or not os.path.isfile(real) or not said_by_user(load(pathlib.Path(tools) / "spec_gate.py", "spec_gate"),
                                                                     real, prompt):
-        return False, ["  - SPEC_GATE_OFF_REJECTED: 對話紀錄裡找不到使用者說過這句；使用者真的說過，就用 approval_hook.py switch 重新記一次"]
+        return False, ["  - SPEC_GATE_OFF_REJECTED: 對話紀錄裡找不到使用者說過這句；使用者真的要關，請他在終端機用 approval_hook.py switch off 重新記一次"]
     mine.update(verified=True, verified_at=now().isoformat(timespec="seconds"))
     write_record(common, path, record)
     return True, []

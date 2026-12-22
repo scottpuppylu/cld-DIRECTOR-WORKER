@@ -203,14 +203,14 @@
   {
    "kind": "check",
    "name": "ki286: the gate waits and names the line that switches it off",
-   "now": "ki286: the gate waits and names the command that records the user's choice",
-   "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
+   "now": "ki286: the gate waits and names the line the user runs to switch it off",
+   "because": "關閘門 5.1.0 就不准 Claude 跑，照舊擋。使用者原本打一句固定的話就關；固定句子的比對依 KI-372 拿掉，現在由他自己跑一行指令，閘門把整行印給他"
   },
   {
    "kind": "check",
    "name": "ki286: the line is kept, nothing to run",
    "now": "ki286: the user's message is recorded whole",
-   "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
+   "because": "關閘門 5.1.0 就不准 Claude 跑，照舊擋。使用者原本打一句固定的話就關；固定句子的比對依 KI-372 拿掉，現在由他自己跑一行指令，閘門把整行印給他"
   },
   {
    "kind": "check",

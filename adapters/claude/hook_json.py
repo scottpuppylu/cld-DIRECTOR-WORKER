@@ -11,9 +11,9 @@ exit 0, text on stdout; pass: exit 0, nothing). This wrapper does no judging of 
   exit 2 (block)         {"decision": "block", "reason": R}     {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                                  "permissionDecision": "deny",
                                                                  "permissionDecisionReason": R}}
-  exit 0 with text       {"hookSpecificOutput": {               {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-  (remind)               "hookEventName": "Stop",               "additionalContext": T}} (Claude sees it, the tool
-                         "additionalContext": T}} (below)        call goes on)
+  exit 0 with text       {"systemMessage": T} for the user,     {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+  (remind)               as before 6.0.0, and what is new also  "additionalContext": T}} (Claude sees it, the tool
+                         as additionalContext (below)           call goes on)
   exit 0, nothing left   nothing                                nothing
   any other exit code,   additionalContext: NOT_CHECKED, what   the same; the call goes on, said each time. While the
   no tool file, cannot   was not checked and the repair         pause flag of the command is there: deny, reads go on
@@ -23,12 +23,12 @@ Always exit 0 for those. R is the tool's stderr plus its stdout notes; T is its 
 (a pass prints nothing). Stdout that is already one JSON object is passed on as it is; one that has only a systemMessage
 under Stop is a reminder too.
 
-A Stop reminder (6.0.0 KI-405; it was systemMessage, which only the user sees): additionalContext reaches the model at once
-and the turn goes on (Claude Code >= 2.1.163), so it is given with care:
+A Stop reminder (6.0.0 KI-405): systemMessage shows the user every line at every stop, as it always did; only he sees it.
+additionalContext reaches the model at once and the turn goes on (Claude Code >= 2.1.163), so it is given with care:
   - never when stop_hook_active is true: the turn already goes on because of a Stop hook;
   - a line wakes one conversation once. The same line with other numbers is the same line;
   - at most MOST_LINES lines, what is broken first, `~ ` notes last.
-What is not given that way is shown to the user (systemMessage) and, when its text is new, waits in the project's box
+What is not given that way, when its text is new, waits in the project's box
 (tools/notices.py) for the next tool call. A box that cannot be written: every new line is given at once; when
 stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT).
 
@@ -216,12 +216,12 @@ def stop_answer(call, tool, lines):
     if wait and not kept and call.get("stop_hook_active") is not True:
         now, wait = fresh, []
     tell(box, state, session, now)
-    value, rest = {}, [line for line in lines if line not in now]
+    value = {}
     if now:
         more = f"\n（還有 {len(wait)} 則，下一次呼叫工具時給你）" if wait else ""
         value["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": STOP_HEAD + "\n".join(now) + more}
-    if rest:
-        value["systemMessage"] = "\n".join(rest) + (
+    if lines:  # the user sees all of it, whatever the model gets (5.1.0)
+        value["systemMessage"] = "\n".join(lines) + (
             "\nNOT_KEPT 這段只有使用者看得到：信箱寫不進去，沒辦法轉給 Claude" if wait and not kept else "")
     return value
 

@@ -709,7 +709,7 @@ def cld_works(want, status, director):
             checks.append(("usage_stop", want["usage_line"], heavy, {"add": ("--usage-file", str(usage)),
                            "before": record(90)}, "2(json)"))
         if "pause_hook" in want:
-            flag = tmp / "PAUSE"
+            flag = tmp / "PAUSE_OFF"
             checks.append(("pause_off", want["pause_hook"], allow, {"swap": ("--flag", str(flag))}, 0))
             checks.append(("pause_on", want["pause_hook"], dict(allow, tool_input={"command": "echo x"}),
                            {"swap": ("--flag", str(tmp / "PAUSE_ON"))}, "2(json)"))

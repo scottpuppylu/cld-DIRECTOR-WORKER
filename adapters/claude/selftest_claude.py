@@ -582,7 +582,8 @@ def test_gate(tmp):
             ("the read answer after the loads", [("    if isinstance(call, dict) and read_call(call, argv):\n"
                                                   "        return 0  # a read: answered before anything that can fail is loaded\n", "")],
              ("Read", {"file_path": "x"}), lambda code: code != 0),
-            ("errors not caught", [("    except Exception as error:  # noqa", "    except ZeroDivisionError as error:  # noqa")],
+            ("errors not caught", [("    except Exception as error:  # noqa: BLE001 - any error blocks",
+                                    "    except ZeroDivisionError as error:  # noqa: BLE001 - any error blocks")],
              ("Write", {"file_path": str(repo / "app.py")}), lambda code: code != 2)):
         path = mutant_file(HERE / "spec_gate_hook.py", swaps, mut / f"m{len(label)}" / "spec_gate_hook.py")
         if path:
@@ -626,7 +627,8 @@ def test_gate(tmp):
                                          '    if any(rel.startswith(fold(n)) for n in rules["repo_root_allow"]["names"]):')],
              "CLAUDE.md.bak at the root"),
             ("MCP block words ignored", [("    if word:\n", "    if False:\n")], "MCP block word wins"),
-            ("approve not looked for", [("    approve = approves(commands, call)\n", "    approve = None\n")],
+            ("approve not looked for", [("    approve = approves(commands, call) or line_approves(command, shell_name, guard, call, False)\n",
+                                         "    approve = None\n")],
              "spec_gate approve"))):
         path = mutant_file(HERE / "spec_gate_hook.py", swaps, mut / f"r{n}" / "spec_gate_hook.py")
         if path:
@@ -1563,6 +1565,8 @@ def test_cld_json(tmp):
           code == 0 and inner.get("hookEventName") == "PreToolUse" and inner.get("permissionDecision") == "deny"
           and "FAKE: BLOCK" in inner.get("permissionDecisionReason", "") and "decision" not in value, (code, out, err))
     code, out, err = wrapped("Stop", "remind")
+    check("json: a Stop reminder is shown to the user every time (systemMessage), as in 5.1.0",
+          "FAKE: REMIND look at this" in (json_answer(out) or {}).get("systemMessage", ""), out)
     check("json: Stop reminder is additionalContext (6.0.0 KI-405: the field the model gets), no decision",
           code == 0 and "FAKE: REMIND look at this" in model_sees("Stop", code, out) and not is_blocked(code, out), (code, out))
     code, out, err = run([wrap, "--event", "Stop", fake, "remind"], json.dumps(dict(json.loads(stdin), stop_hook_active=True)))
@@ -1963,8 +1967,15 @@ def test_chat_approval(tmp):
             ("a subagent", base_line + " --from-chat", {"agent_id": "a1"}, 2),
             ("a subagent switching the gate", "python DIRECTOR/adapters/claude/approval_hook.py switch off --message x",
              {"agent_id": "a1"}, 2),
-            ("the switch by the main conversation", "python DIRECTOR/adapters/claude/approval_hook.py switch off --message x",
+            ("the gate switched off by the main conversation", "python DIRECTOR/adapters/claude/approval_hook.py switch off --message x",
+             {}, 2),
+            ("... with off behind the options", "python DIRECTOR/adapters/claude/approval_hook.py switch --message x off", {}, 2),
+            ("... through a variable", "W=off; python DIRECTOR/adapters/claude/approval_hook.py switch $W --message x", {}, 2),
+            ("... in bash -c", "bash -c 'python DIRECTOR/adapters/claude/approval_hook.py switch off --message x'", {}, 2),
+            ("the gate switched on by the main conversation", "python DIRECTOR/adapters/claude/approval_hook.py switch on --message x",
              {}, 0),
+            ("the gate switched on by a subagent", "python DIRECTOR/adapters/claude/approval_hook.py switch on --message x",
+             {"agent_id": "a1"}, 2),
             ("the switch's status", "python DIRECTOR/adapters/claude/approval_hook.py status", {}, 0)):
         code, _, err = gate(inside, tool="Bash", given={"command": command}, **more)
         check(f"chat: {label} -> {want}", code == want and (want == 0 or "BLOCKED (approve:" in err), f"{code} {err[:900]}")
@@ -2553,9 +2564,9 @@ def test_ki_310_the_users_own_yes_approves(tmp):
 
 def test_ki_286_chat_line_switches_the_gate(tmp):
     """5.1.0 KI-286: a user who does not want the spec gate had to run a command in a terminal, and the gate came back with
-    the next hooks.py apply. 6.0.0 KI-372: he says so in his own words; the Director reads the message and records it with
-    approval_hook.py switch. Expected: only a message a person sent in this conversation, with the later ones read; no
-    sentence is special; the choice stays through apply, check and a new worktree, and every hooks.py run says so. KI-354:
+    the next hooks.py apply. 6.0.0 KI-372: no sentence is special; the message he said it in is recorded with approval_hook.py
+    switch, and off is run by him: Claude running it is blocked, as in 5.1.0, before and after the brief passes. Expected:
+    only a message a person sent in this conversation, with the later ones read; the choice stays through apply, check and a new worktree, and every hooks.py run says so. KI-354:
     --only-session keeps it to one conversation. What only the user may do stays blocked while it is off. An old switch
     file of 5.1.0 stays valid. Mutation: without the look at who spoke, another session's message switches it."""
     repo, tools, hooks = cld_hooks_project(tmp, "ki286")
@@ -2582,8 +2593,13 @@ def test_ki_286_chat_line_switches_the_gate(tmp):
                          typed("x", uuid="message-t1", origin=None, toolUseResult={"x": 1}, message={"role": "user", "content": [
                              {"type": "tool_result", "content": "關閉規格閘門"}]}))
     code, _, err = gate("Write", product)
-    check("ki286: the gate waits and names the command that records the user's choice", code == 2
-          and "switch off --message" in err and "--no-spec-gate" not in err, f"{code} {err[-300:]}")
+    check("ki286: the gate waits and names the line the user runs to switch it off", code == 2
+          and "switch off --message" in err and "由使用者自己在終端機跑" in err and "--no-spec-gate" not in err, f"{code} {err[-300:]}")
+    line = f"python -I -X utf8 {adapter.as_posix()}/approval_hook.py switch "
+    code, _, err = gate("Bash", {"command": line + "off --message message-u2"}, at=first)
+    check("ki286: Claude runs it: blocked, with the whole line for the user", code == 2 and "BLOCKED (approve:" in err
+          and f"--session {first.stem}" in err and "由使用者自己在終端機跑" in err and not record.is_file(), f"{code} {err[:900]}")
+    check("ki286: Claude may switch it on", gate("Bash", {"command": line + "on --message message-u2"}, at=first)[0] == 0)
     for label, message in (("another session's message", "message-p1"), ("Claude's own text", "message-a1"), ("a tool result", "message-t1"),
                            ("a message that is not there", "message-zz")):
         code, out, err = switch(first, "off", message)
@@ -2610,6 +2626,7 @@ def test_ki_286_chat_line_switches_the_gate(tmp):
             ("writing the switch record", "Write", {"file_path": str(record)}),
             ("changing the gate's own files", "Edit", {"file_path": str(record.parent / "spec_gate_hook.py")}),
             ("running the hook by hand", "Bash", {"command": f"python {adapter.as_posix()}/approval_hook.py"}),
+            ("switching it off once more", "Bash", {"command": line + "off --message message-u2"}),
             ("deleting the transcripts", "Bash", {"command": f"rm -rf {(config / 'projects').as_posix()}"})):
         code, _, err = gate(tool, given)
         check(f"ki286: {label} stays blocked while off", code == 2, f"{code} {err[-200:]}")
@@ -3217,6 +3234,63 @@ def test_c4v_cld1_encoded_from_base(tmp):
         check(f"cld1: {command[:40]!r} still blocked after LOCK", code == 2 and "approve:" in err, f"{code} {err[-200:]}")
 
 
+def test_ki_352_record_tools_run_alone(tmp):
+    """6.0.0 KI-352: consent.py, request_ledger.py, have_it.py and prior_art_check.py run before the brief passes, else the user's
+    yes could be written nowhere (5.1.0 stopped them: a real false block). Only that: alone on the line, output to the
+    screen, records in this project. Each of the four with another command behind it, before it, in a pipe or with a variable;
+    with its output in a file; and in the form that writes somewhere else: stopped. Once the brief passes nothing of this
+    holds. Mutations: each of the three looks, taken out, lets a stopped line run."""
+    repo, hook, gate = prelock_gate(tmp, "ki352a")
+    other, side = tmp / "ki352-other", tmp / "ki352-side"
+    (other / "DIRECTOR").mkdir(parents=True)
+    git(tmp, "init", "-q", str(other))
+    git(repo, "worktree", "add", "-q", "-b", "ki352side", str(side))
+    (repo / "src").mkdir(exist_ok=True)
+    order, far = "DIRECTOR/orders/WO-1.md", other.as_posix()
+    tools = {"consent": ("status", [f"status --cwd {far}", f"status --cw={far}", f"messages --cwd {far}", "status --session ../../src/x"]),
+             "request_ledger": ("check", [f"check --director {far}/DIRECTOR", "init --director src", f"init --dir={far}/DIRECTOR", "check --run"]),
+             "have_it": ("find 風帆", []),  # it writes nothing: looked at below
+             "prior_art_check": (f"check {order}", [f"add-header {order}", f"add-header {far}/a.md"])}
+    line = lambda name, rest: f"python -I -X utf8 DIRECTOR/tools/{name}.py {rest}"  # noqa: E731
+    for name, (plain, elsewhere) in tools.items():
+        run_it = line(name, plain)
+        for label, command, want in (
+                ("alone", run_it, 0), ("alone, errors to the screen too", run_it + " 2>&1", 0),
+                ("then another command (&&)", run_it + " && git status", 2), ("then another command (;)", run_it + "; ls", 2),
+                ("then another line", run_it + "\nls", 2), ("into a pipe", run_it + " | head -5", 2),
+                ("after another command", "git status && " + run_it, 2), ("with a variable set", "GIT_DIR=/x/.git " + run_it, 2),
+                ("inside bash -c with another", f"bash -c '{run_it}; ls'", 2),
+                ("into a file", run_it + " > src/a.txt", 2), ("added to a file", run_it + " >> notes.md", 2),
+                ("errors into a file", run_it + " 2> err.txt", 2), ("into a file of DIRECTOR", run_it + " > DIRECTOR/GUARDS.md", 2),
+                *((f"elsewhere: {rest}", line(name, rest), 2) for rest in elsewhere)):
+            code, _, err = gate("Bash", {"command": command})
+            check(f"ki352 {name}: {label} -> {want}", code == want and "Traceback" not in err, f"{code} {err[:400]}")
+    for label, command in (("the user's words after --", line("consent", f"grant --message message-1 -- git push {far} --cwd x")),
+                           ("this project named whole", line("consent", f"status --cwd {repo.as_posix()}")),
+                           ("its DIRECTOR named whole", line("request_ledger", f"check --director {(repo / 'DIRECTOR').as_posix()}")),
+                           ("another worktree of it", line("consent", f"status --cwd {side.as_posix()}"))):
+        code, _, err = gate("Bash", {"command": command})
+        check(f"ki352: {label} runs", code == 0, f"{code} {err[:400]}")
+    before = sorted(str(p) for p in other.rglob("*"))
+    code, out, err = run([TOOLS / "have_it.py", "find", "風帆", "--director", other / "DIRECTOR"], cwd=repo)
+    check("ki352 have_it: with another project's folder it only reads there", "HAVE_IT:" in out
+          and sorted(str(p) for p in other.rglob("*")) == before, out + err)
+    for n, (label, swaps, command) in enumerate((
+            ("alone", [("    if crowd:\n", "    if False:\n")], line("consent", "status") + "; ls"),
+            ("the output", [("    if targets:\n", "    if False:\n")], line("consent", "status") + " > src/a.txt"),
+            ("where it writes", [("                if not same:\n", "                if False:\n")], line("consent", f"status --cwd {far}")))):
+        mutant = mutant_file(HERE / "spec_gate_hook.py", swaps, tmp / f"ki352-m{n}" / "spec_gate_hook.py")
+        if mutant:
+            for name in ("approval_hook.py", "GATE_RULES.json"):
+                shutil.copy2(HERE / name, mutant.parent)
+            code, _, err = gate("Bash", {"command": command}, cmd=[mutant, *hook[1:]])
+            check(f"ki352 mutant killed: {label} not looked at", code == 0, f"{code} {err[:300]}")
+    (repo / "DIRECTOR" / "BRIEF.md").write_text(SPEC_OK, encoding="utf-8")
+    chat_approve(repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools")
+    code, _, err = gate("Bash", {"command": line("consent", "status") + " | head -5"})
+    check("ki352: once the brief passes the four run like any command", code == 0, f"{code} {err[:300]}")
+
+
 def test_ki_417_name_in_text_is_no_approve(tmp):
     """6.0.0 KI-417: a worker's report that named approval_hook.py in a here-document was blocked as "an approve": on a
     line cld could not split (VAR=x in front, a nested shell) the gate searched the text for the names. Only a command
@@ -3592,6 +3666,7 @@ def test_ki_405_stop_reminder_now(tmp):
     code, out, err = stop("FAKE: REMIND 先寫下一步")
     check("ki405: the model sees a Stop reminder at once (additionalContext), and it is no block", code == 0
           and "先寫下一步" in model_sees("Stop", code, out, err) and not is_blocked(code, out), (code, out, err))
+    check("ki405: ... and the user sees it too, as before", "先寫下一步" in (json_answer(out) or {}).get("systemMessage", ""), out)
     check("ki405: told at once, so the next tool call does not say it again", "先寫下一步" not in next_tool_call())
     code, out, err = stop("FAKE: REMIND 先寫下一步")
     check("ki405: the same line does not wake the model twice; the user still sees it", not model_sees("Stop", code, out)
@@ -3617,6 +3692,8 @@ def test_ki_405_stop_reminder_now(tmp):
     seen = model_sees("Stop", code, out)
     check("ki405: at most three lines, notes last, and it says how many are left",
           all(w in seen for w in ("一", "二", "三", "還有 2 則")) and "四" not in seen and "note" not in seen, seen)
+    check("ki405: the user sees all five", all(w in (json_answer(out) or {}).get("systemMessage", "")
+                                               for w in ("一", "二", "三", "四", "note")), out)
     later = next_tool_call("s-405c")
     check("ki405: the rest comes with the next tool call", "四" in later and "note" in later and "REMIND 一" not in later, later)
 
@@ -4621,7 +4698,7 @@ def all_groups():
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
                      test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now,
                      test_ki_405_broken_check_is_said, test_520_small_ones,
-                     test_600_upgrade_runs_no_hook_twice, test_ki_417_name_in_text_is_no_approve,
+                     test_600_upgrade_runs_no_hook_twice, test_ki_352_record_tools_run_alone, test_ki_417_name_in_text_is_no_approve,
                      test_c4v_a8_post_tool_hints,
                      test_ki_178_cld_reminders_reach_claude, test_ki_262_cld_pretool_reminder_once, test_ki_263_cld_guard_check_modes,
                      test_ki_273_cld_config_keys,

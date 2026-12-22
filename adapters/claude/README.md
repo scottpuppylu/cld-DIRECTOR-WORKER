@@ -54,7 +54,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 - 寫：只有 `DIRECTOR/` 的狀態檔和 BOOTSTRAP 第 3 步列的檔（`director_allow`：`DIRECTOR_OPERATING_RULES.md`、`ACTIVE_WORKSTREAMS.md`、`RISK_REGISTER.md`、`director_work.json` 等；`*` 不跨資料夾、`**` 才跨，和基板 hook_guard 同一套規則（5.0.0 KI-078）；總監的審查檔 `reviews/**` 也能寫（KI-077））、checkout 最上層的 `CLAUDE.md`、`CLAUDE.local.md` 和 `.gitignore`（照全名比對），以及不屬於這個專案的檔：不在任何 git checkout 裡的檔，和別的 repo 的檔（5.0.0 P2-3）。「這個專案」是放 `DIRECTOR/` 的 checkout 和呼叫的 cwd 所在的 checkout（裡面的巢狀 repo、submodule 也算）、同一個 repo 的其他 worktree；任何 `.git` 資料夾裡的檔照舊等規格。
 - 一般模式建置要跑的（BOOTSTRAP 第 3、4、7、11 步）：`bootstrap_repo.py`（`--add` 只能是 `CLAUDE.local.md`）、`setup_project_settings.py` 的報告模式（`--apply` 等規格）、`git check-ignore`，和第 4.3 步的本機 commit：`git add -- CLAUDE.md`、`git [-c user.name=… -c user.email=…] commit -m 訊息 [-q] [--] CLAUDE.md`（`git_commit_allow`）。commit 一定要寫檔名，只能是最上層的 `CLAUDE.md`；有檔名時 git 只 commit 那個檔，暫存區裡別的改動不會被帶進去。其他 `git -c` 設定和 commit 選項一律等規格。
 
-規格通過後只剩這些照擋（5.0.0 KI-114 改清楚）：沒有對過使用者原話的核准，也就是從 shell 跑 `spec_gate.py approve` 但沒加 `--from-chat`、自己帶 `--reader`、或 `--transcript` 指到對話紀錄資料夾以外（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`），以及 `gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）；子代理或工作者跑任何核准或 `approval_hook.py switch`（6.0.0：使用者的話由總監讀、總監記；執行程式寫成變數，例如 `$PY spec_gate.py approve`，或包在 PowerShell `-EncodedCommand` 裡，一樣算，5.0.0）；刪 session（`delete_session` 這類 MCP 工具，或用 rm／del／Remove-Item 刪對話紀錄資料夾裡的東西，5.0.0 KI-166，`GATE_RULES.json` 的 `session_delete`；改用封存）；用 Write／Edit 寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`；裡面每個專案的 `memory/` 是 Claude 自己的筆記，可以寫，6.0.0 KI-353）。規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣（「已知的繞過方式」第 1 點）。由 `test_ki_114_after_lock_scope` 驗。
+規格通過後只剩這些照擋（5.0.0 KI-114 改清楚）：沒有對過使用者原話的核准，也就是從 shell 跑 `spec_gate.py approve` 但沒加 `--from-chat`、自己帶 `--reader`、或 `--transcript` 指到對話紀錄資料夾以外（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`），以及 `gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）；`approval_hook.py switch off`，誰跑都擋（關閘門由使用者自己跑）；子代理或工作者跑任何核准或 `switch on`（6.0.0：使用者的話由總監讀、總監記；執行程式寫成變數，例如 `$PY spec_gate.py approve`，或包在 PowerShell `-EncodedCommand` 裡，一樣算，5.0.0）；刪 session（`delete_session` 這類 MCP 工具，或用 rm／del／Remove-Item 刪對話紀錄資料夾裡的東西，5.0.0 KI-166，`GATE_RULES.json` 的 `session_delete`；改用封存）；用 Write／Edit 寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`；裡面每個專案的 `memory/` 是 Claude 自己的筆記，可以寫，6.0.0 KI-353）。規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣（「已知的繞過方式」第 1 點）。由 `test_ki_114_after_lock_scope` 驗。
 
 **規格只由使用者本人核准，用他自己的話就行（6.0.0+cld.7，KI-372）**。他不用打固定的句子、不用開終端機、不用打 `!` 指令。
 
@@ -69,7 +69,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 - 對話紀錄檔已經不在或打不開（KI-285）：總監跑 `approve --from-chat`，紀錄寫成 `UNVERIFIED`，閘門收下並印 `DEGRADED reason=no_transcript`，總監在回報裡講明。對話紀錄讀得到時，`UNVERIFIED` 的紀錄不算。
 - 對話紀錄資料夾搬到別的磁碟、原位置留連結（junction／symlink）也認得（5.1.0，KI-284）。
 
-**使用者不要這道閘門時**（5.1.0 KI-286，6.0.0 改由總監讀）：他怎麼說都行。總監讀懂後用 `consent.py messages` 查那則訊息的編號，跑 `approval_hook.py switch off --message <編號>`（要打開就 `on`；他只說這個對話就加 `--only-session`）。程式核對那則是使用者說的、之後的話總監讀過，才記進 `<D>/adapters/claude/SPEC_GATE_SWITCH.json`，連同整則原文；重跑 `apply`、升級、開新的 worktree 都保留。`approval_hook.py status` 印出現在開或關、誰說的。關著的時候，使用者同意過的規格照樣會記下來（KI-352），再打開時不用重問。
+**使用者不要這道閘門時**（5.1.0 KI-286）：他怎麼說都行。關閉是放鬆安全，Claude 跑 `switch off` 一律擋，和 5.1.0 一樣，要由使用者自己在終端機跑一行。總監用 `consent.py messages` 查那則訊息的編號，把這一行填好交給他：`approval_hook.py switch off --message <編號> --session <對話編號>`（只關這個對話就加 `--only-session`）；閘門擋下時會印出整行。要打開就 `switch on`，總監可以代跑。程式核對那則是使用者說的、之後的話總監讀過，才記進 `<D>/adapters/claude/SPEC_GATE_SWITCH.json`，連同整則原文；重跑 `apply`、升級、開新的 worktree 都保留。`approval_hook.py status` 印出現在開或關、誰說的。關著的時候，使用者同意過的規格照樣會記下來（KI-352），再打開時不用重問。
 
 **哪些對話要等規格（6.0.0，KI-354）**：這個專案的總監和工作者。總監＝寫過 `DIRECTOR/` 檔案的對話，或列在 `runtime.roles.director_sessions` 的；工作者＝在別的 worktree 裡，或有 `DW_SESSION_ROLE`。同一個資料夾裡使用者另外開的對話不用等，閘門只告訴它一次（`NOT_COVERED`）。規格還沒核准時，它要改產品資料夾裡的檔，先停一次（6.0.0）：寫明這件事是什麼、和卡有什麼關係（`approval_hook.py aside --why "…"`），記下後就不再停，總監的對話會看到那句話。讀檔、查資料、改別處的檔不停；看不懂的指令行也停，同一條路可以走。最近 24 小時沒有認得的總監在活動時，分不出來，每個對話都照總監算，和以前一樣。「照擋」的那幾條不分對話。
 
@@ -154,7 +154,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 | 基板工具的答案 | Stop | PreToolUse |
 |---|---|---|
 | 擋下（exit 2） | `{"decision": "block", "reason": 理由}` | `hookSpecificOutput.permissionDecision: "deny"`＋`permissionDecisionReason` |
-| 提醒（exit 0 有文字） | `hookSpecificOutput.additionalContext`（6.0.0，KI-405）：Claude 當下就看到，接著做，不算擋下。`stop_hook_active` 時不叫醒；同一句在同一個對話只叫醒一次（只有數字不同算同一句）；一次最多 3 行。沒當場給的用 `systemMessage` 給使用者看，新的內容另外放進信箱（`notices.py`），下一次呼叫工具時給 Claude | `hookSpecificOutput.additionalContext`（Claude 看得到，工具照跑） |
+| 提醒（exit 0 有文字） | `systemMessage`：使用者每次都看到全部（和 5.1.0 一樣）。新的內容另外放 `hookSpecificOutput.additionalContext`（6.0.0，KI-405）：Claude 當下就看到，接著做，不算擋下。`stop_hook_active` 時不叫醒；同一句在同一個對話只叫醒一次（只有數字不同算同一句）；一次最多 3 行。沒當場給 Claude 的放進信箱（`notices.py`），下一次呼叫工具時給 | `hookSpecificOutput.additionalContext`（Claude 看得到，工具照跑） |
 | 放行 | 不印東西 | 不印東西 |
 | 檢查壞了（工具檔不存在、啟動不了、其他結束碼） | `additionalContext`：`NOT_CHECKED`，寫明哪支、為什麼、這次沒查什麼、怎麼修 | 同左，工具照跑，每次都說；暫停旗標還在時，讀檔以外先擋 |
 
@@ -226,7 +226,7 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 
   被擋下的呼叫只回擋下的理由，不附提醒。它要問的 `rule_hints.py` 壞掉時說 `NOT_CHECKED`，不擋（6.0.0）。KI-018 降級核對的說明也改走這條路；以前印成純文字，Claude 看不到。
 - PostToolUse：`post_tool_hook.py` 把基板 audit_log 印的 HINT 行（例如跨 session 訊息超過上限的 H-178M）轉成 `additionalContext`。沒有 `--audit` 時，它自己問 `rule_hints`。紀錄、外來指令掃描、輪詢提醒任何一部分壞掉，也在同一段說 `NOT_CHECKED`（6.0.0；以前只有 stderr 或完全沒說）。
-- Stop：`hook_json.py` 把提醒放進 `additionalContext`（6.0.0；Claude Code 2.1.163 起支援，https://code.claude.com/docs/en/hooks ），Claude 當下就收到；`systemMessage` 只給使用者看，不算送達。不能當場給的放信箱（`notices.py`，KI-359），由下一次呼叫工具前的 hook 交給 Claude。信箱寫不進去時當場全部給；連當場給都不行（`stop_hook_active`）就在畫面寫 `NOT_KEPT`。由 `test_ki_405_stop_reminder_now`、`test_ki_359_stop_reminder_reaches_claude` 驗。
+- Stop：`hook_json.py` 把提醒放進 `additionalContext`（6.0.0；Claude Code 2.1.163 起支援，https://code.claude.com/docs/en/hooks ），Claude 當下就收到；`systemMessage` 照舊把全部給使用者看，但那不算送達 Claude。不能當場給的放信箱（`notices.py`，KI-359），由下一次呼叫工具前的 hook 交給 Claude。信箱寫不進去時當場全部給；連當場給都不行（`stop_hook_active`）就在畫面寫 `NOT_KEPT`。由 `test_ki_405_stop_reminder_now`、`test_ki_359_stop_reminder_reaches_claude` 驗。
 - 檢查壞掉：三支 hook 都用 `NOT_CHECKED` 告訴 Claude（`test_ki_405_broken_check_is_said`）。用量檢查（`usage_line.py`）壞掉時，`runtime.usage.heavy_patterns` 登記的重工作先停，讀檔、存檔、`git add`／`commit` 和其他工作照常。例外：整個專案搬走或 Python 換了位置時，設定裡的指令連 `hook_json.py` 都找不到，Claude Code 會擋下每一次工具呼叫；要重跑 `hooks.py apply`。
 - 裝了 `--danger-guard` 時，基板的 `hook_guard.py` 也會問 `rule_hints`。5.0.0 C4S（KI-262）起它用 `--hook-format pretool-json`，提醒和 `spec_gate_hook.py` 一樣放進 `additionalContext`；`spec_gate_hook.py` 也改用和 hook_guard 同一個「已提醒」紀錄資料夾（設定檔 `stop_gate.state_dir`，預設 `.dw_state`，相對設定檔所在資料夾），而且印出去之後才記「已提醒」。所以兩支誰先跑，同一個提醒都只到 Claude 一次。（C4V 時這裡是已知限制：hook_guard 印純文字 Claude 看不到，卻先把紀錄用掉。）
 
