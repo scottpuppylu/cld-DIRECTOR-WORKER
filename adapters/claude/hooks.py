@@ -188,21 +188,22 @@ def place_guard_check(tools, adapter, common):
     return lines
 
 
-def guard_row_text(director, tools, repo, beginner):
-    """The GUARDS.md row of the cld hooks check (5.0.0 C4S, KI-263). No | inside a cell."""
+def guard_row_text(director, tools, repo, beginner, only_this=False):
+    """The GUARDS.md row of the cld hooks check (5.0.0 C4S, KI-263), with the options this install was made with (5.2.0:
+    --only-this too; without it the row checked worktrees nobody installed anything in). No | inside a cell."""
     adapter = pathlib.Path(director) / "adapters" / "claude"
     words = (f'"{PY}" -I -X utf8 "{(adapter / "hooks.py").as_posix()}" check --guard-row --repo '
-             f'"{pathlib.Path(repo).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}"{" --beginner" if beginner else ""}')
+             f'"{pathlib.Path(repo).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}"{" --beginner" if beginner else ""}{" --only-this" if only_this else ""}')
     rebuild = (f"python -I -X utf8 <rules>/adapters/claude/hooks.py apply --repo {pathlib.Path(repo).as_posix()} "
-               f"--tools {pathlib.Path(tools).as_posix()}{' --beginner' if beginner else ''} [-- <setup options>]")
+               f"--tools {pathlib.Path(tools).as_posix()}{' --beginner' if beginner else ''}{' --only-this' if only_this else ''} [-- <setup options>]")
     return (f"| {GUARDS_ROW} | Claude Code adapter（hooks.py apply 寫這一列） | spec gate、對話核准、post 合併或 danger guard "
             f"在某個 worktree 沒生效：寫產品碼、危險指令不再被擋，動作紀錄少一行或多一行 | `run: {words}` | `{rebuild}` |")
 
 
-def place_guard_row(director, tools, repo, beginner, common):
+def place_guard_row(director, tools, repo, beginner, common, only_this=False):
     """Keep exactly one GUARDS_ROW row in DIRECTOR/GUARDS.md (base guard_check `all` runs its `run:`). Lines to print."""
     path = pathlib.Path(director) / "GUARDS.md"
-    row = guard_row_text(director, tools, repo, beginner)
+    row = guard_row_text(director, tools, repo, beginner, only_this)
     try:
         raw = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -852,7 +853,7 @@ def run(a, passthrough):
         lines += place_guard_check(tools, adapter, common)
         # KI-309: the row stays right when a worktree goes away, so it names the main folder (git lists it first)
         main_tree = next((w for w in setup.worktrees(found.root) if w.is_dir()), found.root)
-        lines += place_guard_row(director, tools, main_tree, a.beginner, common)
+        lines += place_guard_row(director, tools, found.root if a.only_this else main_tree, a.beginner, common, a.only_this)
         if a.beginner or "--danger-guard" in passthrough:
             lines += want_danger_config(setup, common, found.root, passthrough)
         for line in lines:

@@ -3435,6 +3435,52 @@ def test_ki_359_stop_reminder_reaches_claude(tmp):
         check("ki359 mutant killed: without the box the model hears nothing", "沒人聽到" not in prompt())
 
 
+def test_520_small_ones(tmp):
+    """5.2.0: XN-11: hooks.py apply --only-this wrote a GUARDS.md row that checked every worktree, also those nobody had
+    installed anything in, and so said MISSING; the row now holds the option the install was made with. A masked tool
+    answer says that only what is shown was masked (someone wrote [MASKED:...] back into the file). An old settings file
+    with the UserPromptSubmit entry of 5.1.0: check names it, apply takes it out, and until then it says nothing."""
+    home, managed = tmp / "sm-home", tmp / "sm-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    repo, tools = project(tmp, "sm")
+    director = repo / "DIRECTOR"
+    po_page_state(director)
+    git(repo, "worktree", "add", "-q", "-b", "smside", str(tmp / "sm-side"))
+    base = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+    row = lambda: next((x for x in (director / "GUARDS.md").read_text(encoding="utf-8").splitlines() if "hooks.py check" in x), "")
+    code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--only-this", "--", "--runtime-guard"])
+    check("xn11: apply --only-this PASS; the row carries --only-this in the check and the repair", code == 0
+          and row().count("--only-this") == 2, row() + out[-300:] + err[-300:])
+    guard_row_test_opts(director, home, managed)
+    code, out, err = run([tools / "guard_check.py", "all", "--director", director, "--repo", repo])
+    check("xn11: guard_check all: the row is OK though the other worktree has nothing installed",
+          "OK      guard cld hooks" in out, out[-600:])
+    code, out, err = run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
+    check("xn11: without the option the row has none", code == 0 and "--only-this" not in row(), row())
+
+    local = repo / ".claude" / "settings.local.json"
+    data = settings(repo)
+    command = f'"{PY}" -I -X utf8 "{(director / "adapters" / "claude" / "approval_hook.py").as_posix()}" --tools t --brief b --director d'
+    data["hooks"].setdefault("UserPromptSubmit", []).append({"hooks": [{"type": "command", "command": command}]})
+    local.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    done = subprocess.run(shlex.split(command), input=json.dumps({"prompt": "核准規格"}), capture_output=True, text=True,
+                          encoding="utf-8")
+    check("old entry: it does nothing and stops nothing", done.returncode == 0 and not (done.stdout + done.stderr).strip(), done)
+    code, out, _ = run(base + ["check", "--repo", repo, "--tools", tools])
+    check("old entry: check names it", code == 1 and "old chat approval entry" in out, out[-500:])
+    run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
+    check("old entry: apply takes it out", not any("approval_hook.py" in c for c in commands(settings(repo), "UserPromptSubmit")))
+
+    log = tmp / "sm.jsonl"
+    call = {"session_id": "s", "cwd": str(tmp), "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "echo"}}
+    for label, text, want in (("a masked answer", f"token {SECRET}", True), ("a plain answer", "nothing here", False)):
+        _, out, _ = run([HERE / "post_tool_hook.py", "--audit", TOOLS / "audit_log.py", "--log", log],
+                        json.dumps(dict(call, tool_response={"stdout": text, "stderr": ""})))
+        check(f"mask note: {label}", ("只有顯示被遮，檔案沒變" in answer(out).get("additionalContext", "")) == want
+              and SECRET not in out, out)
+
+
 def test_c4v_a8_post_tool_hints(tmp):
     """5.0.0 C4V A8: the base audit_log append prints its rule hints (H-178M, ...) as plain stdout when it has no JSON
     answer (5.0.0 C3W hook #1). Claude Code shows a PostToolUse hook's plain stdout to the user only, so
@@ -4170,7 +4216,7 @@ def all_groups():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
-                     test_ki_359_stop_reminder_reaches_claude, test_c4v_a8_post_tool_hints,
+                     test_ki_359_stop_reminder_reaches_claude, test_520_small_ones, test_c4v_a8_post_tool_hints,
                      test_ki_178_cld_reminders_reach_claude, test_ki_262_cld_pretool_reminder_once, test_ki_263_cld_guard_check_modes,
                      test_ki_273_cld_config_keys,
                      test_ki_161_cld_claude_rules_logged,

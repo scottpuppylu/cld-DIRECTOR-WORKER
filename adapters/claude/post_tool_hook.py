@@ -10,7 +10,7 @@ classic post hooks in one process with one read of the hook input.
 
 What it runs, in this order, on the same input:
   audit   audit_log.py `append --log LOG` (in process): one line in the action log; a Bash output with secrets is
-          masked (updatedToolOutput). Every event.
+          masked (updatedToolOutput), and a line says that only what is shown was masked, not the file (5.2.0). Every event.
   inject  inject_scan.py `hook` (in process): a warning next to a tool result that holds planted instructions. Only
           PostToolUse and only the tools of its classic matcher (Read|WebFetch|WebSearch|Bash|PowerShell|Grep|mcp__.*).
   poll    poll_hint.py (in process, with its --state-dir / --window / --times): the "wait for the completion notice"
@@ -36,6 +36,8 @@ import pathlib
 import re
 import sys
 
+MASKED_NOTE = ("audit_log: [MASKED:...] 只有顯示被遮，檔案沒變；要改那個檔，不要把 [MASKED:...] 寫進去，"  # 5.2.0
+               "那一行真的要看，就用不含密鑰的方式讀（例如只看行號和欄位名）。")
 INJECT_MATCHER = re.compile(r"Read|WebFetch|WebSearch|Bash|PowerShell|Grep|mcp__.*")  # setup_project_settings.INJECT_MATCHER
 
 
@@ -145,6 +147,8 @@ def dispatch(a, raw):
         if "updatedToolOutput" in part:
             merged["updatedToolOutput"] = part["updatedToolOutput"]
     notes = [p["additionalContext"] for p in parts if isinstance(p.get("additionalContext"), str) and p["additionalContext"]]
+    if "updatedToolOutput" in merged and "[MASKED:" in json.dumps(merged["updatedToolOutput"], ensure_ascii=False):
+        notes.insert(0, MASKED_NOTE)
     if notes:
         merged["additionalContext"] = "\n\n".join(notes)
     return code, merged
