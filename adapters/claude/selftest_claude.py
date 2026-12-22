@@ -839,8 +839,13 @@ def test_hooks(tmp):
 
     code, out, err = run([tools / "setup_project_settings.py", "--repo", repo, "--apply", "--runtime-guard", "--inject-scan"])
     post = commands(settings(repo), "PostToolUse")
-    check("hooks: a later setup_project_settings --apply puts classic entries back", code == 0
-          and any("audit_log.py" in c and "post_tool_hook.py" not in c for c in post), post)
+    check("hooks: a later setup_project_settings --apply adds no second entry beside the dispatcher (5.2.0, KI-358)",
+          code == 0 and len(post) == 1 and "post_tool_hook.py" in post[0], post)
+    data = settings(repo)  # what the setup of 5.1.0 and older did: its own entries beside the dispatcher
+    for tool, more in (("audit_log.py", ["append", "--log", tmp / "old.jsonl"]), ("inject_scan.py", ["hook"])):
+        words = " ".join(f'"{pathlib.Path(w).as_posix()}"' for w in (PY, tools / tool, *more))
+        data["hooks"]["PostToolUse"].append({"hooks": [{"type": "command", "command": words}]})
+    (repo / ".claude" / "settings.local.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools, "--only-this"])
     check("hooks: check FAILs on the classic entries beside the dispatcher", code == 1 and "G3 PostToolUse" in out, out)
     code, out, _ = run(hooks + ["apply", "--repo", repo, "--tools", tools])
@@ -1424,7 +1429,7 @@ def test_cld_wiring(tmp):
 
     # mutations: each blocking rule broken on purpose must be caught
     mutations = (
-        ("danger rule", "hook_guard.py", [("    hit = danger_hit(rules, lines, written, cwd, home)\n", "    hit = None\n")],
+        ("danger rule", "hook_guard.py", [("    hit = danger_hit(rules, lines, written, cwd, home, call)\n", "    hit = None\n")],
          ["--danger-guard"], "danger_block=0"),
         ("DW6 director write", "hook_guard.py", [('    if seen["director"]:\n', "    if False:\n")],
          ["--director-no-edit"], "director_write=0"),

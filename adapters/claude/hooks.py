@@ -87,7 +87,7 @@ spec gate a missing brief. --live also runs every INSTALLED PreToolUse / UserPro
 the way Claude Code does: as one string through the shell Claude Code uses for hooks (sh on POSIX, Git Bash on
 Windows), from the worktree, with CLAUDE_PROJECT_DIR set and Claude Code's own JSON on stdin; nothing is swapped. It
 sends a Write to .claude/settings.local.json (blocked even after the brief passes), a Read (runs) and a plain prompt
-(the approval hook answers nothing); with the danger guard there, `git reset --hard` (blocked). A
+(no hook may fail on it or block it); with the danger guard there, `git reset --hard` (blocked). A
 command that works by words but not through the shell (quoting, a %VAR%, a backslash path bash eats) is LIVE_FAIL.
 No shell to run it with is a WARN. It is not a Claude Code session (no login, no model call, no `claude -p`): that
 a running Claude Code calls these hooks is shown by the version / disableAllHooks checks above and by a real session.
