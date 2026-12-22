@@ -16,3 +16,7 @@ be013c6c674cd01058036f3d4c88da7afd558274:tools/selftest.py:curl-auth-user:5847
 d82be8d4338704670acd2734b48486e5bcae616e:tools/selftest.py:generic-api-key:42787
 # generic-api-key: selftest masking fixture F520_SECRET (synthetic value), commit d82be8d
 d82be8d4338704670acd2734b48486e5bcae616e:tools/selftest.py:generic-api-key:42788
+# generic-api-key: selftest masking fixture F520_SECRET (synthetic value), commit e77952c (cld), two values on the line
+e77952c53e617c921e3184ef1a629989ec37ffb8:tools/selftest.py:generic-api-key:42797
+# generic-api-key: selftest masking fixture F520_SECRET (synthetic value), commit e77952c (cld)
+e77952c53e617c921e3184ef1a629989ec37ffb8:tools/selftest.py:generic-api-key:42798

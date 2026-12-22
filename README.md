@@ -86,7 +86,7 @@
 
 ## 沿用上游（和基板逐位元組相同）
 
-覆寫 4 檔（理由見 `adapters/claude/BASE_SYNC.json`）：`README.md`、`CHANGELOG.md`、`VERSION`、`tools/setup_project_settings.py`；cld 的回歸測試登記在 `adapters/claude/REGRESSIONS.json`；其餘逐位元組沿用（`tools/base_sync_check.py` 核對）。
+覆寫 5 檔（理由見 `adapters/claude/BASE_SYNC.json`）：`README.md`、`CHANGELOG.md`、`VERSION`、`.gitleaksignore`、`tools/setup_project_settings.py`；cld 的回歸測試登記在 `adapters/claude/REGRESSIONS.json`；其餘逐位元組沿用（`tools/base_sync_check.py` 核對）。
 
 ## 拿掉（NOT_PORTED）
 

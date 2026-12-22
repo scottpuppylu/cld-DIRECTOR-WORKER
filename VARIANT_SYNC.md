@@ -30,6 +30,7 @@ MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超�
 | `README.md` | Claude Code 變體說明頁（`6.0.0+cld.7`、系列表、新增／沿用／拿掉／跨變體借用／安裝，配合 24 KB 必讀鏈上限） |
 | `CHANGELOG.md` | 變體自己的版本歷史（基板原檔完整保存於 `CHANGELOG-upstream.md`） |
 | `VERSION` | 變體版號 `6.0.0+cld.7`（接續 `3.0.0-cld.1` 不歸 1；基板版號在 `BASE_VERSION`） |
+| `.gitleaksignore` | 多兩行：cld 提交 e77952c 裡測試用的假密碼（基板同一份測試資料，提交編號不同） |
 | `tools/setup_project_settings.py` | 把基板的 `--hook` 模式接到 Claude Code 事件的 cld 旗標（`--stop-gate`、`--danger-guard`、`--usage-line`、`--round-guard`、`--pause-hook`、`--rules-load-log`、`--director-no-edit`、`--user-snippet`）；基板原有旗標照舊 |
 
 ## 從別的變體借的做法
