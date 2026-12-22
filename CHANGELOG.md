@@ -2,6 +2,50 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
+## 5.2.0+cld.7 — 2026-12-22
+
+跟上基板 DIRECTOR-WORK 5.2.0（標籤 `v5.2.0`，commit `4df507c`）。MINOR：修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.2.0 段；這裡只寫 cld 自己的部分。
+
+起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| 基板 5.2.0 的檔案（KI-340～378） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
+| `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
+| `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
+
+### 行為改變
+
+- KI-372：使用者用自己的話核准規格，不用打固定的句子，也沒有字數限制。`approval_hook.py` 原本用四條正規式認「核准規格」「關閉規格閘門」，全部拿掉。意思由總監讀；程式只核對那句話是使用者本人說的、在卡片最後一次修改之後、之後他又說了什麼。使用者還說了別的時，閘門把那幾則整則列出來（`READ_FIRST`），總監讀完再放行。
+- KI-352：主對話可以跑 `spec_gate.py approve --from-chat`。沒有加 `--from-chat`、自己帶讀法、或對話紀錄指到別處的，照舊擋；子代理和工作者也不能替使用者記。閘門關著時，使用者同意過的規格照樣記下來。
+- KI-286 改法：關掉或打開閘門改由總監記下使用者那則訊息（`approval_hook.py switch off|on --message 編號`），可以只對這個對話有效（`--only-session`）。舊的紀錄照樣有效。
+- KI-353：Claude 可以寫自己的筆記資料夾（`~/.claude/projects/<專案>/memory/`），不再被當成對話紀錄擋下。
+- KI-354：同一個資料夾裡使用者另外開的對話不用等規格，閘門只告訴它一次。分不出來時和以前一樣，每個對話都要等。
+- KI-359：停下時的提醒以前只有使用者看得到（`systemMessage`），Claude 收不到。現在同一段也放進信箱，Claude 下一次呼叫工具時收到，收到才記成已送達。
+- `post_tool_hook.py` 遮住密鑰時加一句「只有顯示被遮，檔案沒變」。
+- `hooks.py apply --only-this` 寫進 `GUARDS.md` 的那一列也帶 `--only-this`，之後檢查不會跑去看別的工作樹。
+- `hooks.py apply` 拿掉 UserPromptSubmit 裡的 `approval_hook.py`；`hooks.py check` 看到它還在會提醒。
+- 基板帶進來的：使用者的要求自動追到成品（KI-347）、檢查寫明查了什麼和沒查什麼（KI-348）、派工前先查做過沒有（KI-340、KI-341）。
+
+### 規則檔改動
+
+- `adapters/claude/README.md`：R6 一節改寫（怎麼核准、怎麼關、哪些對話要等），並補上提醒怎麼送到 Claude。
+- 基板的規則檔改動見 `CHANGELOG-upstream.md` 5.2.0 段。
+
+### 從 5.1.0 升級
+
+- 先照 `CHANGELOG-upstream.md` 5.2.0 段的「遷移」做。
+- 重跑一次 `adapters/claude/hooks.py apply` 和專案原本的 `setup_project_settings.py` 指令。還沒重跑前，舊設定裡的核准 hook 不會出錯，只是什麼都不做。
+- 總監看一次專案的程式，把開關寫在哪些檔填進 `requests.switch_patterns`；真的沒有開關就填 `[]`。
+- 已經核准的規格和關閉閘門的紀錄不用重做。`DIRECTOR/tools/local_checks/` 裡的 5.1.0 臨時檢查可以留著，不會重複提醒。
+
+### 延後
+
+- 基板延後的項目見 `CHANGELOG-upstream.md`；cld 自己沒有新的延後。
+
+對齊初衷：使用者用自己的話就好，不用多做事；不誤擋；沒有查的不能說查過。
+
 ## 5.1.0+cld.6 — 2026-12-19
 
 跟上基板 DIRECTOR-WORK 5.1.0（標籤 `v5.1.0`，commit `b60e9b9`）。MINOR：修實際專案用 5.0.1 時遇到的問題，沒有新的必填欄位。基板的改動見 `CHANGELOG-upstream.md` 的 5.1.0 段；這裡只寫 cld 自己的部分。

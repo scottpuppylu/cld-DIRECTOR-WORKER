@@ -38,7 +38,7 @@
 讀 `DIRECTOR/INDEX.md`，照它接手，不要重問已確認的需求。
 ```
 
-只靠 `DIRECTOR/` 的紀錄接手，不搬對話紀錄（`templates/DIRECTOR_HANDOFF.md`）。
+只靠 `DIRECTOR/` 的紀錄，不搬對話（`templates/DIRECTOR_HANDOFF.md`）。
 
 ## 檔案地圖
 
@@ -68,18 +68,14 @@
 | `templates/`（清單見 `docs/14_user_guide.md`）、`director_work.example.json` | 建置與派工時 |
 | `tools/` | 見 `tools/README.md` |
 
-## 防漏查（5.1.0 必做）
-
-裝好 `DIRECTOR/tools/` 後，總監照 [`interim_5.1.0/README.md`](interim_5.1.0/README.md) 做一次；已裝的也補做。防止「做好了，使用者卻拿不到」。
-
 ## 所屬系列
 
-本變體＝基板 `5.1.0`（`b60e9b9`）＋`adapters/claude/`。
+本變體＝基板 `5.2.0`（`4df507c`）＋`adapters/claude/`。
 
 | repo | 給哪個平台用 | 目前版號 |
 |---|---|---|
-| 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限：做新變體，或只讀規則和工具 | `5.1.0` |
-| cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `5.1.0+cld.6` |
+| 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限：做新變體，或只讀規則和工具 | `5.2.0` |
+| cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `5.2.0+cld.7` |
 | dsh https://github.com/scottpuppylu/dsh-DIRECTOR-WORKER | DeepSeek | `5.1.0+ds.12` |
 | cdx https://github.com/scottpuppylu/cdx-DIRECTOR-WORKER | OpenAI Codex | `5.1.0+cdx.19` |
 | agy https://github.com/scottpuppylu/agy-DIRECTOR-WORKER | Google Antigravity | `5.1.0+agy.12` |

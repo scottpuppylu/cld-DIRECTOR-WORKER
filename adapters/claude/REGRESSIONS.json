@@ -6,7 +6,7 @@
       "name": "test_ki_018_approval_without_origin_kind",
       "ki": "KI-018",
       "added": "5.0.0",
-      "expect": "ZERO_MANUAL_INVENTORY C1 rule: no origin on any user line of the transcript -> the UserPromptSubmit pending record plus a plain user line of the same session, within 180 s, same words, unused uuid approves (DEGRADED); a transcript that has origin keeps the strict rule",
+      "expect": "no origin on any user line of the transcript -> a plain user line (not meta, sidechain, compact summary or tool result) holding the words the card quotes approves, said as DEGRADED reason=no_origin_kind; a transcript that has origin keeps the strict rule (5.2.0: no UserPromptSubmit record, no 180 s)",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -299,7 +299,7 @@
       "name": "test_ki_286_chat_line_switches_the_gate",
       "ki": "KI-286",
       "added": "5.1.0",
-      "expect": "the user's line 關閉規格閘門 / 開啟規格閘門 switches the spec gate; kept through apply and new worktrees; an agent's line does not count",
+      "expect": "the user says in his own words that he does not want the gate and the Director records that message (approval_hook.py switch): only a message a person sent, later ones read first; kept through apply and new worktrees; --only-session covers one conversation; a 5.1.0 switch file stays valid",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -323,7 +323,7 @@
       "name": "test_ki_310_the_users_own_yes_approves",
       "ki": "KI-310",
       "added": "5.1.0",
-      "expect": "the user's own yes quoted on the card approves when it is found in a line the user typed after the card; a no, a question, an old line, an agent's line or a short word inside another sentence does not",
+      "expect": "the words quoted on the card approve it when they are the user's whole last message after the card was written; an old line, an agent's or another session's line does not; a message that says more is shown first (READ_FIRST), a yes, a no and a question alike",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -332,6 +332,54 @@
       "ki": "KI-311",
       "added": "5.1.0",
       "expect": "before the brief passes, filter blocks that only read run; a block with a command, a method call or an assignment is blocked",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_chat_approval",
+      "ki": "KI-372",
+      "added": "5.2.0",
+      "expect": "no wording regex decides an approval: the gate looks up who said the quoted words, when, and what was said after; approve --from-chat [--read N] is let through for the main conversation and its record is checked again; a forged record, a tool result, Claude's own text and a peer message are refused",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_310_the_users_own_yes_approves",
+      "ki": "KI-352",
+      "added": "5.2.0",
+      "expect": "approve --from-chat works from the main conversation before the brief passes; without --from-chat, with --reader, with a transcript outside projects/ or from a subagent or worker it is blocked; with the gate off a yes that is there is still recorded",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_354_whose_conversation",
+      "ki": "KI-353",
+      "added": "5.2.0",
+      "expect": "Claude's notes in projects/<p>/memory/ can be written and deleted; a transcript beside them cannot",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_354_whose_conversation",
+      "ki": "KI-354",
+      "added": "5.2.0",
+      "expect": "another conversation in the same folder waits for nothing and is told once; the Director's, a worker's, and every one where nobody is known wait as before; what is always blocked stays blocked for all",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_ki_359_stop_reminder_reaches_claude",
+      "ki": "KI-359",
+      "added": "5.2.0",
+      "expect": "a Stop reminder (systemMessage, shown to the user only) also waits in the notices box and the next hook the model hears hands it out once; only then it counts as given",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_520_small_ones",
+      "ki": "KI-371",
+      "added": "5.2.0",
+      "expect": "an old UserPromptSubmit approval entry is named by check, taken out by apply and silent until then; apply --only-this writes a GUARDS.md row that checks only this worktree; a masked answer says the file is unchanged",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     }

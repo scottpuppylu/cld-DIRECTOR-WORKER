@@ -20,7 +20,7 @@
       "id": "CLD_SPEC_APPROVE",
       "layer": "cld",
       "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
-      "sentence": "Claude 自己不能核准初衷卡（spec_gate.py approve、gate_check --snapshot、approval_hook.py 從 shell 跑都擋）；只有使用者在對話打「核准規格」才算",
+      "sentence": "核准初衷卡要對得到使用者說過的話（spec_gate.py approve 沒加 --from-chat、自己帶讀法，或 gate_check --snapshot 都擋），而且只由主對話記；使用者用自己的話就行，不用打固定的句子",
       "form": "block",
       "enforced_by": [
         "adapters/claude/spec_gate_hook.py:shell_reasons",
@@ -28,7 +28,7 @@
         "test_c4v_cld1_encoded_from_base"
       ],
       "added": "4.0.0",
-      "changed": "5.0.0"
+      "changed": "5.2.0"
     },
     {
       "id": "CLD_SELF_WRITE",
@@ -76,7 +76,7 @@
       "sentence": "閘門核對過的對話核准也記進 .dw_state/approvals.json（使用者原話、核准的是哪一版初衷卡）",
       "form": "test",
       "enforced_by": [
-        "adapters/claude/approval_hook.py:keep_in_approvals",
+        "tools/spec_gate.py:keep_approval",
         "test_c4v_cld3_chat_approval_kept"
       ],
       "added": "5.0.0"
