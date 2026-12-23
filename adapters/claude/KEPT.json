@@ -190,12 +190,6 @@
   },
   {
    "kind": "check",
-   "name": "variant: hooks lists the three cld hooks with path, event and repair",
-   "now": "variant: hooks lists the two cld hooks with path, event and repair (6.0.0: none at UserPromptSubmit)",
-   "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
-  },
-  {
-   "kind": "check",
    "name": "variant: the installed spec_gate says 「核准規格」 in the chat and names approval_hook as a brief-history writer",
    "now": "variant: the installed spec_gate says how a yes in the chat is recorded and names approval_hook as a writer",
    "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
@@ -414,12 +408,6 @@
    "kind": "report",
    "name": "adapters/claude/approval_hook.py ALREADY_VERIFIED",
    "changed": "重複核准由 spec_gate.py 處理",
-   "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
-  },
-  {
-   "kind": "report",
-   "name": "adapters/claude/approval_hook.py CLD_SPEC_APPROVAL",
-   "changed": "紀錄改由基板 spec_gate.py 寫",
    "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
   },
   {
