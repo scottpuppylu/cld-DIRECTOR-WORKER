@@ -20,7 +20,7 @@ Why both keys: a plain CLI run honours "autoCompactWindow"; in the desktop app o
 CLAUDE_CODE_AUTO_COMPACT_WINDOW was confirmed to work. Both are written.
 Plugins: "enabledPlugins": {"name@marketplace": false} turns off a USER-installed plugin for this project only.
 Plugins that come from the desktop app / claude.ai: whether this setting turns them off is not tested.
---hooks also adds a PreToolUse hook that runs hook_guard.py (next to this file) before every Bash / PowerShell call
+--hooks also adds a PreToolUse hook that runs hook_guard.py (next to this file, started by safe_hook_guard.py, 6.0.0) before every Bash / PowerShell call
 and (5.1.0, KI-312) every call of an MCP tool whose name says terminal, process, shell, command or exec; an entry with
 the old matcher is replaced in place.
 --guard-mode remind|ask|block (config guard_mode) is what a call the hook flags gets. remind, the default, lets it
@@ -47,7 +47,7 @@ taken out of both lists (a permission rule would stop the call the hook only rem
 rule (G50) the profile denies keeps its permissions.deny in every mode, as hook_guard denies it in every mode. Missing or stray ones show
 MISSING (permissions.deny / permissions.ask). Without --guard-profile an installed entry keeps its
 --profile, like --protect. The hook test then also asks for an empty stdout on the allowed call and runs one MCP
-call every profile denies (G30), which shows the rules file loaded.
+call every profile denies (G54), which shows the rules file loaded.
 --session-map FILE (config session_map; implies --guard-profile worker as the fallback) is for one settings file that
 several sessions share, because a session reads settings only from the folder it was started in: the hook gets
 --sessions FILE and picks each call's profile (director / worker / cleaner) by session_id; FILE is checked with
@@ -85,7 +85,8 @@ MISSING (env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB). doctor.py then reports what is r
 entry --loop-guard [--loop-config FILE (config loop_config)] and matcher * : before a call that repeats a loop
 pattern of the action log (loop_guard.py) the agent gets a reminder. Without --loop-guard an installed one is kept.
 The hook test also runs the allowed call with --loop-guard against an empty temp log (loop=0).
---resume-inject FILE (config resume_inject; a relative FILE is taken in each worktree) adds a SessionStart hook,
+--resume-inject FILE (config resume_inject; a relative FILE is taken in each worktree) adds, for a new conversation (startup|clear), the
+handover check handoff.py takeover --hook (6.0.0 B14; a project with a DIRECTOR folder) and a SessionStart hook,
 matcher resume|compact, that runs resume_inject.py --file FILE [--max-bytes N (--resume-max-bytes, 256..10000,
 default 2048)]: after a resume or a compaction the four header lines and the open items of FILE go into context.
 --inject-scan (5.0.0 KI-168: on by default; --no-inject-scan or config inject_scan: false leaves it out) adds a PostToolUse hook (matcher Read|WebFetch|WebSearch|Bash|PowerShell|
@@ -103,6 +104,12 @@ sample input and must exit 0. --lang-hook-user (5.0.0 KI-035) merges the two ent
 (~/.claude/settings.json) with --apply: the hooks already there are kept, an older lang_check entry is replaced, a copy
 of the old file is kept beside it (settings.json.bak-dw-<time>); without --apply it prints what it would merge and
 the one line to run (C1A ruling 9: the agent prints it, the user runs --apply).
+6.0.0 (KI-360): without --window or a `window` in the config a worktree keeps the threshold it has; only a project without
+any gets 400000. A 250000 an older DW wrote is changed when the user said yes (migrate_check.py --answer window=change).
+6.0.0 (KI-426): a poll_hint.py entry with the matcher of an older DW gets the new one; a hook of the project in the same
+entry stays, with the matcher it had.
+6.0.0 (KI-405): --stop-gate (config stop_gate_hook: true) adds the Stop hook running stop_gate.py; --stop-gate-only adds
+that one hook to --repo's settings and changes nothing else, for a project that wants no other guard.
 --no-guard-review (5.0.0 KI-033) takes an installed --review off (config guard_review: false); without either flag
 an installed one is kept. --apply also sets core.longpaths=true in each repository's own git config when it is not
 set yet (5.0.0 KI-034: paths over 260 characters on Windows), one LONGPATHS line; the global git config is not touched.
@@ -163,6 +170,7 @@ a hook that cannot start, times out or exits other than 0 / 2 blocks the call in
 InstructionsLoaded and SessionStart entries get none (it has no effect there; https://code.claude.com/docs/en/hooks).
 """
 import argparse
+import ast
 import datetime
 import hashlib
 import importlib.util
@@ -178,24 +186,27 @@ import tempfile
 
 REL = pathlib.Path(".claude") / "settings.local.json"
 CONFIG_VERSION = 1  # director_work.json without schema_version counts as 1
+DEFAULT_WINDOW = 400000  # 6.0.0 (KI-360): 250000 before; an old project keeps the number it has until the user says yes
 ENV_KEY = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 SCRUB_KEY = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
 GUARD = pathlib.Path(__file__).resolve().parent / "hook_guard.py"
+SAFE = GUARD.parent / "safe_hook_guard.py"  # 6.0.0 (KI-419): starts hook_guard.py and stands in for it when it is broken
 RULES = GUARD.parent / "guard_rules.json"
 AUDIT = GUARD.parent / "audit_log.py"
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 RESUME = GUARD.parent / "resume_inject.py"
 INJECT = GUARD.parent / "inject_scan.py"
 LANG = GUARD.parent / "lang_check.py"
+STOP = pathlib.Path(__file__).resolve().parent / "stop_gate.py"
 LANG_EVENTS = (("Stop", "stop"), ("UserPromptSubmit", "prompt"))
 INJECT_MATCHER = "Read|WebFetch|WebSearch|Bash|PowerShell|Grep|mcp__.*"
 # 5.1.0 (KI-312): a command the hook stops in Bash ran in an MCP terminal. Not mcp__.*: that starts the hook for every call
 SHELL_MATCHER = ("Bash|PowerShell|mcp__.*([Tt]erminal|TERMINAL|[Pp]rocess|PROCESS|[Ss]hell|SHELL|[Cc]ommand|COMMAND|[Ee]xec|EXEC).*")
 HOOK = {"matcher": SHELL_MATCHER, "hooks": [{"type": "command", "command":
-        f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{GUARD.as_posix()}"'}]}
+        f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{SAFE.as_posix()}"'}]}
 PROFILES = ("worker", "director", "cleaner")
 MODES = ("remind", "ask", "block")
-STRICTNESS = {"none": 0, "ask": 1, "deny": 2}
+STRICTNESS = {"none": 0, "look": 1, "ask": 2, "deny": 3}  # look: 6.0.0 (KI-410), a question once
 
 
 def hook_entry(protect, profile=None, pause=None, audit=None, review=False, sessions=None, mode="remind", loop=False,
@@ -241,13 +252,33 @@ def runs_more(hook, script):
     """6.0.0 (KI-358): a hook command that runs script inside another program (one entry for the action log, the scan and
     the poll hint): it names a second .py file. Such an entry is in place for each of them and is never taken out."""
     command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
-    # cld: script may be a mark (a file name and its options), and hook_json.py only changes the form of an answer
-    own = {HOOK_JSON.name, *re.findall(r"[\w.-]+\.py(?![\w.])", script)}
+    # cld: script may be a mark (a file name and its options); hook_json.py only changes the form of an answer, safe_hook_guard.py only starts the guard
+    own = {HOOK_JSON.name, SAFE.name, *re.findall(r"[\w.-]+\.py(?![\w.])", script)}
     return script in command and bool(set(re.findall(r"[\w.-]+\.py(?![\w.])", command)) - own)
 
 
 def together(data, event, script):
-    return any(runs_more(h, script) for e in script_entries(data, event, script) for h in e["hooks"])
+    return any(runs_more(h, script) for e in script_entries(data, event, script) for h in e["hooks"]) or wrapped(data, event, script)
+
+
+def wrapped(data, event, script):
+    """6.0.0 (KI-371): is the hook the project's own program, and does that program run SCRIPT? Read from its code: a string that names the
+    script, not a comment or its description. A tool of this pack is no wrapper, though its text may name another."""
+    entries = (data.get("hooks") if isinstance(data.get("hooks"), dict) else {}).get(event) or []
+    for hook in [h for e in entries if isinstance(e, dict) for h in e.get("hooks") or [] if isinstance(h, dict)]:
+        for name in re.findall(r"[^\"']+?\.py(?=[\"'\s]|$)", str(hook.get("command", ""))):
+            path = pathlib.Path(name.strip().split(" ")[-1] if not pathlib.Path(name.strip()).is_file() else name.strip())
+            if (GUARD.parent / path.name).is_file() or path.name == HOOK_JSON.name:  # cld: hook_json.py runs what its command names, no more
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError, SyntaxError):
+                continue
+            said = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+            if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in said
+                   and re.search(rf"(?<![\w-]){re.escape(script.removesuffix('.py'))}(?![\w-])", n.value) for n in ast.walk(tree)):
+                return True
+    return False
 
 
 def hook_scripts(data):
@@ -256,6 +287,45 @@ def hook_scripts(data):
     return {(event, name) for event, entries in hooks.items() if event != "PreToolUse" for e in entries or [] if isinstance(e, dict)
             for h in e.get("hooks") or [] if isinstance(h, dict)
             for name in re.findall(r"[\w.-]+\.py(?![\w.])", str(h.get("command", "")))}
+
+
+POLL_MATCHER = "Bash|PowerShell|Read|TaskOutput"  # 6.0.0 (KI-426): what poll_hint.py looks at
+POLL_BEFORE = ("Bash|PowerShell", "PowerShell|Bash")  # what tools/README.md gave before 6.0.0
+
+
+def poll_wider(data):
+    """6.0.0 (KI-426): the PostToolUse list with the poll_hint.py entry of an older version on the new matcher, or None when
+    there is nothing to change. Only the matcher DW gave is replaced: another one is the project's choice. A hook of the
+    project that shares the entry stays in an entry of its own with the matcher it had; nothing is taken out."""
+    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+    entries, out = hooks.get("PostToolUse"), []
+    for entry in entries if isinstance(entries, list) else []:
+        ours = [h for h in entry.get("hooks") or [] if isinstance(h, dict) and "poll_hint.py" in str(h.get("command", ""))
+                and not runs_more(h, "poll_hint.py")] if isinstance(entry, dict) and entry.get("matcher") in POLL_BEFORE else []
+        rest = [h for h in entry["hooks"] if h not in ours] if ours else []
+        out += ([dict(entry, hooks=rest)] if rest else []) + ([dict(entry, matcher=POLL_MATCHER, hooks=ours)] if ours else [entry])
+    return out if out != (entries or []) else None
+
+
+def installed_window(data):
+    """The threshold a settings file has, as a number, or None."""
+    env = data.get("env") if isinstance(data.get("env"), dict) else {}
+    for value in (data.get("autoCompactWindow"), env.get(ENV_KEY)):
+        if str(value).isdigit() and 100000 <= int(value) <= 1000000:
+            return int(value)
+    return None
+
+
+def project_window(trees):
+    """The threshold the worktrees of this project already have (the first one that has any), or None."""
+    for tree in trees:
+        try:
+            data = json.loads((tree / REL).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and installed_window(data):
+            return installed_window(data)
+    return None
 
 
 def audit_entries(data, event):
@@ -292,6 +362,12 @@ def resume_entry(state, cap):
             + (f" --max-bytes {cap}" if cap else "")}]}
 
 
+def takeover_entry(director):
+    """6.0.0 (B14, KI-394): the SessionStart entry of a new conversation (resume_inject.py has the others): what the handover leaves open."""
+    return {"matcher": "startup|clear", "hooks": [{"type": "command", "command":
+            f'"{pathlib.Path(sys.executable).as_posix()}" -I -X utf8 "{GUARD.with_name("handoff.py").as_posix()}" takeover --hook --director "{pathlib.Path(director).as_posix()}"'}]}
+
+
 def scan_entry(audit=None):
     """2.4.0 (L3): the PostToolUse entry that warns (never blocks) about instructions planted in what a tool read;
     5.0.0 (KI-168): with an audit log each finding is also a line in it (--audit)."""
@@ -308,7 +384,6 @@ def lang_entry(kind, config):
             f' --config "{pathlib.Path(config).resolve().as_posix()}"'}]}
 
 
-STOP_GATE = GUARD.parent / "stop_gate.py"
 ROUND = GUARD.parent / "round_check.py"
 HOOK_JSON = GUARD.parent.parent / "adapters" / "claude" / "hook_json.py"  # cld.3: base exit codes -> Claude Code JSON
 USAGE = GUARD.parent / "usage_line.py"
@@ -353,13 +428,13 @@ def cld_wants(opts, director):
     cfg = f' --config "{opts["config"].as_posix()}"' if opts.get("config") else ""
     want = {}
     if opts.get("stop_gate"):
-        want["stop_gate"] = cld_entry(STOP_GATE, "--hook stop" + cfg, event="Stop")
+        want["stop_gate"] = cld_entry(STOP, "--hook stop" + cfg, event="Stop")
     if opts.get("round_guard") is not None:
         across = "".join(f' "{p}"' for p in opts["round_guard"])
         want["round_guard"] = cld_entry(ROUND, "--hook stop" + cfg + (" --across" + across if across else ""),
                                         event="Stop")
     if opts.get("danger_guard") or (director and opts.get("director_no_edit")):
-        want["danger_guard"] = cld_entry(GUARD, B7_HOOK + PRETOOL_JSON + cfg, "*")
+        want["danger_guard"] = cld_entry(SAFE, B7_HOOK + PRETOOL_JSON + cfg, "*")
     if opts.get("usage_line"):
         want["usage_line"] = cld_entry(USAGE, "--hook pre-tool" + cfg, "*", event="PreToolUse")
     if opts.get("pause_hook") and not director:
@@ -733,6 +808,49 @@ def cld_works(want, status, director):
     return ok, " ".join(results), " ".join(wanted)
 
 
+def stop_entry(config=None):
+    """6.0.0 (KI-405): the Stop entry running stop_gate.py; cld: through hook_json.py, whose answer reaches the model."""
+    more = f' --config "{pathlib.Path(config).resolve().as_posix()}"' if config else ""
+    return cld_entry(STOP, "--hook stop" + more, event="Stop")
+
+
+def stop_wired(data):
+    """Does this settings file run stop_gate.py when a turn ends (itself, or in a program of the project)?"""
+    return bool(script_entries(data, "Stop", "stop_gate.py")) or wrapped(data, "Stop", "stop_gate.py")
+
+
+def add_stop_gate(repo, cfg_path, apply, backup):
+    """--stop-gate-only: that one hook into this worktree's settings, nothing else of them is touched. 0, or 1 when it is not there."""
+    path, want = repo / REL, stop_entry(cfg_path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+        if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
+            raise ValueError("top level or hooks is not an object")
+    except (OSError, ValueError) as error:
+        print(f"STOP_GATE: BAD_JSON {path.as_posix()} ({error}) left untouched")
+        return 1
+    if stop_wired(data):
+        print(f"STOP_GATE: OK {path.as_posix()} (already there)")
+        return 0
+    if git(["check-ignore", "-q", REL.as_posix()], repo).returncode != 0:
+        print(f"STOP_GATE: NOT_IGNORED {path.as_posix()} left untouched (bootstrap_repo.py --repo <this worktree> adds it to the exclude file)")
+        return 1
+    works, said = extra_works([("Stop", want, "stop_gate.py")])
+    if not works or not apply:
+        print(f"STOP_GATE: {'REPORT add --apply to write it to' if works else 'HOOK_FAIL not written to'} {path.as_posix()} (hook test: {said})")
+        return 0 if works else 1
+    common = load_tool("_common")
+    if path.exists():
+        backup.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(path, common.free_path(backup / f"{repo.name}-{stamp}.settings.local.json", ".settings.local.json"))
+    data.setdefault("hooks", {}).setdefault("Stop", []).append(shell_settings({"hooks": {"Stop": [want]}})["hooks"]["Stop"][0])
+    path.parent.mkdir(exist_ok=True)
+    common.write_json_atomic(path, data)
+    print(f"STOP_GATE: SET {path.as_posix()} (hook test: {said}; the hooks already there are kept)")
+    return 0
+
+
 def load_audit_log():
     spec = importlib.util.spec_from_file_location("audit_log", AUDIT)
     module = importlib.util.module_from_spec(spec)
@@ -873,7 +991,7 @@ def merge_user_lang_hook(cfg_path, apply, repo="."):
     common = load_tool("_common")
     if raw is not None:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        common.write_bytes_atomic(user_file.with_name(f"settings.json.bak-dw-{stamp}"), raw)
+        common.write_bytes_atomic(common.free_path(user_file.with_name(f"settings.json.bak-dw-{stamp}")), raw)
     user_file.parent.mkdir(parents=True, exist_ok=True)
     # 5.0.0 C2W (KI-205): the quoting the hook shell reads
     common.write_bytes_atomic(user_file, (json.dumps(shell_settings(merged), indent=2, ensure_ascii=False)
@@ -1181,6 +1299,7 @@ def hook_entry_matches(entry, want, exact=True):
             and review_arg(command) == review_arg(wanted) and sessions_arg(command) == sessions_arg(wanted)
             and mode_arg(command) == mode_arg(wanted) and only_arg(command) == only_arg(wanted)
             and loop_arg(command) == loop_arg(wanted) and loop_config_arg(command) == loop_config_arg(wanted)
+            and ("safe_hook_guard.py" in command) == ("safe_hook_guard.py" in wanted)  # 6.0.0 (KI-419): the old command does not survive a broken guard
             and hook.get("onFailure") == want["hooks"][0].get("onFailure") and (not exact or same_command(command, wanted)))
 
 
@@ -1223,17 +1342,19 @@ def hook_works(command, protect):
     argv = [w for w in argv if w not in ("--review", "--loop-guard")]  # a test call never starts a second-model review
     flag = FLAGGED.get(mode_arg(command), 2)
     calls = [("allow", {"tool_name": "Bash", "tool_input": {"command": "git status"}}, 0),
-             ("block", {"tool_name": "Bash", "tool_input": {"command": "git push"}}, flag)]
+             ("block", {"tool_name": "Bash", "tool_input": {"command": "taskkill /F /IM dw-sample.exe"}}, flag)]
     if protect:
         calls.append(("block-write", {"tool_name": "Write", "tool_input": {"file_path": str(pathlib.Path(protect) / "orders" / "hook-test.md")}}, flag))
     if profile_arg(command) and only_arg(command):  # 5.0.0 C2W: --only checks its rules alone; git push is allowed
         ids, rules = only_arg(command).split(","), load_guard().load_rules(hook_option(command, "--rules") or RULES)
         sample = next((c for r in rules["rules"] if r.get("id") in ids for c in r.get("example_block", [])), None)
-        calls[1] = ("allow-other", calls[1][1], 0)
+        calls[1] = ("allow-other", {"tool_name": "Bash", "tool_input": {"command": "git push"}}, 0)
         if sample:
             calls.append(("block-rule", sample, flag))
     elif profile_arg(command):
-        calls.append(("block-rule", {"tool_name": "mcp__hook_test__buy_item", "tool_input": {}}, flag))
+        calls.append(("block-rule", {"tool_name": "mcp__ccd_session_mgmt__delete_session", "tool_input": {}}, 2))  # in every mode (KI-418)
+    if not only_arg(command):  # 6.0.0 (KI-418): no yes on record, so it stops in every mode
+        calls.append(("push", {"tool_name": "Bash", "tool_input": {"command": "git push"}}, 2))
     results, ok = [], True
     for name, call, code in calls:
         try:
@@ -1425,7 +1546,8 @@ def cld_options(a, cfg, cfg_path, repo, director_wt):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", help="any folder inside the target git repo (default: current git repo)")
-    ap.add_argument("--window", type=int, help="auto-compact window in tokens, 100000-1000000 (default 250000)")
+    ap.add_argument("--window", type=int, help="auto-compact window in tokens, 100000-1000000 (default: the number the "
+                    "project has already, else 400000)")
     ap.add_argument("--plugins-off", help="comma list name@marketplace to turn off for this project only")
     ap.add_argument("--config", help="director_work.json (default, 5.1.0: the one the last --apply used, else the one in <repo>/, "
                     "<repo>/DIRECTOR/, <repo>/DIRECTOR/*/ or <repo>/../DIRECTOR/; two of them stop the run)")
@@ -1473,6 +1595,7 @@ def main():
     ap.add_argument("--lang-hook", action="store_true", help="4.0.0: Stop and UserPromptSubmit hooks running "
                     "lang_check.py (a reply in another language: blocked once, then reminded); project settings only; "
                     "needs a director_work.json with a language block (config: lang_hook)")
+    ap.add_argument("--stop-gate-only", action="store_true", help="6.0.0: add only that hook to --repo's settings and end; report without --apply")
     ap.add_argument("--lang-hook-user", action="store_true", help="4.0.0: the two lang_check entries for the "
                     "user settings file; 5.0.0: --apply merges them in (old hooks kept, a backup beside it)")
     ap.add_argument("--stop-gate", action="store_true", help="cld 4.0.0: Stop hook stop_gate.py --hook stop (N2 N13 N16 "
@@ -1512,7 +1635,8 @@ def main():
     cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig")) if cfg_path else {}
     if cfg.get("schema_version", 1) != CONFIG_VERSION:
         sys.exit(f"{cfg_path}: schema_version {cfg['schema_version']} is not {CONFIG_VERSION}; see CHANGELOG.md for how to migrate")
-    window = a.window or cfg.get("window") or 250000
+    given = a.window or cfg.get("window")
+    window = given or project_window([repo, *worktrees(repo)]) or DEFAULT_WINDOW  # 6.0.0 (KI-360)
     if not 100000 <= window <= 1000000:
         sys.exit(f"--window {window} outside 100000-1000000")
     if a.plugins_off is not None:
@@ -1627,6 +1751,8 @@ def main():
         backup = pathlib.Path(a.backup_dir or cfg["backup_dir"])
     else:
         backup = common / "director-settings-backup"
+    if a.stop_gate_only:
+        return add_stop_gate(repo, cfg_path, a.apply, backup)
 
     print(f"repo={repo} window={window} plugins_off={plugins_off or 'none'} config={cfg_path or 'none'} "
           f"hooks={'on' if hooks else 'off'}{f' protect={protect.as_posix()}' if protect else ''}"
@@ -1687,6 +1813,7 @@ def main():
             done = git(["config", "--local", "core.longpaths", "true"], wt)
             print(f"LONGPATHS   {wt} core.longpaths=true (this repository's git config)" if done.returncode == 0
                   else f"LONGPATHS   {wt} not set: git config {git_said(done)}")
+        wt_window = given or installed_window(data) or window  # nobody said another number: the one that is there stays
         is_director = bool(director_wt and wt.resolve() == director_wt)
         wt_profile = ("director" if is_director else profile) if profile else None
         installed = [hook_command(e) for e in classic_guard_entries(data)]
@@ -1702,6 +1829,9 @@ def main():
         if resume:
             state = pathlib.Path(resume.replace("{worktree}", wt.name))
             extra.append(("SessionStart", resume_entry(state if state.is_absolute() else wt / state, resume_cap), "resume_inject.py"))
+            home = load_tool("_runtime").tool_home(wt, cfg_path)
+            if home is not None and pathlib.Path(home).is_dir():
+                extra.append(("SessionStart", takeover_entry(pathlib.Path(home).resolve()), "handoff.py"))
         if scan:
             extra.append(("PostToolUse", scan_entry(wt_audit_arg), "inject_scan.py"))
         if lang:
@@ -1730,7 +1860,7 @@ def main():
         perms = (wanted_permissions(perm_rules, sorted(set(map_profiles) | {wt_profile}) if smap else wt_profile, wt_mode)
                  if wt_profile else None)
         ours = rule_permissions(rules) if rules else None
-        miss = wanted_missing(data, window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
+        miss = wanted_missing(data, wt_window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
         cld_dir = bool(cld["director_no_edit"] and cld["director"] and wt.resolve() == cld["director"])
         at_director = bool(cld["director"] and wt.resolve() == cld["director"])
         # --director-worktree keeps the pause hook off that worktree (KI-287): where there is a pause hook, it is used
@@ -1740,6 +1870,8 @@ def main():
         remove = cld["remove"] | ({"pause_hook"} if at_director else set())
         if own and own["change"]:  # 5.1.0 KI-305
             miss.append("hooks.PreToolUse guard_wrapper")
+        if poll_wider(data) is not None:
+            miss.append("hooks.PostToolUse poll_hint.py matcher")
         miss += cld_missing(data, cld_want, cld_status, cld_dir, remove)
         kept = cld_kept(data, cld_want, cld_status, cld_dir, remove)
         if kept:
@@ -1760,10 +1892,10 @@ def main():
         if path.exists():
             backup.mkdir(parents=True, exist_ok=True)
             tag = hashlib.sha1(str(wt.resolve()).encode("utf-8")).hexdigest()[:8]
-            shutil.copy2(path, backup / f"{wt.name}-{tag}-{stamp}.settings.local.json")
+            shutil.copy2(path, load_tool("_common").free_path(backup / f"{wt.name}-{tag}-{stamp}.settings.local.json", ".settings.local.json"))
         before = hook_scripts(data) - cld_taken(data, remove)
-        data["autoCompactWindow"] = window
-        data.setdefault("env", {})[ENV_KEY] = str(window)
+        data["autoCompactWindow"] = wt_window
+        data.setdefault("env", {})[ENV_KEY] = str(wt_window)
         if runtime:
             data["env"][SCRUB_KEY] = "1"
         if plugins_off:
@@ -1772,6 +1904,9 @@ def main():
             data.setdefault("hooks", {})["PreToolUse"] = own["entries"]
         if wt_hooks and any(m.startswith("hooks.PreToolUse") for m in miss):
             install_hook(data, want or HOOK)
+        wider = poll_wider(data)
+        if wider is not None:
+            data["hooks"]["PostToolUse"] = wider
         for event in POST_EVENTS:
             if f"hooks.{event}" in miss:
                 install_post(data, event, post_entry(wt_audit))
@@ -1785,7 +1920,8 @@ def main():
         # 3.0.0 G1: fsync, unique temp name, temp removed on failure; 5.0.0 KI-205: the quoting the hook shell reads
         load_tool("_common").write_json_atomic(path, shell_settings(data))
         reread = plain_settings(json.loads(path.read_text(encoding="utf-8")))
-        again = wanted_missing(reread, window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
+        again = wanted_missing(reread, wt_window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
+        again += ["hooks.PostToolUse poll_hint.py matcher"] if poll_wider(reread) is not None else []
         again += [m for m in cld_missing(reread, cld_want, cld_status, cld_dir, remove) if "another command" not in m]
         again += [f"{event} no longer runs {name}: {backup.as_posix()} has the settings from before"  # 6.0.0 (KI-358)
                   for event, name in sorted(before - hook_scripts(reread))]
