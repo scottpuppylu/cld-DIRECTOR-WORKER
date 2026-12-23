@@ -98,11 +98,11 @@
     }
   },
   "director_allow": {
-    "about": "Files in the DIRECTOR folder that may be written before the brief passes (state files and the files of BOOTSTRAP step 3, by exact name; * and ? stay in one folder, ** crosses folders, the same glob rules as hook_guard.py, 5.0.0 KI-078; reviews/** holds the director's review files, 5.0.0 KI-077). tools/, adapters/ and the snapshot folder are never written by Write / Edit, before or after.",
+    "about": "Files in the DIRECTOR folder that may be written before the brief passes (state files and the files of BOOTSTRAP step 3, by exact name; * and ? stay in one folder, ** crosses folders, the same glob rules as hook_guard.py, 5.0.0 KI-078; reviews/** holds the director's review files, 5.0.0 KI-077; sketch/** its sketches and samples, docs/06b, 6.0.0 KI-438). tools/, adapters/ and the snapshot folder are never written by Write / Edit, before or after.",
     "globs": ["BRIEF.md", "REQUESTS.md", "RESUME_STATE*.md", "DIRECTOR_STATE.md", "INDEX.md", "DECISION_REGISTER.md", "PO_PENDING.md",
               "GUARDS.md", "DIRECTOR_LOG*.md", "HANDOFF_MANIFEST.md", "BASELINE_METRICS.md", "choice_page*.html", ".gitignore", "DIRECTOR_OPERATING_RULES.md",
               "ACTIVE_WORKSTREAMS.md", "RISK_REGISTER.md", "director_work.json", "orders/**",
-              "reports/**", "reviews/**", "logs/**", "research/**"]
+              "reports/**", "reviews/**", "logs/**", "research/**", "sketch/**"]
   },
   "repo_root_allow": {
     "about": "Files at the top of the checkout that may be written before the brief passes, by exact name (the fast paths and BOOTSTRAP step 4 write them).",

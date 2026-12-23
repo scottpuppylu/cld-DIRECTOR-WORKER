@@ -1577,7 +1577,8 @@ def gate(call, argv):
         return remind(call, tools, a.director, note)
     return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:8], *note,
                    "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間），使用者說同意的那句話照抄進"
-                   "「使用者確認原話」，閘門會自己核對，不用請他打固定的句子。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。",
+                   "「使用者確認原話」，閘門會自己核對，不用請他打固定的句子。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響；"
+                   "草圖和小樣現在就能寫在 DIRECTOR/sketch/（標「示意」），不用等核准。",
                    switch_note(call)])
 
 

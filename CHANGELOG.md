@@ -4,7 +4,7 @@
 
 ## 6.0.0+cld.7 — 2026-12-24
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `a2be4b1`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `f160d6b`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
@@ -50,6 +50,7 @@
 - 基板帶進來的：使用者的要求自動追到成品（KI-347）、檢查寫明查了什麼和沒查什麼（KI-348）、派工前先查做過沒有（KI-340、KI-341）、從字句猜意思的檢查只提醒不擋（KI-383）、對話資料夾是連結時同意照樣算數（KI-380）。
 - KI-435：初衷卡核准前，只讀不寫的指令不再被擋。這些是真實對話裡抓到的誤擋：算雜湊（`md5sum`、`sha256sum`、`git hash-object`）、`unzip -l`、`xxd`、`od`、`jq`、`sed -n '1,90p'`、`python --version`、`git branch -avv`、`git ls-remote <遠端名>`、`git -c core.quotepath=false …`、逐檔讀取的 `for` 迴圈、只列印大小和雜湊的 PowerShell `ForEach-Object`。會寫檔或會執行別的程式的寫法照擋：`git hash-object -w`、`unzip <檔>`、`xxd <檔> <檔>`、`sed` 的 `w` 和 `e`、迴圈變數當成選項或程式名。
 - KI-436：初衷卡核准前可以寫 `DIRECTOR/REQUESTS.md`。規則要總監當場記下使用者的要求，閘門以前卻擋住。
+- KI-438：初衷卡核准前可以寫 `DIRECTOR/sketch/`。規則說草圖和小樣直接做、放這裡，閘門以前卻擋住，總監只能用文字畫。擋下的訊息也會說可以放哪。
 
 ### 規則檔改動
 

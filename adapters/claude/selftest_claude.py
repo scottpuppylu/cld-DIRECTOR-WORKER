@@ -2587,14 +2587,15 @@ def test_fix13_reading_does_not_wait(tmp):
 
 def test_fix13_requests_may_be_written(tmp):
     """6.0.0 KI-436: the rules tell the director to write down at once what the user asks for, and the gate stopped REQUESTS.md
-    before the brief. Expected: it may be written; tools and consent records still wait."""
+    before the brief. Expected: it may be written; tools and consent records still wait. KI-438: DIRECTOR/sketch/ is where docs/06b
+    sends sketches and samples, and they are how a user who cannot say what he wants is asked: they do not wait either."""
     repo, hook, _ = prelock_gate(tmp, "fix13r")
     here = (repo / "DIRECTOR" / "tools" / "spec_gate.py").as_posix()
     if os.name == "nt":  # Git Bash writes the drive as /c/...
         here = "/" + here[0].lower() + here[2:]
     code, _, err = run(hook, json.dumps({"tool_name": "Bash", "tool_input": {"command": f"python -I -X utf8 {here} check"}, "cwd": str(repo)}))
     check("fix13: the gate's own check runs by its full path", code == 0, f"{code} {err[:200]}")
-    for name, want in (("REQUESTS.md", 0), ("tools/spec_gate.py", 2), ("consents.json", 2)):  # told to write what he asks for, then stopped
+    for name, want in (("REQUESTS.md", 0), ("sketch/table.html", 0), ("sketchy.html", 2), ("tools/spec_gate.py", 2), ("consents.json", 2)):  # told to write what he asks for, then stopped
         code, _, err = run(hook, json.dumps({"tool_name": "Write", "tool_input": {
             "file_path": str(repo / "DIRECTOR" / name), "content": "x"}, "cwd": str(repo)}))
         check(f"fix13: writing DIRECTOR/{name} before the brief: {want}", code == want and "Traceback" not in err, f"{code} {err[:200]}")
