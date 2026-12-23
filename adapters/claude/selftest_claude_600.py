@@ -671,5 +671,5 @@ def test_fix11_a_waiting_reminder_is_no_broken_hook(tmp):
     check("wait600: ... and the reminder still waits for the conversation", "有一件事等著說" in str(waiting.waiting(box, "s-real")), waiting.read_box(box))
     own = load_module(TOOLS / "variant_info.py", "cld_st_wait_variant").own_command("setup_command", TOOLS)
     check("wait600: the upgrade can name hooks.py apply", own and pathlib.Path(own[0]) == HERE / "hooks.py" and own[1:] == ["apply"], own)
-    code, out, _ = run([*own, "--repo", repo, "--tools", tools])
+    code, out, _ = run([own[0], "--home", tmp / "wait600_home", "--managed", tmp / "wait600_managed.json", "--claude-version", "2.1.320", *own[1:], "--repo", repo, "--tools", tools])
     check("wait600: ... and it takes the two options of that line", code == 0, out[-400:])
