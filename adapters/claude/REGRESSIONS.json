@@ -556,6 +556,14 @@
       "expect": "a late check stops the call as the platform's limit does, and says the computer is busy and to run it again; a stop is sent back once",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_600_a_call_with_a_byte_order_mark_or_in_utf16",
+      "ki": "KI-018",
+      "added": "6.0.0",
+      "expect": "a call with a byte order mark or in UTF-16 gets the answers of the plain one from every installed hook; a force push with a mark went past both guards",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

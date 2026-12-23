@@ -593,7 +593,9 @@ def main(argv=None):
             for name in ("--tools", "--brief", "--director"):
                 ap.add_argument(name, type=pathlib.Path, required=True)
             a, raw = ap.parse_args(argv), sys.stdin.buffer.read() if sys.stdin is not None else b""
-            done = load(HERE / "pairing.py", "dw_cld_pairing").hand_over("approval_hook.py", a.tools, argv, raw)  # KI-422: older tools are back
+            pairing = load(HERE / "pairing.py", "dw_cld_pairing")
+            raw = pairing.hook_input(raw, a.tools)
+            done = pairing.hand_over("approval_hook.py", a.tools, argv, raw)  # KI-422: older tools are back
             if done is not None:
                 return done
             say = load(HERE / "hook_json.py", "dw_cld_hook_json") if (HERE / "hook_json.py").is_file() else None

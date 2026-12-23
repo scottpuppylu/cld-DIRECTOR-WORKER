@@ -12,6 +12,7 @@ hooks.py apply keeps the files it replaces, and a hook that finds the tools of t
 Nothing kept for the version of the tools, or no DEPLOYED.json (a rules checkout): the hook works as it is.
 Standard library only.
 """
+import importlib.util
 import json
 import pathlib
 import subprocess
@@ -37,6 +38,19 @@ def older(tools, folder=HERE):
     theirs = version_in(pathlib.Path(tools) / "INSTALL_MANIFEST.json") if mine else ""
     kept = pathlib.Path(folder) / BEFORE / theirs
     return (theirs, kept) if theirs and theirs != mine and kept.is_dir() else None
+
+
+def hook_input(raw, tools):
+    """6.0.0: the bytes of a hook's input as plain UTF-8, whatever they start with (a byte order mark, UTF-16), read as the base
+    reads them (_runtime.hook_text); tools without it (an older version is back): the same here."""
+    try:
+        spec = importlib.util.spec_from_file_location("dw_cld_runtime_text", pathlib.Path(tools) / "_runtime.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        text = module.hook_text(raw)
+    except Exception:  # noqa: BLE001 - a hook reads its input also when the tools are broken
+        text = raw.decode(json.detect_encoding(raw), "replace").lstrip("\ufeff")
+    return text.encode("utf-8", "replace")
 
 
 def hand_over(name, tools, argv, raw):

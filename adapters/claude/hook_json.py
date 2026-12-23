@@ -330,14 +330,16 @@ def main(argv):
     event, tool = argv[1], argv[2:]
     raw = sys.stdin.buffer.read()
     try:
-        done = load(HERE / "pairing.py", "dw_cld_pairing").hand_over(  # KI-422: the tools of the version before are back
+        pairing = load(HERE / "pairing.py", "dw_cld_pairing")
+        raw = pairing.hook_input(raw, pathlib.Path(tool[0]).parent)
+        done = pairing.hand_over(  # KI-422: the tools of the version before are back
             pathlib.Path(__file__).name, pathlib.Path(tool[0]).parent, argv, raw)
     except Exception:  # noqa: BLE001 - it only looks for a kept version; without it this one works
         done = None
     if done is not None:
         return done
     try:
-        call = json.loads(raw.decode("utf-8-sig"))
+        call = json.loads(raw)  # bytes: json knows a byte order mark and UTF-16
     except ValueError:
         call = None
     call, err = call if isinstance(call, dict) else {}, ""

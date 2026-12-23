@@ -396,6 +396,51 @@ def test_ki_018_a_host_without_origin_needs_the_hook(tmp):
     check("ki018b: ... and goes through with it", code == 0 and "SPEC_GATE_OFF" in out, out + err[:700])
 
 
+def test_600_a_call_with_a_byte_order_mark_or_in_utf16(tmp):
+    """Windows PowerShell puts a byte order mark before what it pipes, and some programs write UTF-16. Both guards then could not read the call
+    and let a force push through, and the pause and the gate stopped reading. Every installed hook answers such a call as the plain one."""
+    flag = tmp / "PAUSE-bom"
+    repo, tools, _ = cld_hooks_project(tmp, "bom600", "--runtime-guard", "--danger-guard", "--inject-scan", "--pause-hook", str(flag),
+                                       "--audit-log", (tmp / "bom600-log.jsonl").as_posix())
+    own = tmp / "bom600-tools"  # tools of an older version have no hook_text
+    own.mkdir()
+
+    def answers_of(event, raw):
+        out = []
+        for command in commands(settings(repo), event):
+            done = subprocess.run(shlex.split(command), input=raw, capture_output=True, timeout=120, cwd=repo)
+            out.append("stop" if done.returncode == 2 or b'"deny"' in done.stdout else (done.returncode, done.stdout.strip()[:200]))
+        return out
+
+    def forms(event, tool, given, **more):
+        text = json.dumps(dict({"hook_event_name": event, "session_id": "s", "cwd": str(repo), "tool_name": tool, "tool_input": given}, **more), ensure_ascii=False)
+        return text.encode("utf-8"), {"mark": b"\xef\xbb\xbf" + text.encode("utf-8"), "UTF-16": text.encode("utf-16"), "UTF-16 without a mark": text.encode("utf-16-le")}
+    push, read = ("Bash", {"command": "git push --force origin main"}), ("Read", {"file_path": str(repo / "app.py")})
+    write = ("Bash", {"command": "echo 中文 > a.txt"})
+    for label, paused, (tool, given), stops in (("a force push", False, push, 3), ("reading", False, read, 0), ("a write under a pause", True, write, 2),
+                                                ("reading under a pause", True, read, 0)):
+        if paused:
+            flag.write_text("x", encoding="utf-8")
+        plain, others = forms("PreToolUse", tool, given)
+        want = answers_of("PreToolUse", plain)
+        check(f"bom: {label}, plain: {stops} hooks stop it", want.count("stop") == stops, want)
+        for name, raw in others.items():
+            got = answers_of("PreToolUse", raw)
+            check(f"bom: {label}, {name}: the same answers", got == want, (want, got))
+    flag.unlink()
+    log = lambda: (tmp / "bom600-log.jsonl").read_text(encoding="utf-8").count("\n")  # noqa: E731
+    plain, others = forms("PostToolUse", "Bash", {"command": "echo made-by-bom"}, tool_response={"stdout": "ok"})
+    start = log()
+    answers_of("PostToolUse", plain)
+    before = log() - start
+    for raw in others.values():
+        answers_of("PostToolUse", raw)
+    check("bom: the action log has the actions that came so", before and log() - start == before * 4, (before, log() - start))
+    pairing = load_module(HERE / "pairing.py", "cld_st_bom")
+    for name, raw in others.items():
+        check(f"bom: {name}: tools without hook_text", pairing.hook_input(raw, own) == plain)
+
+
 def test_ki_432_every_hook_has_a_time_limit(tmp):
     """KI-432: a guard that hung held every call for the 600 seconds Claude Code waits by itself. Each hook of this pack says how long it may
     take, an old settings file gets that at the next apply, and the user's own hooks stay as they are, wherever they stand."""

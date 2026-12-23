@@ -1033,7 +1033,8 @@ def stop_in_time():
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace") if sys.stdin is not None else ""
+    raw = sys.stdin.buffer.read() if sys.stdin is not None else b""
+    raw = raw.decode(json.detect_encoding(raw), "replace").lstrip("\ufeff")  # as the base's _runtime.hook_text; nothing of the base is loaded yet
     try:
         call = json.loads(raw)
     except ValueError:
