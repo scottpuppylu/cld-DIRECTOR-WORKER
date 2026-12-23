@@ -164,6 +164,39 @@ def inside(path, folder):
 
 # ---- shell lines ------------------------------------------------------------------------------------------------
 
+LOOP_WORD = re.compile(r"(?!-)[\w./*?~+@%,:=\[\]-]+")
+LOOP_CAREFUL = ("find", "sort", "rg", "tree", "date", "git", "less", "more", "bat", "xxd", "sed", "unzip", "py")
+
+
+def unloop(parts):
+    """6.0.0: `for f in a.md *.csv; do echo $f; cat $f; done` as the commands it runs, so a loop that only reads runs like its
+    lines. Stays whole (and waits) when a value is no plain name, or the variable reaches an option, a program that can also
+    write, or the place of a program name."""
+    parts, names, out, ends = list(parts), [], [], 0
+    if not any(w[:1] == ["for"] for w in parts):
+        return parts
+    for words in parts:
+        if words[:1] == ["for"]:
+            if len(words) < 4 or words[2] != "in" or not re.fullmatch(r"[A-Za-z_]\w*", words[1]) or not all(
+                    LOOP_WORD.fullmatch(w) for w in words[3:]):
+                return parts
+            names.append(words[1])
+            continue
+        if words == ["done"]:
+            ends += 1
+            continue
+        words = words[1:] if words[:1] == ["do"] else words
+        if words:
+            out.append(words)
+    used = re.compile(r"\$\{?(?:" + "|".join(names) + r")\b")
+    for words in out:
+        name = re.split(r"[\\/]", words[0])[-1].lower()
+        if used.search(words[0]) or any(used.search(w) and (w.startswith("-") or name in LOOP_CAREFUL or name.startswith("python"))
+                                        for w in words[1:]):
+            return parts
+    return out if ends == len(names) else parts
+
+
 def simple(command, shell, guard, depth=0, inner=None):
     """[(name, args, first word)] of every simple command, with bash -c / cmd /c / powershell -Command / eval / env
     opened; Unsplittable when a part cannot be read that way. inner (a list) gets (string, shell) of every command
@@ -172,7 +205,8 @@ def simple(command, shell, guard, depth=0, inner=None):
         raise Unsplittable("nested too deep")
     out = []
     line = literal_reflog(command, shell)
-    for words in guard.parse(read_blocks(line) if shell == "powershell" else line, shell):
+    parts = guard.parse(read_blocks(line) if shell == "powershell" else line, shell)
+    for words in unloop(parts) if shell == "bash" else parts:
         if words:
             out += expand(words, shell, guard, depth, inner)
     return out
@@ -231,13 +265,48 @@ READ_BLOCK = r"\{" + READ_TOKEN + r"+\}"
 READ_BLOCKS = re.compile(rf"@\{{\s*(?:\w+\s*=\s*(?:'[^']*'|\"[^\"$`]*\"|\w+|{READ_BLOCK})\s*(?:;\s*|(?=\}})))+\}}|{READ_BLOCK}", re.I)
 
 
+# 6.0.0: calls that only read or only cut a text, inside such a block: they count as one variable. No .Replace( here: on a
+# file it writes. Only for a block whose quoted texts are first emptied, so nothing between two texts can hide in one.
+BLOCK_READS = re.compile(
+    r"@?\((?:Get-Location|gl|pwd|Get-Date|(?:Get-FileHash|Get-Item|Get-ChildItem|gci|Get-Content|gc)"
+    r"(?:\s+(?:-(?:LiteralPath|Path|Algorithm|ErrorAction|Force|File|Directory|Recurse|Raw|TotalCount)\b|\$\w+(?:\.\w+)*|\w+|'s'))+)\)"
+    r"|\$\w+(?:\.\w+)*\.(?:Substring|ToString|Trim|TrimStart|TrimEnd|PadLeft|PadRight|ToLower|ToUpper|StartsWith|EndsWith|IndexOf|Split)"
+    r"\((?:[ ,+*/-]|\$\w+(?:\.\w+)*(?![\w.(:\[])|\d+|'s')*\)", re.I)
+
+
+def reads_only(command, start):
+    """Where the script block that begins at START ends, when it only prints what it reads; None when that is not certain."""
+    end, bare = start, []
+    while end < len(command):
+        c = command[end]
+        if c in "'\"":
+            close = command.find(c, end + 1)
+            if close < 0 or c == '"' and "$" in command[end:close]:
+                return None
+            bare.append("'s'")
+            end = close
+        else:
+            if c == "{" and end > start:
+                return None
+            bare.append(c)
+            if c == "}":
+                break
+        end += 1
+    else:
+        return None
+    text, before = "".join(bare), None
+    while text != before:
+        before, text = text, BLOCK_READS.sub("$r", text)
+    return end + 1 if re.fullmatch(READ_BLOCK, text, re.I) else None
+
+
 def read_blocks(command):
     """5.1.0 KI-311: the PowerShell line with every script block that only reads ({ $_.Length -gt 5 }, and the calculated
     column @{n='MB';e={$_.Length/1MB}}) as one word, so a filter does not look like a command named $_.Length. A block
     with anything else in it (a command, a method call, an assignment, | ; &) stays and is judged part by part. A line
     this cannot follow for certain (comments, here-strings, backticks, curly quotes) comes back as it was.
     The same function is in the cld and agy spec gates."""
-    if "{" not in command or re.search("[`\u2018-\u201f#]|@['\"]|\\$'|--%|\\\\['\"{}]", command):
+    if "{" not in command or re.search("[`\u2018-\u201f#]|@['\"]|\\$'|--%|\\\\[\"{}]", command):
         return command
     out, quote, i = [], None, 0
     while i < len(command):
@@ -248,9 +317,10 @@ def read_blocks(command):
             quote = c
         elif c in "@{" and command[i - 1:i] not in ("$", "@"):
             hit = READ_BLOCKS.match(command, i)
-            if hit:
+            end = hit.end() if hit else reads_only(command, i) if c == "{" else None
+            if end:
                 out.append(READ_WORD)
-                i = hit.end()
+                i = end
                 continue
         out.append(c)
         i += 1
@@ -570,6 +640,9 @@ def approves(commands, call=None):
     return None
 
 
+GIT_SHOWS = re.compile(r"(?:core\.quotepath|color\.\w+|i18n\.logoutputencoding)=[\w-]+", re.I)  # 6.0.0: only how git prints
+REMOTE_LOOK = ("--heads", "--branches", "-h", "-b", "--tags", "-t", "--refs", "-q", "--quiet", "--symref", "--get-url", "--exit-code")
+LISTS_ZIP = re.compile(r"-[qv12smhzCTM]*[lvtZ][lvtZqv12smhzCTM]*")
 GIT_IDENTITY = re.compile(r"user\.(?:name|email)=[^\n]*")  # git -c user.name=... -c user.email=... (docs/13 step 4.3)
 COMMIT_MESSAGE = ("-m", "--message")
 
@@ -619,7 +692,7 @@ def git_reason(rest, rules, cwd=None, common=None):
     i, base = 0, cwd
     while i < len(rest) and rest[i].startswith("-"):
         opt = rest[i].split("=", 1)[0]
-        if opt == "-c" and i + 1 < len(rest) and GIT_IDENTITY.fullmatch(rest[i + 1]):
+        if opt == "-c" and i + 1 < len(rest) and (GIT_IDENTITY.fullmatch(rest[i + 1]) or GIT_SHOWS.fullmatch(rest[i + 1])):
             i += 2  # cld fix L2: only the identity of a local commit, no other setting (core.fsmonitor runs a program)
             continue
         if opt not in shell["git_options"]:
@@ -635,6 +708,12 @@ def git_reason(rest, rules, cwd=None, common=None):
     sub, args = rest[i].lower(), rest[i + 1:]
     if sub in ("add", "commit") and common is not None and rules.get("git_commit_allow"):
         return commit_reason(sub, args, base, rules, common)
+    if sub == "ls-remote":  # 6.0.0: a remote by its name; an address or --upload-pack can start a program
+        odd = next((a for a in args if a not in REMOTE_LOOK and not re.fullmatch(r"\w[\w./-]*", a)), None)
+        return f"git ls-remote {odd.split('=', 1)[0]}" if odd else None
+    if sub == "hash-object":  # 6.0.0: without -w it only counts
+        odd = next((a for a in args if a.startswith("-") and a not in ("--", "--no-filters", "--stdin")), None)
+        return f"git hash-object {odd.split('=', 1)[0]}" if odd else None
     form = (shell.get("git_forms") or {}).get(sub) if sub not in ("about", "purpose", "why_not_remind", "exit",
                                                                      "example_allow") else None
     if sub not in shell["git"] and not isinstance(form, dict):
@@ -654,7 +733,7 @@ def git_reason(rest, rules, cwd=None, common=None):
             if opt in BRANCH_VALUE:
                 j += 2 if "=" not in args[j] and j + 1 < len(args) and not args[j + 1].startswith("-") else 1
                 continue
-            if args[j].startswith("-") and opt not in BRANCH_LIST:
+            if args[j].startswith("-") and opt not in BRANCH_LIST and not re.fullmatch(r"-[arv]+", opt):  # -avv
                 return f"git branch {opt}"
             if not args[j].startswith("-") and not listing:
                 return "git branch <name> makes a branch"
@@ -739,6 +818,8 @@ def tool_reason(script, args, rules, cwd, homes, common=None):
     entry = rules["shell"]["dw_tools"].get(base)
     if not isinstance(entry, dict) or base == "about":
         return f"{base} is not a read-only DW tool"
+    if os.name == "nt" and re.match(r"/[A-Za-z]/", script):  # 6.0.0: Git Bash writes a drive as /c/...
+        script = script[1] + ":" + script[2:]
     if not os.path.isabs(script) and cwd is None:
         return f"{base} with a relative path and no cwd"
     path = os.path.join(cwd or "", script)
@@ -760,6 +841,23 @@ def tool_reason(script, args, rules, cwd, homes, common=None):
     return writes_elsewhere(base, entry, own, cwd, pathlib.Path(homes[0]).parent, common)
 
 
+PRINTS = re.compile(r"(?:(?:\d+|\$)(?:,(?:\d+|\$))?p)(?:;(?:\d+|\$)(?:,(?:\d+|\$))?p)*")  # sed -n '1,90p'
+
+
+def only_shows(name, rest):
+    """6.0.0: a program that can also write or run something, in a form that only shows: python --version, sed -n 'A,Bp' FILE,
+    xxd [-l N] FILE (a second name would be the file it writes), unzip -l FILE."""
+    options = [w for w in rest if w.startswith(("-", "/")) and w != "-"]
+    if PYTHON.fullmatch(name):
+        return rest in (["--version"], ["-V"])
+    if name == "sed":
+        return len(rest) > 1 and rest[0] == "-n" and bool(PRINTS.fullmatch(rest[1])) and not any(w.startswith("-") for w in rest[2:])
+    if name == "xxd":
+        names = [w for k, w in enumerate(rest) if not w.startswith("-") and not (k and re.fullmatch(r"-[lscgno]", rest[k - 1]))]
+        return len(names) < 2 and all(re.fullmatch(r"-(?:[lscgno]\d*|[abpuieE])", w) for w in options)
+    return name == "unzip" and bool(options) and all(LISTS_ZIP.fullmatch(w) for w in options)
+
+
 def command_reason(name, rest, word, rules, cwd, homes, common=None):
     """None when this simple command only reads, else why it waits."""
     shell = rules["shell"]
@@ -767,6 +865,8 @@ def command_reason(name, rest, word, rules, cwd, homes, common=None):
         return "dispatch: claude " + " ".join(rest[:2])
     if name == "git":
         return git_reason(rest, rules, cwd, common)
+    if only_shows(name, rest):
+        return None
     try:
         found = script_of(name, rest, word)
     except Unsplittable as error:

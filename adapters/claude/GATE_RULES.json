@@ -32,7 +32,7 @@
                  "resolve-path", "get-date", "measure-object", "get-command", "get-filehash",
                  "where-object", "?", "select-object", "select", "sort-object", "sort", "group-object", "group",
                  "compare-object", "format-table", "ft", "format-list", "fl", "format-wide", "fw", "out-string",
-                 "convertto-json", "convertfrom-json", "split-path", "join-path", "get-process", "printf", "test", "stat",
+                 "convertto-json", "convertfrom-json", "split-path", "join-path", "get-process", "printf", "test", "stat", "md5sum", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "cksum", "od", "jq", "zipinfo",
                  "file", "tree", "tac", "nl", "cut", "tr", "diff", "cmp", "basename", "dirname", "realpath", "readlink"],
     "blocked_options": {"find": ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"],
                         "rg": ["--pre", "--pre-glob", "--hostname-bin"],
@@ -99,7 +99,7 @@
   },
   "director_allow": {
     "about": "Files in the DIRECTOR folder that may be written before the brief passes (state files and the files of BOOTSTRAP step 3, by exact name; * and ? stay in one folder, ** crosses folders, the same glob rules as hook_guard.py, 5.0.0 KI-078; reviews/** holds the director's review files, 5.0.0 KI-077). tools/, adapters/ and the snapshot folder are never written by Write / Edit, before or after.",
-    "globs": ["BRIEF.md", "RESUME_STATE*.md", "DIRECTOR_STATE.md", "INDEX.md", "DECISION_REGISTER.md", "PO_PENDING.md",
+    "globs": ["BRIEF.md", "REQUESTS.md", "RESUME_STATE*.md", "DIRECTOR_STATE.md", "INDEX.md", "DECISION_REGISTER.md", "PO_PENDING.md",
               "GUARDS.md", "DIRECTOR_LOG*.md", "HANDOFF_MANIFEST.md", "BASELINE_METRICS.md", "choice_page*.html", ".gitignore", "DIRECTOR_OPERATING_RULES.md",
               "ACTIVE_WORKSTREAMS.md", "RISK_REGISTER.md", "director_work.json", "orders/**",
               "reports/**", "reviews/**", "logs/**", "research/**"]

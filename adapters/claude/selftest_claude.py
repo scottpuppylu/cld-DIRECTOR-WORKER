@@ -2526,6 +2526,80 @@ def test_ki_311_read_only_filters_run(tmp):
               f"{code} {err[:200]}")
 
 
+FIX13_READS = [
+    ('Bash', 'for f in *.csv a.md; do echo "== $f"; wc "$f"; file "$f"; head -c 48 "$f" | xxd; done'),
+    ('Bash', 'for f in A B; do echo "=== $f"; cat $f.md; done; ls'),
+    ('Bash', 'python --version'),
+    ('Bash', "sed -n '1,90p' a.txt"),
+    ('Bash', 'head -c 48 a.txt | xxd'),
+    ('Bash', 'md5sum a.txt b.txt'),
+    ('Bash', 'unzip -l old.zip'),
+    ('Bash', 'jq .a x.json'),
+    ('Bash', 'git branch -avv; git ls-remote origin; git hash-object a.txt'),
+    ('Bash', 'git -c core.quotepath=false ls-files | head -5'),
+    ('PowerShell', "gci -Recurse -File | Where-Object { $_.FullName -notmatch '\\\\\\.git\\\\' } | ForEach-Object { '{0} | {1} | {2:yyyy-MM-dd HH:mm} | {3}' -f $_.FullName.Substring((Get-Location).Path.Length+1), $_.Length, $_.LastWriteTime, (Get-FileHash $_.FullName -Algorithm MD5).Hash.Substring(0,8) }"),
+    ('PowerShell', "gci -Directory | ForEach-Object { '{0} | {1}' -f $_.FullName, @(Get-ChildItem $_.FullName -Force).Count }"),
+]
+FIX13_WAITS = [
+    ('Bash', 'for f in a b; do rm $f; done'),
+    ('Bash', 'for f in a; do cat $f; done > b.py'),
+    ('Bash', 'for c in rm; do $c app.py; done'),
+    ('Bash', 'for o in "x -delete"; do cat $o; done'),
+    ('Bash', 'for o in x; do find . $o; done'),
+    ('Bash', 'for o in o; do sort -$o b.py a; done'),
+    ('Bash', 'for o in $(rm a); do cat $o; done'),
+    ('Bash', 'for s in push; do git $s; done'),
+    ('Bash', 'for f in a; do cat $f | tee b.py; done'),
+    ('Bash', 'for f in a; do python $f; done'),
+    ('Bash', 'python --version x.py'),
+    ('Bash', "sed -n '1w b.py' a.txt"),
+    ('Bash', 'sed -i -n 1p a.txt'),
+    ('Bash', "sed -n '1e rm x' a.txt"),
+    ('Bash', 'xxd a.txt b.py'),
+    ('Bash', 'xxd -r a.hex b.py'),
+    ('Bash', 'unzip old.zip'),
+    ('Bash', 'unzip -o old.zip -d x'),
+    ('Bash', 'git hash-object -w a.txt'),
+    ('Bash', 'git ls-remote --upload-pack=x origin'),
+    ('Bash', 'git ls-remote ext::sh'),
+    ('Bash', 'git -c core.fsmonitor=x status'),
+    ('Bash', 'git -c core.quotepath=false branch -avD x'),
+    ('Bash', 'md5sum a > b.py'),
+    ('PowerShell', "gci | ForEach-Object { $_.Replace('a','b') }"),
+    ('PowerShell', 'gci | ForEach-Object { (Get-Item $_.FullName).Delete() }'),
+    ('PowerShell', "gci | ForEach-Object { '$a.Substring('; Remove-Item app.py; ')' }"),
+    ('PowerShell', 'gci | ForEach-Object { $_.Name.Substring((Remove-Item app.py)) }'),
+    ('PowerShell', "gci | ForEach-Object { 'a\\\\'; Remove-Item app.py; '\\\\b' }"),
+    ('PowerShell', 'gci | ForEach-Object { (Get-Content a.txt) | iex }'),
+    ('PowerShell', 'gci | ForEach-Object { "$(Remove-Item app.py)" }'),
+]
+
+
+def test_fix13_reading_does_not_wait(tmp):
+    """6.0.0: in real conversations the gate stopped lines that only read (md5sum, unzip -l, git branch -avv, git ls-remote, a
+    ForEach-Object that prints size, date and hash). Expected: they run; the same words in a form that writes or runs something wait."""
+    repo, hook, _ = prelock_gate(tmp, "fix13")
+    for want, lines in ((0, FIX13_READS), (2, FIX13_WAITS)):
+        for tool, command in lines:
+            code, _, err = run(hook, json.dumps({"tool_name": tool, "tool_input": {"command": command}, "cwd": str(repo)}))
+            check(f"fix13: {'runs' if want == 0 else 'waits'}: {command!r}", code == want and "Traceback" not in err, f"{code} {err[:200]}")
+
+
+def test_fix13_requests_may_be_written(tmp):
+    """6.0.0 KI-436: the rules tell the director to write down at once what the user asks for, and the gate stopped REQUESTS.md
+    before the brief. Expected: it may be written; tools and consent records still wait."""
+    repo, hook, _ = prelock_gate(tmp, "fix13r")
+    here = (repo / "DIRECTOR" / "tools" / "spec_gate.py").as_posix()
+    if os.name == "nt":  # Git Bash writes the drive as /c/...
+        here = "/" + here[0].lower() + here[2:]
+    code, _, err = run(hook, json.dumps({"tool_name": "Bash", "tool_input": {"command": f"python -I -X utf8 {here} check"}, "cwd": str(repo)}))
+    check("fix13: the gate's own check runs by its full path", code == 0, f"{code} {err[:200]}")
+    for name, want in (("REQUESTS.md", 0), ("tools/spec_gate.py", 2), ("consents.json", 2)):  # told to write what he asks for, then stopped
+        code, _, err = run(hook, json.dumps({"tool_name": "Write", "tool_input": {
+            "file_path": str(repo / "DIRECTOR" / name), "content": "x"}, "cwd": str(repo)}))
+        check(f"fix13: writing DIRECTOR/{name} before the brief: {want}", code == want and "Traceback" not in err, f"{code} {err[:200]}")
+
+
 def test_ki_310_the_users_own_yes_approves(tmp):
     """5.1.0 KI-310: a user who answered the finished card with 「對，就是這樣，開始做」 was still asked for a fixed line.
     Expected: the words quoted on the card approve it when they are what the user said in this session after the card was
@@ -5140,7 +5214,7 @@ def all_groups():
                      test_ki_203_new_worktree_hooks, test_ki_309_new_worktree_copies_main, test_ki_204_live_shell_probe,
                      test_ki_020_stash_reflog, test_ki_205_quoted_paths, test_ki_264_cld_selftest_only,
                      test_ki_284_transcripts_behind_a_junction, test_ki_285_no_transcript_degrades,
-                     test_ki_311_read_only_filters_run, test_ki_310_the_users_own_yes_approves,
+                     test_ki_311_read_only_filters_run, test_fix13_reading_does_not_wait, test_fix13_requests_may_be_written, test_ki_310_the_users_own_yes_approves,
                      test_ki_286_chat_line_switches_the_gate, test_ki_286_the_users_words_let_claude_switch_it_off,
                      test_ki_424_the_36_lost_messages, test_ki_424_not_known_is_not_lost,
                      test_ki_424_before_and_after_sending,
