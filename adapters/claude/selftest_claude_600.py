@@ -318,3 +318,71 @@ def test_ki_405_adding_only_the_stop_check(tmp):
     reached = said.get("reason") if said.get("decision") == "block" else (said.get("hookSpecificOutput") or {}).get("additionalContext")
     check("ki405 only: what it says reaches Claude", done.returncode == 0 and bool(reached), (done.stdout[-600:], done.stderr[-300:]))
     check("ki405 only: hooks.py check still passes", run(hooks + ["check", "--repo", repo, "--tools", tools])[0] == 0)
+
+
+def test_ki_018_a_host_without_origin_needs_the_hook(tmp):
+    """6.0.0: on a Claude Code that writes no origin, a message of another session looks like the user's. 5.1.0 took an
+    approval there only when its UserPromptSubmit hook had received it; until this test 6.0.0 took any such line, for the brief
+    and for switching the gate off. Expected: 5.1.0's rule; an option the user picked needs no hook, as in 5.1.0."""
+    repo, tools = project(tmp, "ki018b")
+    director = repo / "DIRECTOR"
+    brief, folder = director / "BRIEF.md", director / "brief-history"
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    given = ["--tools", tools, "--brief", brief, "--director", director]
+    bare = {"origin": None, "promptSource": None}
+    before = typed("先看一下", timestamp=(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(), **bare)
+    ask = {"type": "assistant", "uuid": "message-q1", "timestamp": before["timestamp"], "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "ask1", "name": "AskUserQuestion", "input": {"questions": [
+            {"question": "這樣做可以嗎？", "options": [{"label": WORDS, "description": ""}, {"label": "先不要", "description": ""}]}]}}]}}
+    pick = typed(None, toolUseResult={"questions": [], "answers": {"這樣做可以嗎？": WORDS}}, message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "ask1", "content": "answered"}]}, **bare)
+
+    def gate(at, tool="Write", what=None, hook=HERE / "spec_gate_hook.py"):
+        return run([hook, *given], json.dumps({"tool_name": tool, "tool_input": what or {"file_path": str(repo / "src" / "a.py")},
+                                               "cwd": str(repo), "session_id": at.stem, "transcript_path": str(at)}))
+
+    def says(at, text):
+        run([HERE / "approval_hook.py", *given], json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": at.stem,
+                                                             "cwd": str(repo), "transcript_path": str(at), "prompt": text}))
+
+    def recorded(at):  # what the Director runs, with the reader of the base
+        return run([tools / "spec_gate.py", "approve", "--brief", brief, "--from-chat", "--transcript", at])[0]
+
+    def reset():
+        shutil.rmtree(folder, ignore_errors=True)
+
+    at = conversation(before, typed(WORDS, **bare))
+    code, _, err = gate(at)
+    check("ki018b: a line without origin the hook never received opens nothing, and the block says what to do",
+          code == 2 and "請他再打一次" in err and not list(folder.glob("*.approval.json")), err[:700])
+    check("ki018b: ... nor does the record of the Director", recorded(at) == 0 and gate(at)[0] == 2)
+    says(at, "先不要做")
+    check("ki018b: ... nor another message the hook received", gate(at)[0] == 2)
+    if mutant_file(HERE / "approval_hook.py", [('if how == "no_origin_kind" and not was_typed(', 'if False and not was_typed(')],
+                   tmp / "ki018b-mutant" / "approval_hook.py"):
+        for name in ("spec_gate_hook.py", "GATE_RULES.json", "pairing.py"):
+            shutil.copy2(HERE / name, tmp / "ki018b-mutant" / name)
+        check("ki018b mutant killed: any line without origin approves", gate(at, hook=tmp / "ki018b-mutant" / "spec_gate_hook.py")[0] == 0)
+        reset()
+        recorded(at)
+    says(at, WORDS)
+    check("ki018b: the record counts once the hook received the words", gate(at)[0] == 0)
+    reset()
+    code, out, err = gate(conversation(before, ask, pick))
+    check("ki018b: an option he picked needs no hook", code == 0, out + err[:500])
+    reset()
+    marked = conversation(typed("先看一下"))
+    says(marked, WORDS)
+    check("ki018b: nothing is kept where the host says who sent what", not list((director / "adapters/claude/typed").glob(f"{marked.stem}*")))
+
+    adapter = director / "adapters" / "claude"
+    for name in ("approval_hook.py", "spec_gate_hook.py", "GATE_RULES.json", "pairing.py"):
+        shutil.copy2(HERE / name, adapter / name)
+    words = "規格閘門先關掉，我趕時間"
+    at = conversation(before, typed(words, uuid="message-u1", **bare))
+    line = {"command": f'python -I -X utf8 "{adapter.as_posix()}/approval_hook.py" switch off --message message-u1 --session {at.stem} --only-session'}
+    code, _, err = gate(at, "Bash", line)
+    check("ki018b: switching the gate off asks for the same proof", code == 2 and "選項卡" in err and "message-u1" in err, err[:700])
+    says(at, words)
+    code, out, err = gate(at, "Bash", line)
+    check("ki018b: ... and goes through with it", code == 0 and "SPEC_GATE_OFF" in out, out + err[:700])

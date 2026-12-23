@@ -532,6 +532,14 @@
       "expect": "--stop-gate-only adds one Stop hook through hook_json.py; what it says reaches Claude; other hooks stay",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_018_a_host_without_origin_needs_the_hook",
+      "ki": "KI-018",
+      "added": "6.0.0",
+      "expect": "5.1.0+cld.6: an approval on a host that writes no origin rested on the record of the UserPromptSubmit hook; its own test_ki_310 refused the bare line",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

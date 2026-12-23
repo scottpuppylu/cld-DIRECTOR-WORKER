@@ -2002,7 +2002,7 @@ def test_chat_approval(tmp):
 
     # 6. mutations: each check above is needed
     for n, (label, swaps, transcript, by_command) in enumerate((
-            ("a line without origin where the host writes it", [("typed - bare if marked else typed", "typed")],
+            ("a line without origin where the host writes it", [("(typed - bare, set()) if marked", "(typed, set()) if marked")],
              lambda: conversation(before, typed(WORDS, origin=None, promptSource=None)), None),
             ("a transcript anywhere", [("    return real if any(real.startswith(root) for root in roots) else None",
                                         "    return real")], lambda: conversation(typed("先看一下")), outside),
@@ -2267,7 +2267,8 @@ def test_ki_018_approval_without_origin_kind(tmp):
     user no way to approve. Expected values come from the inventory's rule: when no user line of the session transcript
     carries `origin` at all, a plain user message (not meta, sidechain, compact summary or tool result) counts and the gate
     says `CHAT_APPROVAL: DEGRADED reason=no_origin_kind`. A transcript where the host does write origin keeps the strict
-    rule (a line without it is refused). 6.0.0: the same rule, for the words the card quotes."""
+    rule (a line without it is refused). 6.0.0: the same rule, for the words the card quotes; as in 5.1.0 the prompt hook
+    must have received them, since a line of another session looks the same there (more: selftest_claude_600.py)."""
     repo, tools = project(tmp, "ki018")
     director = repo / "DIRECTOR"
     brief = director / "BRIEF.md"
@@ -2289,7 +2290,10 @@ def test_ki_018_approval_without_origin_kind(tmp):
     bare = {"origin": None, "promptSource": None}
     old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat()
     typed_before, plain_before = typed("先看一下", timestamp=old), typed("先看一下", timestamp=old, **bare)
-    code, out, err = gate(conversation(plain_before, typed(WORDS, **bare)))
+    talk = conversation(plain_before, typed(WORDS, **bare))
+    run([HERE / "approval_hook.py", *hook[1:]], json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": talk.stem,
+                                                            "cwd": str(repo), "transcript_path": str(talk), "prompt": WORDS}))
+    code, out, err = gate(talk)
     data = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
     check("ki018: no origin anywhere in the transcript: the user's yes approves", code == 0 and data.get("verified") is True,
           f"{code} {err[:600]}")
@@ -2449,7 +2453,7 @@ def test_ki_285_no_transcript_degrades(tmp):
     done = recorded()
     check("ki285: what is kept stays out of git", kept().is_file() and (kept().parent / ".gitignore").read_text(encoding="utf-8").strip() == "*")
     blind = tmp / "ki285-mutant"
-    if mutant_file(HERE / "approval_hook.py", [("        if was_typed(spec, director, brief, call, record[\"words\"]):", "        if True:")], blind / "approval_hook.py"):
+    if mutant_file(HERE / "approval_hook.py", [("        if was_typed(spec, director, brief, call[\"session_id\"], record[\"words\"]):", "        if True:")], blind / "approval_hook.py"):
         for name in ("spec_gate_hook.py", "GATE_RULES.json", "pairing.py"):
             shutil.copy2(HERE / name, blind / name)
         keep = kept().read_bytes()

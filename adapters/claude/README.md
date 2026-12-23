@@ -8,7 +8,7 @@
 | 單一 PostToolUse 分派（G3） | `post_tool_hook.py` | 同上 |
 | 寄出的訊息有沒有送達（6.0.0 KI-424） | `sent_mail.py`（規格閘門、`post_tool_hook.py`、`hook_json.py` 叫它） | 只有它懂 Claude Code 的對話紀錄和名單 |
 | 規格閘門 hook（R6，一般和小白模式都有） | `spec_gate_hook.py`、`GATE_RULES.json` | 同上 |
-| 對話裡核准規格、開關閘門 | `approval_hook.py`（規格閘門叫它核對；總監用它的 `switch` 記下使用者要關或開；也掛在 UserPromptSubmit，只在對話紀錄讀不到時留下使用者打的原句） | 這道閘門只有 cld 有 |
+| 對話裡核准規格、開關閘門 | `approval_hook.py`（規格閘門叫它核對；總監用它的 `switch` 記下使用者要關或開；也掛在 UserPromptSubmit，對話紀錄讀不到、或沒寫每一則是誰送的時，留下使用者打的原句） | 這道閘門只有 cld 有 |
 | 退回上一版後 hook 還能用（6.0.0 KI-422） | `pairing.py`（四支 hook 叫它；見「退回上一版」） | `install.py rollback` 只管 `DIRECTOR/tools` |
 | BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放），cld 不另加一層（C4S KI-263）：`settings` 項讀 `VARIANT.json` 的 `settings_replaced`，cld 的 hooks 檢查是 `GUARDS.md` 的一列 | C4V 的 cld 包一層 `<D>/adapters/claude/guard_check.py` 已拿掉；舊安裝留下的那支 `hooks.py apply` 標 UNUSED、不刪 |
 | 和基板逐檔比對 | `BASE_SYNC.json`；`base_sync_check.py` 只是入口，檢查本身是基板的 `tools/base_sync_check.py`（3.0.0 B6） | 有變體才有得比 |
@@ -30,7 +30,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 這些都由代理自己跑，不用使用者開終端機。裝好後總監看一次專案的程式：開關（功能要不要打開）寫在哪些檔，就把樣式填進 `director_work.json` 的 `requests.switch_patterns`（基板 KI-374；沒填時 `request_ledger.py` 會說它沒查什麼）。`hooks.py apply` 另外做三件事（5.0.1+cld.5；第 3 件 5.0.0）：
 
 - BOOTSTRAP 第 11 步：`<專案>/DIRECTOR/tools/guard_check.py` 是基板的（5.0.0 起由 `install.py` 放）；`hooks.py apply` 只在它不在、或還是舊的 cld 版（帶 `# dw-cld-guard-check` 標記）時放基板的進去。沒有標記的（基板的或專案自己的）不動。5.0.0 C4S（KI-263）起 cld 不再包一層：基板的 `settings` 項讀 `VARIANT.json` 的 `settings_replaced`（cld 把 PostToolUse／PostToolUseFailure 收進 `post_tool_hook.py`，不算缺）；`hooks.py apply` 在 `<D>/GUARDS.md` 寫一列「cld hooks（hooks.py check）」（只留一列），`run:` 是 `hooks.py check --guard-row`，`guard_check.py all` 會跑它。`--beginner` 而且有 `director_work.json` 時 apply 在裡面寫 `danger_guard: true`（CONFIG），之後基板的 `settings` 項就知道要 danger guard；沒有 `director_work.json` 時印 NO_CONFIG，`settings` 會把 danger_guard 列成 (not wanted)，這是已知限制。cld 工具會讀、但基板 `setup_check.py` 不認得的 `director_work.json` key 列在 `VARIANT.json` 的 `config_keys`（KI-273），`setup` 項不會把它們當打錯。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放檔的是受信任的安裝工具，和 `install.py` 一樣。
-- 在 UserPromptSubmit 裝 `approval_hook.py`（6.0.0 改法，KI-285、KI-372）：它不判斷使用者的話是什麼意思。平常什麼都不做；只有 Claude Code 指名的對話紀錄讀不到時，才把使用者打的原句、時間和卡片當時要做的事存在 `<D>/adapters/claude/typed/`（git 不收，代理不能寫）。紀錄讀得到了就自動拿掉。
+- 在 UserPromptSubmit 裝 `approval_hook.py`（6.0.0 改法，KI-285、KI-372）：它不判斷使用者的話是什麼意思。平常什麼都不做；只有 Claude Code 指名的對話紀錄讀不到，或裡面沒有一則使用者訊息寫明是誰送的（KI-018），才把使用者打的原句、時間和卡片當時要做的事存在 `<D>/adapters/claude/typed/`（git 不收，代理不能寫）。紀錄讀得到又有寫明了，就自動拿掉。
 - 寫 git 的 `post-checkout` hook（`<git 共用資料夾>/hooks/post-checkout`，標記 `dw-cld-worktree-hooks`，5.0.0 P2-9）：之後才開的 worktree（`worktree.py open`、Claude Code 自己開的、直接打 `git worktree add`）一開好，git 就照同樣的 `--tools`／`--brief`／`--beginner`／`--` 選項替它跑 `hooks.py apply`，新 worktree 一樣有閘門。這個 hook 永遠不讓 checkout 失敗。專案自己的 `post-checkout`（沒有標記）不換掉，設了 `core.hooksPath` 也不寫，兩種都印 WARN：開完 worktree 要再跑一次 `hooks.py apply`。
 
 ## 需要的版本
@@ -85,7 +85,7 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 
 讀不到使用者的話時不會悄悄放行，也不會卡死：
 
-- 對話紀錄裡沒有任何一則使用者訊息帶 `origin`（舊的 Claude Code，KI-018）：使用者打的那一則照樣算，閘門印 `CHAT_APPROVAL: DEGRADED reason=no_origin_kind`。只要有一則帶 `origin`，沒帶的就不算使用者的。由 `test_ki_018_approval_without_origin_kind` 驗。
+- 對話紀錄裡沒有任何一則使用者訊息帶 `origin`（舊的 Claude Code，KI-018）：掛鉤當場收到過的那一則才算，和 5.1.0 一樣，因為別的對話送來的訊息在這種紀錄裡長得一樣；閘門印 `CHAT_APPROVAL: DEGRADED reason=no_origin_kind`。用選項卡點選的不用靠掛鉤。關閉規格閘門也照這個規則。只要有一則帶 `origin`，沒帶的就不算使用者的。由 `test_ki_018_approval_without_origin_kind`、`test_ki_018_a_host_without_origin_needs_the_hook` 驗。
 - 對話紀錄檔已經不在或打不開（KI-285）：總監跑 `approve --from-chat`，紀錄寫成 `UNVERIFIED`。閘門拿 UserPromptSubmit 掛鉤留下的原句核對：那一則整句就是卡上抄的話，而且他說的時候卡片要做的事和現在一樣，才放行並印 `DEGRADED reason=no_transcript`，總監在回報裡講明。只有總監自己記的不算；擋下時會說怎麼辦（請使用者看完卡再打一次）。對話紀錄讀得到時，`UNVERIFIED` 的紀錄不算。
 - 對話紀錄資料夾搬到別的磁碟、原位置留連結（junction／symlink）也認得（5.1.0，KI-284）。
 
@@ -118,7 +118,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 14. 對話裡核准防的是「代理自己核准自己的規格」，不是存心繞過：規格通過後 shell 什麼檔都能寫（第 1 點），所以之後的版次，代理可以用 shell 在對話紀錄資料夾自己造一行假的使用者訊息。閘門的 Write／Edit 擋得住，shell 擋不住。總監把使用者的話讀錯（把反問當同意）也擋不住；`READ_FIRST` 會把之後的話整則列給它讀，紀錄留有原文。
 15. 核准在下一個要等規格的動作才核對，那時使用者那則訊息應該已經寫進對話紀錄。UserPromptSubmit 和寫對話紀錄的先後，官方文件沒寫，也沒有實測；設計不靠這個順序（下面「官方文件查到的和還沒證實的」第 3 項）。
 16. 使用者的一句話核准過一版之後，不能拿來核准下一版：他說的話要在卡片最後一次修改和上一次核准之後。
-17. 降級核對（KI-018、KI-285）比平常的核對弱：在不寫 `origin` 的版本，別的來源送進來、又沒標 `isMeta` 的使用者訊息分不出來；對話紀錄不見時，靠的是掛鉤當場留下的那一句，看不到他之後在別處說過什麼。兩種都印 `DEGRADED`，要寫進回報。
+17. 降級核對（KI-018、KI-285）比平常的核對弱：在不寫 `origin` 的版本，或對話紀錄不見時，靠的是掛鉤當場留下的那一句；紀錄不見時還看不到他之後在別處說過什麼。兩種都印 `DEGRADED`，要寫進回報。
 18. 間接執行（L5，5.0.0 KI-053～055）：規格通過後，核准指令藏在 `bash -c`／`eval`／`iex` 的字串裡、執行程式寫成變數（`$PY spec_gate.py approve`）或包在 PowerShell `-EncodedCommand` 裡，一樣擋；`$(...)`、反引號這類拆不開的整行，只要文字裡看得到 `spec_gate … approve` 或 `approval_hook` 也擋。看不到的抓不到：寫在腳本檔裡再跑（`bash x.sh`、`cat x.sh | bash`）、用字串拼出指令名或檔名。影響有限：對不到使用者說過的話，手動跑的核准不會打開閘門（cld.4）。另一道是基板 hook_guard 的 `INDIRECT`（`--runtime-guard` 裝的）：執行時才知道指令名的那一行（`$(...)` 或反引號當指令、`eval` 一個展開、`iex` 一個變數、文字接管線給 `bash`、`-EncodedCommand`）直接擋，沒設過的 `$NAME` 當指令會先問。
 19. 刪 session 的檢查（KI-166）看的是命令列上寫出來的路徑：用 Python 之類的程式刪、路徑用變數組出來、或整行拆不開，都看不到；基板 G54（`--runtime-guard` 裝的 hook_guard）是另一道。
 

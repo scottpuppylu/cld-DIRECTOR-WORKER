@@ -34,7 +34,7 @@
 - `post_tool_hook.py` 遮住密鑰時加一句「只有顯示被遮，檔案沒變」。
 - `hooks.py apply --only-this` 寫進 `GUARDS.md` 的那一列也帶 `--only-this`，之後檢查不會跑去看別的工作樹。
 - 印給人照跑的指令，路徑都加雙引號（KI-381）：`GUARDS.md` 那一列的重建指令、`doctor.py` 印的修復指令。專案路徑有空白時照樣能跑。
-- KI-285、KI-372：UserPromptSubmit 的 `approval_hook.py` 留著，但不再看使用者打了什麼句子。只有對話紀錄讀不到時，它才留下他打的原句；閘門拿原句和卡上抄的話比對，對得上才放行。只有總監自己記的不算。
+- KI-285、KI-372：UserPromptSubmit 的 `approval_hook.py` 留著，但不再看使用者打了什麼句子。對話紀錄讀不到，或舊版 Claude Code 沒寫每一則是誰送的（KI-018），它才留下他打的原句；閘門拿原句和卡上抄的話比對，對得上才放行。只有總監自己記的不算。
 - KI-422：`install.py rollback` 退回 5.1.0 之後，cld 的 hook 還能用。`hooks.py apply` 換檔前先留下舊檔，退回後 hook 把呼叫交給舊檔，擋和放跟舊版一樣；`hooks.py check` 印 `OLD_TOOLS` 和要跑的那一行。
 - KI-419：守門入口改啟動基板的 `safe_hook_guard.py`，守門本身壞掉時讀檔、存檔和修復照走，救不回來的動作照擋。
 - KI-427：規格閘門讀對話紀錄改成一行一行讀，只留要核對的那幾則。200 MB 的紀錄，每次核對用不到 100 MB。

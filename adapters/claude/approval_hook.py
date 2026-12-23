@@ -19,8 +19,10 @@ Approving the brief (the spec gate asks settle() when a call waits for the brief
   No transcript can be read (KI-285: moved, cleaned, locked): the same command records the words UNVERIFIED. The gate takes
   that record, saying CHAT_APPROVAL: DEGRADED reason=no_transcript, when the UserPromptSubmit hook below kept a message of
   this conversation that is these words, sent while the card asked for the same (its status and confirmation lines aside);
-  the Director's own record alone is worth nothing. While the transcript can be read, an unverified record is worth nothing. A host that writes no origin on any user line (KI-018): a typed line counts, and the gate
-  says DEGRADED reason=no_origin_kind; as soon as one user line has an origin, a line without it is not the user's.
+  the Director's own record alone is worth nothing. While the transcript can be read, an unverified record is worth nothing.
+  A host that writes no origin on any user line (KI-018): a line of another session looks like the user's there, so a typed
+  line counts when the same hook kept it, and the gate says DEGRADED reason=no_origin_kind (an option he picked counts by
+  itself); as soon as one user line has an origin, a line without it is not the user's.
 
 Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354). Off is less protection, so it rests on the user's words: the spec
 gate lets the Director run it for this conversation only (--only-session) when consented_off() finds the facts, and keeps
@@ -40,8 +42,8 @@ newest one that covers a conversation counts. Then nothing waits for the brief t
 A subagent or a worker can do neither, nor approve (the gate stops it). Records of 5.0.0 - 5.1.0 stay valid.
 
 As a UserPromptSubmit hook (hooks.py apply writes the entry; the one of 5.0.0 - 5.1.0 is the same) this file looks at no
-sentence: while Claude Code names a transcript that cannot be read, it keeps what the user typed, when, and what the card
-asked for, in <D>/adapters/claude/typed/<session>.jsonl (the gate lets no tool write there). Once the transcript can be read
+sentence: while Claude Code names a transcript that cannot be read or that marks no user line, it keeps what the user typed, when, and what the card
+asked for, in <D>/adapters/claude/typed/<session>.jsonl (the gate lets no tool write there). Once the transcript says who sent what
 that file is taken away. It never blocks a prompt; what it cannot keep it says. Limits: a Director who misreads the user is not caught here; the whole message is on record.
 Standard library only.
 """
@@ -56,6 +58,7 @@ import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+NO_ORIGIN = "這個對話的紀錄沒有寫每一則是誰送的（別的對話送來的也長一樣）"
 SWITCH_KIND, SWITCH = "dw-cld-spec-gate-switch", "SPEC_GATE_SWITCH.json"  # 5.1.0 KI-286
 ROLE_ENV = "DW_SESSION_ROLE"
 GATE_NAME = "規格閘門"  # what a question about switching it off has to name, as a branch to delete is named by its name
@@ -124,6 +127,7 @@ class HumanLines:
     def __init__(self, spec, consent, words="", brief=None):
         self.base = spec.load_transcript_reader()
         self.spec, self.consent, self.want, self.brief, self.no_origin = spec, consent, spec.squash(words), brief, False
+        self.bare = set()  # lines nobody vouches for: typed, no origin, on a host that writes none
         self.TOOL_MAP, self.PATH_FIELDS, self.is_user = self.base.TOOL_MAP, self.base.PATH_FIELDS, self.base.base_is_user
 
     def __str__(self):
@@ -144,7 +148,7 @@ class HumanLines:
                 if entry.get("type") != "attachment" and not said.get("card") and not isinstance(entry.get("origin"), dict):
                     bare.add(seq)
         self.no_origin = not marked and bool(bare)
-        typed = typed - bare if marked else typed
+        typed, self.bare = (typed - bare, set()) if marked else (typed, bare)
         for m in self.base.claude_stream(source, results=False):
             if m.get("role") == "user":
                 if m.get("kind") == "option_pick" or (m.get("meta") or {}).get("seq") in typed:
@@ -164,11 +168,37 @@ def human_reader(spec, words="", brief=None):
     return HumanLines(spec, load(pathlib.Path(spec.__file__).parent / "consent.py", "dw_cld_consent"), words, brief)
 
 
+def rests_on(spec, transcript, words):
+    """How a message a person sent in this transcript holds these words (spaces and quote marks ignored): "origin" (the host
+    marked it, or he picked it), "no_origin_kind" (only a line without a mark, on a host that writes none), None (nobody did)."""
+    reader, found = human_reader(spec, words), None
+    for m in reader.messages(transcript) if reader.want else ():
+        if reader.is_user(m) and reader.want in spec.squash(str(m.get("content") or "")):
+            if m.get("kind") == "option_pick" or (m.get("meta") or {}).get("seq") not in reader.bare:
+                return "origin"
+            found = "no_origin_kind"
+    return found
+
+
 def said_by_user(spec, transcript, words):
-    """Does a message a person sent in this transcript hold these words (spaces and quote marks ignored)?"""
-    reader = human_reader(spec, words)
-    return bool(reader.want) and any(reader.is_user(m) and reader.want in spec.squash(str(m.get("content") or ""))
-                                     for m in reader.messages(transcript))
+    return rests_on(spec, transcript, words) is not None
+
+
+def unmarked(transcript):
+    """Is there a user line in this transcript and none of them says who sent it (KI-018)? It ends at the first that does."""
+    bare = False
+    with open(transcript, "rb") as handle:
+        for raw in handle:
+            if b'"origin"' in raw or not bare and b'"user"' in raw:
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") == "user":
+                    if isinstance(entry.get("origin"), dict):
+                        return False
+                    bare = bare or not (entry.get("isMeta") or entry.get("isSidechain") or "toolUseResult" in entry)
+    return bare
 
 
 # ---- the gate's question: did the user approve this brief? ---------------------------------------------------------
@@ -207,8 +237,8 @@ def keep_typed(call, a):
     """The UserPromptSubmit hook: see the top of this file. -> a line to show, or None."""
     if not isinstance(call, dict) or call.get("hook_event_name") != "UserPromptSubmit" or os.environ.get("DW_HOOK_SAMPLE") or not isinstance(call.get("session_id"), str):
         return None
-    path = typed_path(a.director, call["session_id"])
-    if gone_from(call) is None:
+    path, source = typed_path(a.director, call["session_id"]), call.get("transcript_path")
+    if gone_from(call) is None and not (isinstance(source, str) and os.path.isfile(source) and unmarked(source)):
         if path.is_file():
             path.unlink()
         return None
@@ -227,14 +257,26 @@ def keep_typed(call, a):
     return None
 
 
-def was_typed(spec, director, brief, call, words):
-    """Did the hook keep these words as a whole message of this conversation, sent for the card as it asks now?"""
+def kept(director, session):
+    """What the hook kept of this conversation."""
     try:
-        rows = [json.loads(line) for line in typed_path(director, call["session_id"]).read_text(encoding="utf-8").splitlines()]
+        return [json.loads(line) for line in typed_path(director, session).read_text(encoding="utf-8").splitlines()]
     except (OSError, ValueError):
-        return False
+        return []
+
+
+def was_typed(spec, director, brief, session, words):
+    """Did the hook keep these words as a whole message of this conversation, sent for the card as it asks now?"""
     want, card = spec.plain(words), asked_for(spec, brief)
-    return bool(want and card) and any(spec.plain(row.get("text")) == want and row.get("card") == card for row in rows)
+    return bool(want and card) and any(spec.plain(row.get("text")) == want and row.get("card") == card
+                                       for row in kept(director, session))
+
+
+def type_again(why, again):
+    return (f"{why}，掛鉤也沒有收到使用者打過這句話，所以還不算。下一步：\n"
+            "    1. 把卡貼給使用者看，請他再打一次同意的話（卡寫好之後打的才算；他不用跑指令）\n"
+            f"    2. 把他那則訊息整句抄進「使用者確認原話」，再跑 {again}\n"
+            "    3. 他是在別的、讀得到的對話說的：同一行後面加 --transcript <projects 裡那個對話的 .jsonl>")
 
 
 def backed(spec, record, path, call, again, brief=None, director=None):
@@ -250,15 +292,16 @@ def backed(spec, record, path, call, again, brief=None, director=None):
             return False, "核准引用的對話紀錄不在 Claude Code 的 projects 資料夾裡"
         if not os.path.isfile(real) or not readable(real):
             return True, "no_transcript"  # it was read when the record was made
-        return (True, "origin") if said_by_user(spec, real, record["words"]) else (
-            False, "對話紀錄裡沒有使用者說過這句話（只有助理、別的對話或工具輸出有）")
+        how = rests_on(spec, real, record["words"])
+        if how is None:
+            return False, "對話紀錄裡沒有使用者說過這句話（只有助理、別的對話或工具輸出有）"
+        if how == "no_origin_kind" and not was_typed(spec, director, brief, pathlib.Path(real).stem, record["words"]):
+            return False, type_again(NO_ORIGIN, again)
+        return True, how
     if gone_from(call):  # KI-285: Claude Code itself names a file that cannot be read
-        if was_typed(spec, director, brief, call, record["words"]):
+        if was_typed(spec, director, brief, call["session_id"], record["words"]):
             return True, "no_transcript"
-        return False, ("讀不到這個對話的紀錄，掛鉤也沒有收到使用者打過這句話，所以還不算。下一步：\n"
-                       "    1. 把卡貼給使用者看，請他再打一次同意的話（卡寫好之後打的才算；他不用跑指令）\n"
-                       f"    2. 把他那則訊息整句抄進「使用者確認原話」，再跑 {again}\n"
-                       "    3. 他是在別的、讀得到的對話說的：同一行後面加 --transcript <projects 裡那個對話的 .jsonl>")
+        return False, type_again("讀不到這個對話的紀錄", again)
     return False, (f"這筆核准沒有對過對話紀錄（UNVERIFIED），所以還不算。下一步由你做，使用者不用動手：\n"
                    f"    1. 使用者說過同意：跑 {again}\n"
                    "    2. 是在別的對話說的：同一行後面加 --transcript <projects 裡那個對話的 .jsonl>\n"
@@ -294,6 +337,9 @@ def settle(spec, common, brief, folder, status, call=None, director=None):
     if not os.path.isfile(transcript) or not readable(transcript):
         return False, [*refused, "  - NO_CHAT_APPROVAL: 讀不到這個對話的紀錄，程式對不到使用者的話；使用者真的確認過，就跑："
                        f"\n    {approve_command(spec, brief, folder)}"]
+    if unmarked(transcript) and rests_on(spec, transcript, words) == "no_origin_kind" and not was_typed(
+            spec, director or pathlib.Path(brief).parent, brief, pathlib.Path(transcript).stem, words):
+        return False, [*refused, f"  - NO_CHAT_APPROVAL: {type_again(NO_ORIGIN, approve_command(spec, brief, folder))}"]
     reader = human_reader(spec, words, brief)
     status, lines = spec.check(brief, folder, approve=True, from_chat=True, transcript=transcript, reader=reader)
     if status != "PASS":
@@ -314,7 +360,7 @@ def degraded(how):
                 "the message the prompt hook kept when he sent it: name it in the report)"]
     if how == "no_origin_kind":
         return ["CHAT_APPROVAL: DEGRADED reason=no_origin_kind (this Claude Code writes no origin on transcript lines; "
-                "approved on a typed line without one)"]
+                "approved on a typed line without one, which the prompt hook kept, or on an option he picked)"]
     return []
 
 
@@ -403,6 +449,11 @@ def consented_off(call, director, tools, message):
     consent.own_kind(action["kind"], lambda words, cwd: action)  # the base takes an action of this platform (KI-418)
     cwd = call.get("cwd") if isinstance(call.get("cwd"), str) else None
     try:
+        if unmarked(source):  # KI-018: the hook that kept his message is what tells it from one of another session
+            told = consent.spoken(consent.place(source, message)[0]) or {}
+            if not told.get("card") and " ".join(str(told.get("text")).split()) not in [
+                    " ".join(str(row.get("text")).split()) for row in kept(director, session)]:
+                return f"{NO_ORIGIN}，掛鉤也沒有收到使用者打過訊息 {message}。用選項卡問他一次，他點選的就算"
         if any(r.get("message_id") == message and r["want"] == "off" for r in decisions(read_record(switch_path(director)))):
             return f"訊息 {message} 已經關過一次；同意只算那一次，要再關就再問使用者"
         mine = [g for g in off_grants(consent, cwd, action)[1] if g["message"]["id"] == message]
