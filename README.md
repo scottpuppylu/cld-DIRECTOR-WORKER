@@ -42,31 +42,34 @@
 
 ## 檔案地圖
 
-必讀鏈的順序見啟動提示詞第 1 點；標「每輪必讀」的四份，恢復、換新 session 也讀。上限和量法：`tools/README.md` 的 `memory_size_check.py`。
+總監只讀這條鏈：本檔 → `BOOTSTRAP.md` → 標「每輪必讀」的四份（恢復、換 session 也讀）；小白模式加 `docs/12a`。上限 24 KB（`docs/09`）。其他照「何時讀」。
 
-| 檔案 | 何時讀 |
-|---|---|
-| `README.md`（本檔）、`BOOTSTRAP.md` | 第一次 |
-| `PURPOSE.md`（初衷，總監維護） | 談需求前；改規則、工具、範本前 |
-| `docs/01_roles_authority.md` | **每輪必讀** |
-| `docs/02_work_orders_gates.md` | 派工、裁決時 |
-| `docs/03_communication.md` | **每輪必讀** |
-| `docs/04_quota_efficiency.md` | 設定時、每週複查時 |
-| `docs/05_models_effort.md` | 開新工作線時 |
-| `docs/06_resume_lossless.md` | **每輪必讀**（恢復時） |
-| `docs/06b_on_demand_procedures.md` | 恢復、建機制、刪檔時 |
-| `docs/07_quality_gates.md` | 審查成品時；含常識閘門、修正上限、第 5a 節領域審查 |
-| `docs/08_safety_rules.md` | **每輪必讀** |
-| `docs/09_memory.md` | 每週、超過門檻時 |
-| `docs/10_lessons_learned.md` | 寫新規則前 |
-| `docs/11_claude_desktop.md` | 在 Desktop 上時 |
-| `docs/12a_before_brief.md` | 小白模式第一輪 |
-| `docs/12_chat_to_product.md` | 談需求、開選擇題、寫工單時 |
-| `docs/13_bootstrap_details.md` | 建置做到那一步時 |
-| `docs/14_user_guide.md` | 回答使用者的問題時 |
-| `docs/15_upgrading.md` | 升級時，連同 `VERSION`、`CHANGELOG.md` |
-| `templates/`（清單見 `docs/14_user_guide.md`）、`director_work.example.json` | 建置與派工時 |
-| `tools/` | 見 `tools/README.md` |
+| 檔案 | 內容 | 何時讀 |
+|---|---|---|
+| `README.md` | 啟動提示詞、檔案地圖 | 第一次 |
+| `PURPOSE.md` | 初衷（總監維護） | 談需求、改規則前 |
+| `BOOTSTRAP.md` | 建置步驟 | 第一次 |
+| `docs/01_roles_authority.md` | 角色、權限 | **每輪必讀** |
+| `docs/02_work_orders_gates.md` | 工單、報告、裁決 | 派工、裁決時 |
+| `docs/03_communication.md` | 訊息、待決頁 | **每輪必讀** |
+| `docs/04_quota_efficiency.md` | 額度 | 設定、每週複查時 |
+| `docs/05_models_effort.md` | 模型、思考程度 | 開新工作線時 |
+| `docs/06_resume_lossless.md` | 接續檔、每輪第一步 | **每輪必讀**（恢復時） |
+| `docs/06b_on_demand_procedures.md` | 恢復、重建機制、喚醒、刪檔 | 這些事發生時 |
+| `docs/07_quality_gates.md` | 常識閘門、修正上限、第 5a 節領域審查 | 審查成品時 |
+| `docs/08_safety_rules.md` | 要核准的事、禁令 | **每輪必讀** |
+| `docs/09_memory.md` | 記憶整理 | 每週、超過門檻時 |
+| `docs/10_lessons_learned.md` | 教訓、規則的理由 | 寫新規則前 |
+| `docs/11_claude_desktop.md` | Desktop 的工具 | 在 Desktop 上時 |
+| `docs/12a_before_brief.md` | 貼卡、鎖卡 | 小白模式第一輪 |
+| `docs/12_chat_to_product.md` | 兩種模式、初衷卡 | 談需求、選擇題、寫工單時 |
+| `docs/13_bootstrap_details.md` | 建置各步做法 | 做到那一步時 |
+| `docs/14_user_guide.md` | 使用者說明、名詞、防護 | 回答使用者時 |
+| `docs/15_upgrading.md` | 怎麼升 | 升級時 |
+| `templates/` | 範本（清單見 `docs/14`） | 建置、派工時 |
+| `tools/` | 工具 | 見 `tools/README.md` |
+| `director_work.example.json` | 工具設定範例 | 建置時 |
+| `VERSION`、`CHANGELOG.md` | 版號、各版改了什麼 | 建置、升級時 |
 
 ## 所屬系列
 
