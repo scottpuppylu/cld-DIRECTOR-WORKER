@@ -52,7 +52,7 @@ def test_ki_419_the_installed_guard_when_it_is_broken(tmp):
 
     def ask(tool, given):
         call = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(repo), "tool_name": tool, "tool_input": given})
-        out = [subprocess.run(shlex.split(c), input=call, capture_output=True, text=True, encoding="utf-8", timeout=120) for c in entries]
+        out = [subprocess.run(shlex.split(c), input=call, capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=repo) for c in entries]
         return [2 if '"deny"' in p.stdout else p.returncode for p in out], " ".join(p.stderr + p.stdout for p in out)  # the danger entry answers in JSON
     for command in ("git push origin main", "git branch -D feature-x"):
         codes, said = ask("Bash", {"command": command})
@@ -246,3 +246,75 @@ def test_ki_426_waiting_seen_through_the_dispatcher(tmp):
         seen.append((code, answer(out).get("additionalContext", "")))
     check("ki426: reading one log again and again with Read brings the hint to the model", all(c == 0 for c, _ in seen)
           and any("等" in t and "NOT_CHECKED" not in t for _, t in seen), seen)
+
+
+def test_ki_425_a_long_subagent_is_told_and_so_is_the_director(tmp):
+    """KI-425, cld: Claude Code gives a hook of a subagent agent_id and the main conversation's transcript_path; the subagent's own conversation
+    is <session>/subagents/agent-<id>.jsonl beside it. After 150 answers the installed hooks tell it once, in additionalContext, and the Director hears it with
+    his next tool call; a short one, and one whose file is not there, hear nothing. Nothing is stopped."""
+    repo, tools, _ = cld_hooks_project(tmp, "long600", "--runtime-guard", "--danger-guard")
+    (repo / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log" + chr(10), encoding="utf-8")
+    entries = commands(settings(repo), "PreToolUse")
+    main = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "D--long" / "s1.jsonl"
+    side = main.with_suffix("") / "subagents"
+    side.mkdir(parents=True)
+    main.write_text(json.dumps({"type": "user", "uuid": "u", "origin": {"kind": "human"}, "message": {"role": "user", "content": "開始"}}, ensure_ascii=False) + chr(10), encoding="utf-8")
+    for name, count in (("a1b2c3d4e5f60", 160), ("a9b2c3d4e5f60", 20)):
+        (side / f"agent-{name}.jsonl").write_text("".join(json.dumps({"type": "assistant", "isSidechain": True, "message": {"id": f"msg_{n}", "role": "assistant", "content": "x" * 50}}) + chr(10)
+                                                          for n in range(count)), encoding="utf-8")
+
+    def ask(**more):
+        call = json.dumps(dict({"hook_event_name": "PreToolUse", "session_id": "s1", "transcript_path": str(main), "cwd": str(repo),
+                                "tool_name": "Bash", "tool_input": {"command": "git status"}}, **more))
+        done = [subprocess.run(shlex.split(c), input=call, capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=repo) for c in entries]
+        said = [str(answer(p.stdout).get("additionalContext") or "") for p in done]
+        return [p.returncode for p in done], [t for t in said if "H-425" in t or "子代理 a1b2c3d4e5f60" in t]
+    code, said = ask(agent_id="a1b2c3d4e5f60", agent_type="general-purpose")
+    check("ki425 cld: a long subagent is told once by all its hooks together, and goes on", set(code) == {0} and len(said) == 1 and "160 步" in said[0], (code, said))
+    check("ki425 cld: not again", ask(agent_id="a1b2c3d4e5f60")[1] == [])
+    code, said = ask()
+    check("ki425 cld: the Director hears of it with his next call", set(code) == {0} and len(said) == 1 and "子代理 a1b2c3d4e5f60" in said[0], (code, said))
+    for agent in ("a9b2c3d4e5f60", "a0000000000ff"):
+        code, said = ask(agent_id=agent)
+        check(f"ki425 cld: {agent}: nothing to say", set(code) == {0} and not said, (code, said))
+
+
+def test_ki_405_every_reminder_has_a_row(tmp):
+    """KI-405, cld: the README says for every reminder of the base how it reaches Claude. A new one without a row fails here."""
+    text = (HERE / "README.md").read_text(encoding="utf-8")
+    table = text.split("### 每一種提醒怎麼送到 Claude", 1)[-1].split("\n### ", 1)[0]
+    found = set()
+    for name in ("rule_hints.py", "stop_gate.py", "audit_log.py", "lang_check.py"):
+        for node in ast.walk(ast.parse((TOOLS / name).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"H-\d+[A-Z]?", node.value):
+                found.add(node.value)
+    named = set(re.findall(r"H-\d+[A-Z]?", table))
+    check("ki405 table: every reminder of the base has a row", len(found) > 12 and not found - named, sorted(found - named))
+    for tool in ("stop_gate.py", "round_check.py", "lang_check.py", "poll_hint.py", "inject_scan.py", "audit_log.py", "usage_line.py", "pause_ctl.py",
+                 "hook_guard.py", "resume_inject.py", "handoff.py", "heard.py", "sent_mail.py", "notices.py"):
+        check(f"ki405 table: {tool} is in it", tool in table)
+
+
+def test_ki_405_adding_only_the_stop_check(tmp):
+    """KI-405, cld: setup_project_settings.py --stop-gate-only adds the Stop hook through hook_json.py, so what it says reaches Claude and
+    not only the screen; the hooks already there stay."""
+    repo, tools, hooks = cld_hooks_project(tmp, "only600")
+    before = settings(repo)
+    config = repo / "DIRECTOR" / "director_work.json"
+    config.write_text(json.dumps({"schema": "dw-config/1", "language": {"user": "zh-TW"}}), encoding="utf-8")
+    line = [tools / "setup_project_settings.py", "--repo", repo, "--config", config, "--stop-gate-only"]
+    code, out, _ = run(line)
+    check("ki405 only: without --apply it only reports", code == 0 and "REPORT" in out and settings(repo) == before, out[-300:])
+    code, out, err = run(line + ["--apply"])
+    now = settings(repo)
+    stops = commands(now, "Stop")
+    check("ki405 only: one Stop hook, through hook_json.py; the others stay", code == 0 and "STOP_GATE: SET" in out and len(stops) == 1
+          and "hook_json.py" in stops[0] and {k: v for k, v in now["hooks"].items() if k != "Stop"} == before["hooks"], (out[-300:], err[-300:], stops))
+    talk = conversation({"type": "user", "uuid": "u1", "origin": {"kind": "human"}, "message": {"role": "user", "content": "做完它"}},
+                        {"type": "assistant", "uuid": "a1", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "好"}]}})
+    done = subprocess.run(shlex.split(stops[0]), input=json.dumps({"hook_event_name": "Stop", "session_id": talk.stem, "cwd": str(repo), "transcript_path": str(talk),
+                          "last_assistant_message": "全部完成了，測試都通過。"}), capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=repo)
+    said = json.loads(done.stdout) if done.stdout.strip().startswith("{") else {}
+    reached = said.get("reason") if said.get("decision") == "block" else (said.get("hookSpecificOutput") or {}).get("additionalContext")
+    check("ki405 only: what it says reaches Claude", done.returncode == 0 and bool(reached), (done.stdout[-600:], done.stderr[-300:]))
+    check("ki405 only: hooks.py check still passes", run(hooks + ["check", "--repo", repo, "--tools", tools])[0] == 0)

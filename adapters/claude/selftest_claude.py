@@ -2084,7 +2084,8 @@ def test_guard_check(tmp):
     check("guard_check: a second apply keeps one row", len(row()) == 1, row())
     data = settings(repo)
     approvals = entries_of(data, "UserPromptSubmit", "approval_hook.py")
-    check("guard_check: apply puts no approval entry in (6.0.0: no program reads the user's sentences)", not approvals, approvals)
+    check("guard_check: apply puts one approval_hook.py entry in (keeps the user's words while no transcript can be read)",
+          len(approvals) == 1, approvals)
     command = "python DIRECTOR/tools/guard_check.py"
     verdict, codes = pre_tool_verdict(data, pre_call(repo, "Bash", {"command": command}), repo)
     check("guard_check: the gate lets tools/guard_check.py run before the brief passes", verdict == "allow", codes)
@@ -2390,7 +2391,10 @@ def test_ki_285_no_transcript_degrades(tmp):
     """5.1.0 KI-285: the session's transcript is gone or cannot be read: the user's yes was refused and saying it again did
     not help (nothing to check against). Expected: the gate names the command that records the words; its record is enough
     while Claude Code itself names a transcript that cannot be read, said as DEGRADED. A record changed by hand, a record
-    with a transcript that can be read, a call that names no transcript stay refused, and the refusal says how to go on."""
+    with a transcript that can be read, a call that names no transcript stay refused, and the refusal says how to go on.
+    6.0.0: the Director's record alone opens nothing, as in 5.1.0 (then only what the prompt hook had received counted):
+    the hook keeps the message, the gate compares it with the card's words. Not kept while the transcript can be read;
+    not the user's: a line of the host; not for this card: the card asked for something else then, or more was said."""
     repo, hook, _ = prelock_gate(tmp, "ki285")
     brief, tools = repo / "DIRECTOR" / "BRIEF.md", repo / "DIRECTOR" / "tools"
     folder = brief.parent / "brief-history"
@@ -2416,7 +2420,45 @@ def test_ki_285_no_transcript_degrades(tmp):
             shutil.rmtree(folder)
         return run(shlex.split(command)[4:], env=dict(os.environ, CLAUDE_CODE_SESSION_ID=gone.stem))
 
+    sent = [HERE / "approval_hook.py", *hook[1:]]
+
+    def says(text, transcript=gone, prompt_hook=sent):
+        return run(prompt_hook, json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": transcript.stem, "cwd": str(repo),
+                                            "transcript_path": str(transcript), "prompt": text}))
+
+    kept = lambda transcript=gone: brief.parent / "adapters" / "claude" / "typed" / f"{transcript.stem}.jsonl"  # noqa: E731
+    recorded()
+    code, _, err = gate()
+    check("ki285: the Director's own record alone opens nothing; the block says how to go on", code == 2 and "請他再打一次" in err, err[:900])
+    for label, text in (("a line of the host", f"<task-notification>{WORDS}</task-notification>"), ("a no", "先不要做"),
+                        ("more than the card quotes", WORDS + "，但是標題換掉")):
+        done = says(text)
+        recorded()
+        code, _, err = gate()
+        check(f"ki285: {label} opens nothing", done[0] == 0 and not (done[1] + done[2]).strip() and code == 2, (done, code, err[:300]))
+    brief.write_text(SPEC_OK.replace("- 一句話：", "- 一句話：別的東西，"), encoding="utf-8")
+    check("ki285: (the other card really asks for something else)", brief.read_text(encoding="utf-8") != SPEC_OK)
+    says(WORDS)
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    recorded()
+    check("ki285: a yes to what the card asked before opens nothing", gate()[0] == 2)
+    code, _, err = gate(tool="Write", given={"file_path": str(kept()), "content": "x"})
+    check("ki285: no tool writes what the hook keeps", code == 2 and "self:" in err, err[:300])
+    check("ki285: ... nor runs the hook", gate(tool="Bash", given={"command": f'echo x | python "{sent[0].as_posix()}" --tools a --brief b --director c'})[0] == 2)
+    says(WORDS)
     done = recorded()
+    check("ki285: what is kept stays out of git", kept().is_file() and (kept().parent / ".gitignore").read_text(encoding="utf-8").strip() == "*")
+    blind = tmp / "ki285-mutant"
+    if mutant_file(HERE / "approval_hook.py", [("        if was_typed(spec, director, brief, call, record[\"words\"]):", "        if True:")], blind / "approval_hook.py"):
+        for name in ("spec_gate_hook.py", "GATE_RULES.json", "pairing.py"):
+            shutil.copy2(HERE / name, blind / name)
+        keep = kept().read_bytes()
+        kept().unlink()
+        check("ki285 mutant killed: the Director's own record opens the gate", run([blind / "spec_gate_hook.py", *hook[1:]], json.dumps({
+            "tool_name": "Write", "tool_input": {"file_path": str(repo / "src" / "a.py")}, "cwd": str(repo), "session_id": gone.stem,
+            "transcript_path": str(gone)}))[0] == 0)
+        done = recorded()
+        kept().write_bytes(keep)
     code, out, err = gate()
     check("ki285: ... then the gate opens, DEGRADED reason=no_transcript, kept in the record", done[0] == 0 and code == 0
           and "CHAT_APPROVAL: DEGRADED reason=no_transcript" in out and json.loads(
@@ -2424,6 +2466,9 @@ def test_ki_285_no_transcript_degrades(tmp):
     code, out, err = gate()
     check("ki285: ... the next call just runs", code == 0 and "DEGRADED" not in out, f"{code} {out[-200:]}{err[-200:]}")
     here = conversation(typed("先看一下"))
+    kept(here).write_text("{}\n", encoding="utf-8")
+    says(WORDS, here)
+    check("ki285: nothing is kept while the transcript can be read, and what was is taken away", not kept(here).exists())
     for label, transcript, more in (("this conversation can be read", here, {}), ("the call names no transcript", None, {}),
                                     ("the call names another session's file", gone, {"session_id": "s-other"})):
         recorded()
@@ -3750,8 +3795,8 @@ def test_c4v_variant_json(tmp):
     data = json.loads(variant.read_text(encoding="utf-8")) if variant.is_file() else {}
     check("variant: adapters/claude/VARIANT.json is there", variant.is_file())
     events = sorted(h.get("event") for h in data.get("hooks") or [])
-    check("variant: hooks lists the two cld hooks with path, event and repair (6.0.0: none at UserPromptSubmit)",
-          events == ["PostToolUse", "PreToolUse"]
+    check("variant: hooks lists the three cld hooks with path, event and repair",
+          events == ["PostToolUse", "PreToolUse", "UserPromptSubmit"]
           and all(h.get("path") and h.get("repair") and h.get("installed_as") for h in data["hooks"]), data.get("hooks"))
     check("variant: block_rule_modules / history_writers / rule_files are there",
           data.get("block_rule_modules") == ["adapters/claude/spec_gate_hook.py"]
@@ -3782,8 +3827,8 @@ def test_c4v_variant_json(tmp):
     gaps = [g for g in doctor.install_gaps(repo, variant=TOOLS, director=director, home=tmp / "variant-home")
             if g[0] == "NOT_ENFORCED"]
     check("variant A2: before apply doctor says NOT_ENFORCED for each cld hook, with the hooks.py apply repair",
-          len(gaps) == 2 and all(f'hooks.py" apply --repo "{repo.as_posix()}" --tools "' in (g[2] or "") for g in gaps)
-          and {g[1].split(" hook ")[0] for g in gaps} == {"PreToolUse", "PostToolUse"}, gaps)
+          len(gaps) == 3 and all(f'hooks.py" apply --repo "{repo.as_posix()}" --tools "' in (g[2] or "") for g in gaps)
+          and {g[1].split(" hook ")[0] for g in gaps} == {"PreToolUse", "PostToolUse", "UserPromptSubmit"}, gaps)
     home, managed = tmp / "variant-home", tmp / "variant-managed.json"
     (home / ".claude").mkdir(parents=True, exist_ok=True)
     code, out, err = run([HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320",
@@ -4288,7 +4333,7 @@ def test_520_small_ones(tmp):
     """6.0.0: XN-11: hooks.py apply --only-this wrote a GUARDS.md row that checked every worktree, also those nobody had
     installed anything in, and so said MISSING; the row now holds the option the install was made with. A masked tool
     answer says that only what is shown was masked (someone wrote [MASKED:...] back into the file). An old settings file
-    with the UserPromptSubmit entry of 5.1.0: check names it, apply takes it out, and until then it says nothing."""
+    with the UserPromptSubmit entry of another place: check names it, apply puts the right one there, once; it says nothing."""
     home, managed = tmp / "sm-home", tmp / "sm-managed.json"
     (home / ".claude").mkdir(parents=True)
     repo, tools = project(tmp, "sm")
@@ -4314,15 +4359,16 @@ def test_520_small_ones(tmp):
     local = repo / ".claude" / "settings.local.json"
     data = settings(repo)
     command = f'"{PY}" -I -X utf8 "{(director / "adapters" / "claude" / "approval_hook.py").as_posix()}" --tools t --brief b --director d'
-    data["hooks"].setdefault("UserPromptSubmit", []).append({"hooks": [{"type": "command", "command": command}]})
+    data["hooks"]["UserPromptSubmit"] = [{"hooks": [{"type": "command", "command": command}]}]
     local.write_text(json.dumps(data, indent=2), encoding="utf-8")
     done = subprocess.run(shlex.split(command), input=json.dumps({"prompt": "核准規格"}), capture_output=True, text=True,
                           encoding="utf-8")
     check("old entry: it does nothing and stops nothing", done.returncode == 0 and not (done.stdout + done.stderr).strip(), done)
     code, out, _ = run(base + ["check", "--repo", repo, "--tools", tools])
-    check("old entry: check names it", code == 1 and "old chat approval entry" in out, out[-500:])
+    check("old entry: check names it", code == 1 and "UserPromptSubmit approval_hook.py" in out, out[-500:])
     run(base + ["apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard"])
-    check("old entry: apply takes it out", not any("approval_hook.py" in c for c in commands(settings(repo), "UserPromptSubmit")))
+    now = [c for c in commands(settings(repo), "UserPromptSubmit") if "approval_hook.py" in c]
+    check("old entry: apply puts the right one in its place", len(now) == 1 and "--tools t " not in now[0], now)
 
     log = tmp / "sm.jsonl"
     call = {"session_id": "s", "cwd": str(tmp), "hook_event_name": "PostToolUse", "tool_name": "Bash",

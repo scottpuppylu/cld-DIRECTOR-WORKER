@@ -16,7 +16,7 @@ What it runs, in this order, on the same input:
   inject  inject_scan.py `hook` (in process): a warning next to a tool result that holds planted instructions. Only
           PostToolUse and only the tools of its classic matcher (Read|WebFetch|WebSearch|Bash|PowerShell|Grep|mcp__.*).
   poll    poll_hint.py (in process, with its --state-dir / --window / --times): the "wait for the completion notice"
-          hint. Only PostToolUse; poll_hint itself looks at Bash / PowerShell only.
+          hint. Only PostToolUse; which tools it looks at (Bash, PowerShell, Read, TaskOutput) is its own list.
 Their answers are merged into one hookSpecificOutput (the masked output from audit, the additionalContext texts joined
 by a blank line). Each part is optional, at least one is needed. Why one hook: every hook is a process start and a
 separate answer that Claude Code has to merge; three post hooks per call cost three times that, and two of them could

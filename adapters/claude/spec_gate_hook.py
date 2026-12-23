@@ -1202,7 +1202,7 @@ def late_approval(call, a, common, tools, approval):
             return []
         state["late"][sha] = int(time.time())
         write_state(a.director, state, common, tools)
-        ok, more = approval.settle(spec, common, a.brief, folder, status, call)
+        ok, more = approval.settle(spec, common, a.brief, folder, status, call, a.director)
         if ok:
             return [line for line in more if line.startswith("CHAT_APPROVAL: ")]
         return more if any("READ_FIRST" in line for line in more) else []
@@ -1261,18 +1261,16 @@ def guard_state_dir(tools, repo):
     """5.0.0 C4S (KI-262): the folder of the rule_hints once-a-round state, the same as hook_guard.rule_hint_lines
     finds it for the danger guard entry: runtime.stop_gate.state_dir (relative to the config's folder) of the config
     setup_project_settings.py wrote into that entry (find_config: <repo>/director_work.json, <repo>/DIRECTOR/...,
-    <repo>/../DIRECTOR/...), else <repo>/.dw_state. A config that cannot be read gives the default (a reminder never
+    <repo>/../DIRECTOR/...), placed by the base's _runtime.at. A config that cannot be read gives <repo>/.dw_state (a reminder never
     fails the hook)."""
     config = next((c for c in (repo / "director_work.json", repo / "DIRECTOR" / "director_work.json",
                                repo.parent / "DIRECTOR" / "director_work.json") if c.is_file()), None)
-    if config is None:
-        return repo / ".dw_state"
     try:
-        settings, base = load(tools / "_runtime.py", "dw_cld_runtime").load_runtime(config)
+        runtime = load(tools / "_runtime.py", "dw_cld_runtime")
+        settings, base = runtime.load_runtime(config) if config else ({}, repo)
+        return runtime.at(base, (settings.get("stop_gate") or {}).get("state_dir") or ".dw_state")  # 6.0.0 (KI-371): one state folder a project
     except Exception:  # noqa: BLE001 - see the docstring
         return repo / ".dw_state"
-    state = pathlib.Path((settings.get("stop_gate") or {}).get("state_dir") or ".dw_state")
-    return state if state.is_absolute() else base / state
 
 
 def switch_note(call):
@@ -1366,7 +1364,7 @@ def gate(call, argv):
         status, lines = spec.check(a.brief, folder)
         written = product_writes(call, a, rules, common, guard)
         if written and call.get("session_id") not in read_state(a.director)["aside"] and not (
-                waits_for_yes(status, lines) and approval.settle(spec, common, a.brief, folder, status, call)[0]):
+                waits_for_yes(status, lines) and approval.settle(spec, common, a.brief, folder, status, call, a.director)[0]):
             return blocked(f"other: {call.get('tool_name')} {written} (product code, from a conversation the project does not know)",
                            ["規格還沒核准，這個對話又不是登記過的總監或工作者，所以先停一次（讀檔、查資料、改別處的檔不受影響）。二選一：",
                             "這件事不在初衷卡上：由你寫明是什麼、和卡有什麼關係，再重做這一步，之後不再停："
@@ -1379,7 +1377,7 @@ def gate(call, argv):
     folder = a.snapshot_dir or spec.default_folder(a.brief)
     status, lines = spec.check(a.brief, folder)
     if waits_for_yes(status, lines):  # cld.4: only the user's own words approve
-        ok, more = approval.settle(spec, common, a.brief, folder, status, call)
+        ok, more = approval.settle(spec, common, a.brief, folder, status, call, a.director)
         if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
             return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: ")])
         status, lines = "FAIL", more if any("READ_FIRST" in x for x in more) else [*more, *(x for x in lines if x not in more)]

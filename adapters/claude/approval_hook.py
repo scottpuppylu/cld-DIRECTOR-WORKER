@@ -16,9 +16,10 @@ Approving the brief (the spec gate asks settle() when a call waits for the brief
   or an option he picked; never Claude, another session, a scheduled task, a tool result), after the card was last
   written and after the last approval, in the transcript Claude Code names for the call; one a command names must lie
   under <CLAUDE_CONFIG_DIR or ~/.claude>/projects (KI-284: a project folder there may be a link to another drive).
-  No transcript can be read (KI-285: moved, cleaned, locked): the same command records the words UNVERIFIED and the gate
-  takes that record, saying CHAT_APPROVAL: DEGRADED reason=no_transcript. While the transcript can be read, an unverified
-  record is worth nothing. A host that writes no origin on any user line (KI-018): a typed line counts, and the gate
+  No transcript can be read (KI-285: moved, cleaned, locked): the same command records the words UNVERIFIED. The gate takes
+  that record, saying CHAT_APPROVAL: DEGRADED reason=no_transcript, when the UserPromptSubmit hook below kept a message of
+  this conversation that is these words, sent while the card asked for the same (its status and confirmation lines aside);
+  the Director's own record alone is worth nothing. While the transcript can be read, an unverified record is worth nothing. A host that writes no origin on any user line (KI-018): a typed line counts, and the gate
   says DEGRADED reason=no_origin_kind; as soon as one user line has an origin, a line without it is not the user's.
 
 Switching the gate off or on (5.1.0 KI-286; 6.0.0 KI-354). Off is less protection, so it rests on the user's words: the spec
@@ -38,8 +39,10 @@ newest one that covers a conversation counts. Then nothing waits for the brief t
 (its own files, deleting transcripts, an approval without the user's words) stays blocked.
 A subagent or a worker can do neither, nor approve (the gate stops it). Records of 5.0.0 - 5.1.0 stay valid.
 
-As a UserPromptSubmit hook (5.0.0 - 5.1.0 settings still call it so) this file does nothing and exits 0; hooks.py apply
-takes that entry out. Limits: a Director who misreads the user is not caught here; the whole message is on record.
+As a UserPromptSubmit hook (hooks.py apply writes the entry; the one of 5.0.0 - 5.1.0 is the same) this file looks at no
+sentence: while Claude Code names a transcript that cannot be read, it keeps what the user typed, when, and what the card
+asked for, in <D>/adapters/claude/typed/<session>.jsonl (the gate lets no tool write there). Once the transcript can be read
+that file is taken away. It never blocks a prompt; what it cannot keep it says. Limits: a Director who misreads the user is not caught here; the whole message is on record.
 Standard library only.
 """
 import argparse
@@ -178,7 +181,63 @@ def approve_command(spec, brief, folder, more=""):
             f"{where} --from-chat{more}")
 
 
-def backed(spec, record, path, call, again):
+def typed_path(director, session):
+    return pathlib.Path(director) / "adapters" / "claude" / "typed" / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', str(session))}.jsonl"
+
+
+def asked_for(spec, brief):
+    """What the card asks for, as one hash: its status and confirmation lines are not part of it. "" when there is no card."""
+    try:
+        text = pathlib.Path(brief).read_bytes().decode("utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+    return hashlib.sha256(json.dumps(spec.spec_core(text), ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def gone_from(call):
+    """The transcript Claude Code names for this conversation when it cannot be read, else None."""
+    given = call.get("transcript_path") if isinstance(call, dict) else None
+    if isinstance(given, str) and given and pathlib.PureWindowsPath(given).stem == call.get("session_id") and not (
+            os.path.isfile(given) and readable(given)):
+        return given
+    return None
+
+
+def keep_typed(call, a):
+    """The UserPromptSubmit hook: see the top of this file. -> a line to show, or None."""
+    if not isinstance(call, dict) or call.get("hook_event_name") != "UserPromptSubmit" or os.environ.get("DW_HOOK_SAMPLE") or not isinstance(call.get("session_id"), str):
+        return None
+    path = typed_path(a.director, call["session_id"])
+    if gone_from(call) is None:
+        if path.is_file():
+            path.unlink()
+        return None
+    if in_projects(call["transcript_path"]) is None:
+        return None
+    consent = load(a.tools / "consent.py", "dw_cld_consent")
+    said = consent.spoken({"type": "user", "uuid": "typed", "message": {"role": "user", "content": call.get("prompt")}})
+    if not said or not said["sure"]:
+        return None  # a line of the host, not the user's
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / ".gitignore").write_text("*\n", encoding="utf-8")
+    row = {"at": now().isoformat(timespec="seconds"), "text": said["text"],
+           "card": asked_for(load(a.tools / "spec_gate.py", "dw_cld_spec"), a.brief)}
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return None
+
+
+def was_typed(spec, director, brief, call, words):
+    """Did the hook keep these words as a whole message of this conversation, sent for the card as it asks now?"""
+    try:
+        rows = [json.loads(line) for line in typed_path(director, call["session_id"]).read_text(encoding="utf-8").splitlines()]
+    except (OSError, ValueError):
+        return False
+    want, card = spec.plain(words), asked_for(spec, brief)
+    return bool(want and card) and any(spec.plain(row.get("text")) == want and row.get("card") == card for row in rows)
+
+
+def backed(spec, record, path, call, again, brief=None, director=None):
     """(True, mode) when a record that `spec_gate.py approve --from-chat` wrote is good for the gate, else (False, why).
     The facts are looked at again: the command may have been given any file. again: the line that records the yes once more."""
     listed = getattr(spec, "read_hash_list", lambda folder: None)(pathlib.Path(path).parent) or {}
@@ -193,17 +252,20 @@ def backed(spec, record, path, call, again):
             return True, "no_transcript"  # it was read when the record was made
         return (True, "origin") if said_by_user(spec, real, record["words"]) else (
             False, "對話紀錄裡沒有使用者說過這句話（只有助理、別的對話或工具輸出有）")
-    given = call.get("transcript_path") if isinstance(call, dict) else None
-    if isinstance(given, str) and given and pathlib.PureWindowsPath(given).stem == call.get("session_id") and not (
-            os.path.isfile(given) and readable(given)):
-        return True, "no_transcript"  # KI-285: Claude Code itself names a file that cannot be read
+    if gone_from(call):  # KI-285: Claude Code itself names a file that cannot be read
+        if was_typed(spec, director, brief, call, record["words"]):
+            return True, "no_transcript"
+        return False, ("讀不到這個對話的紀錄，掛鉤也沒有收到使用者打過這句話，所以還不算。下一步：\n"
+                       "    1. 把卡貼給使用者看，請他再打一次同意的話（卡寫好之後打的才算；他不用跑指令）\n"
+                       f"    2. 把他那則訊息整句抄進「使用者確認原話」，再跑 {again}\n"
+                       "    3. 他是在別的、讀得到的對話說的：同一行後面加 --transcript <projects 裡那個對話的 .jsonl>")
     return False, (f"這筆核准沒有對過對話紀錄（UNVERIFIED），所以還不算。下一步由你做，使用者不用動手：\n"
                    f"    1. 使用者說過同意：跑 {again}\n"
                    "    2. 是在別的對話說的：同一行後面加 --transcript <projects 裡那個對話的 .jsonl>\n"
                    "    3. 找不到他說過：把卡貼給他看，再問一次；不要自己補他的話")  # KI-402
 
 
-def settle(spec, common, brief, folder, status, call=None):
+def settle(spec, common, brief, folder, status, call=None, director=None):
     """The gate's answer once spec_gate.check gave status: (True, lines) to let the call run, (False, lines) to block.
     PASS needs a record of this brief that rests on the user's words (a snapshot alone is not enough); with none, the words
     the card quotes are looked up in this conversation (KI-310) and the approval is written here."""
@@ -220,7 +282,8 @@ def settle(spec, common, brief, folder, status, call=None):
     if record and status == "PASS" and record.get("brief_sha256") == sha and record.get("rev") == rev:
         if record.get("checked_by_gate") or record.get("verified") is True and "read_upto" not in record:
             return True, []  # looked at before, here or by 5.0.0 - 5.1.0
-        ok, how = backed(spec, dict(record, words=words), path, call, approve_command(spec, brief, folder))
+        ok, how = backed(spec, dict(record, words=words), path, call, approve_command(spec, brief, folder), brief,
+                         director or pathlib.Path(brief).parent)
         if ok:
             write_record(common, path, dict(record, checked_by_gate=how, checked_at=now().isoformat(timespec="seconds")), spec)
             return True, [f"  CHAT_APPROVAL checked {path.name}", *degraded(how)]
@@ -248,7 +311,7 @@ def settle(spec, common, brief, folder, status, call=None):
 def degraded(how):
     if how == "no_transcript":
         return ["CHAT_APPROVAL: DEGRADED reason=no_transcript (no transcript to check the user's words against; approved on "
-                "the words the Director recorded: name it in the report)"]
+                "the message the prompt hook kept when he sent it: name it in the report)"]
     if how == "no_origin_kind":
         return ["CHAT_APPROVAL: DEGRADED reason=no_origin_kind (this Claude Code writes no origin on transcript lines; "
                 "approved on a typed line without one)"]
@@ -470,8 +533,19 @@ def command_line(argv):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     sys.stdout.reconfigure(encoding="utf-8")
-    if argv[:1] and argv[0].startswith("--tools"):
-        return 0  # the UserPromptSubmit entry of older settings: no program reads the user's sentences any more (KI-372)
+    if argv[:1] and argv[0].startswith("--tools"):  # the UserPromptSubmit hook
+        try:
+            ap = argparse.ArgumentParser()
+            for name in ("--tools", "--brief", "--director"):
+                ap.add_argument(name, type=pathlib.Path, required=True)
+            a, raw = ap.parse_args(argv), sys.stdin.buffer.read() if sys.stdin is not None else b""
+            done = load(HERE / "pairing.py", "dw_cld_pairing").hand_over("approval_hook.py", a.tools, argv, raw)  # KI-422: older tools are back
+            if done is not None:
+                return done
+            keep_typed(json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else None, a)
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - never costs the user his prompt
+            print(f"CLD_SPEC_APPROVAL: NOT_CHECKED 讀不到對話紀錄，使用者這句話也存不下來（{type(error).__name__}）；他要是在核准規格，先修好再請他說一次")
+        return 0
     return command_line(argv)
 
 

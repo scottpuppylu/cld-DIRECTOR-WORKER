@@ -36,8 +36,9 @@
        the brief passes spec_gate. It is added in general AND beginner mode, without asking. 5.1.0 KI-286: a user
        who said he does not want it (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py switch) keeps
        that choice: the entry stays but nothing waits for the brief, and every run here says R6_OFF;
-     - 6.0.0 (KI-372): takes out the UserPromptSubmit entry that ran approval_hook.py (cld.4 - 5.1.0): no program reads
-       the user's sentences any more. The gate looks the words the card quotes up in the transcript by itself;
+     - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief / --director. 6.0.0
+       (KI-372, KI-285): it reads no meaning; it keeps what the user typed only while Claude Code names a transcript that
+       cannot be read, so the gate still has his own words to check. Else the gate looks them up in the transcript itself;
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
      `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,
      a plain git command), and it gives that one new worktree the hooks the main folder has NOW (5.1.0 KI-309: copied
@@ -284,7 +285,7 @@ RUNS_SCRIPTS = re.compile(r"(?:python[\w.]*|pypy[\w.]*|pyw?|uv|uvx|env|sh|bash|z
 
 
 def is_approval(hook):
-    """The UserPromptSubmit entry of 4.0.1+cld.4 - 5.1.0 (6.0.0: taken out by apply)."""
+    """The UserPromptSubmit entry (since 4.0.1+cld.4)."""
     return runs(hook, APPROVAL)
 
 
@@ -306,6 +307,10 @@ def runs(hook, name):
 def gate_command(adapter, tools, brief, director):
     return (f'"{PY}" -I -X utf8 "{(adapter / GATE).as_posix()}" --tools "{pathlib.Path(tools).as_posix()}" '
             f'--brief "{pathlib.Path(brief).as_posix()}" --director "{pathlib.Path(director).as_posix()}"')
+
+
+def approval_command(gate_cmd):
+    return gate_cmd.replace(f"/{GATE}\"", f"/{APPROVAL}\"")  # the same options
 
 
 def dispatcher_command(adapter, conf):
@@ -459,10 +464,7 @@ def fix(data, adapter, gate_cmd):
             want = post_entry(post_cmd) if event == "PostToolUse" or has_audit else None
             put_entry(data, event, want, ours)
     put_entry(data, "PreToolUse", gate_entry(gate_cmd), is_gate)
-    if approvals(data):
-        put_entry(data, "UserPromptSubmit", None, is_approval)
-        if not data["hooks"]["UserPromptSubmit"]:
-            del data["hooks"]["UserPromptSubmit"]
+    put_entry(data, "UserPromptSubmit", {"hooks": [{"type": "command", "command": approval_command(gate_cmd)}]}, is_approval)
     return None
 
 
@@ -821,8 +823,9 @@ def problems(data, adapter, gate_cmd, beginner, setup):
     if len(gates) != 1 or not same(gates[0].get("command"), gate_cmd, setup) or gates[0].get("onFailure") != "block" \
             or (entry or {}).get("matcher") != "*":
         out.append("spec_gate")
-    if approvals(data):
-        out.append("old chat approval entry (UserPromptSubmit approval_hook.py of 5.1.0: does nothing now, apply takes it out)")
+    prompts = approvals(data)
+    if len(prompts) != 1 or not same(prompts[0].get("command"), approval_command(gate_cmd), setup):
+        out.append("the user's words while the transcript cannot be read (UserPromptSubmit approval_hook.py)")
     post_cmd, problem = wanted_post(data, adapter)
     if problem:
         out.append(f"post hooks ({problem})")

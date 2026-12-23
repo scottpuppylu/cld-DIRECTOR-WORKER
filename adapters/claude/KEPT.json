@@ -185,8 +185,8 @@
   {
    "kind": "check",
    "name": "guard_check: apply also put the chat approval entry in (UserPromptSubmit)",
-   "now": "guard_check: apply puts no approval entry in (6.0.0: no program reads the user's sentences)",
-   "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
+   "now": "guard_check: apply puts one approval_hook.py entry in (keeps the user's words while no transcript can be read)",
+   "because": "同一個掛鉤，名稱照現在做的事改：紀錄讀不到時留下使用者打的原句（KI-285）"
   },
   {
    "kind": "check",
@@ -282,57 +282,49 @@
    "kind": "check",
    "name": "ki285: transcript gone: the user's 核准規格 approves",
    "now": "ki285: ... then the gate opens, DEGRADED reason=no_transcript, kept in the record",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki285: ... said as DEGRADED reason=no_transcript, kept in the record",
    "now": "ki285: ... then the gate opens, DEGRADED reason=no_transcript, kept in the record",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki285: hook_wrote refuses without {}",
-   "now": "ki285: a record changed by hand does not count",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "now": "ki285: the Director's own record alone opens nothing; the block says how to go on",
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki285: {} does not approve",
-   "now": "ki285: an unverified record does not count when {}; the block says how to go on",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "now": "ki285: {} opens nothing",
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki285: a readable transcript without the line stays refused",
    "now": "ki285: an unverified record does not count when {}; the block says how to go on",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki285: {}: the refusal says how to go on",
-   "now": "ki285: an unverified record does not count when {}; the block says how to go on",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "now": "ki285: the Director's own record alone opens nothing; the block says how to go on",
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki285 mutant killed: {}",
-   "changed": "5.1.0 靠 UserPromptSubmit 掛鉤自己寫的紀錄當證據；那個掛鉤拿掉了，現在總監記的就算",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "now": "ki285 mutant killed: the Director's own record opens the gate",
+   "because": "和 5.1.0 一樣要有使用者打過的原句：紀錄讀不到時，UserPromptSubmit 掛鉤存下他打的字，閘門拿它核對；總監自己記的不算（6.0.0 補回，REPORT_cld 第 12 節第 12 項）"
   },
   {
    "kind": "check",
    "name": "ki286: with no transcript to read the hook's own record counts (KI-285)",
    "now": "ki286: one that was never checked and that no person said does not count, with a way out",
-   "because": "還沒定案：比 5.1.0 鬆（REPORT_cld 第 12 節第 12 項），沒有使用者原話；等基板的同意共用寫法一起改",
-   "not_proven": "對話紀錄讀不到時，現在總監自己記的核准就會放行"
+   "because": "比 5.1.0 嚴：對話紀錄讀不到就不關閘門（關掉是減少防護，要對得到使用者的原話）；出口是使用者自己在終端機跑同一行，或在讀得到紀錄的對話說一次"
   },
   {
    "kind": "check",
@@ -393,12 +385,6 @@
    "name": "identity: VERSION is 5.1.0+cld.6",
    "now": "identity: VERSION is 6.0.0+cld.7",
    "because": "版號換了"
-  },
-  {
-   "kind": "hook event",
-   "name": "adapters/claude/approval_hook.py UserPromptSubmit",
-   "changed": "沒有掛鉤讀使用者的句子；規格閘門在下一次動作前自己對話紀錄核對",
-   "because": "使用者 12-22 原話：「你用程式肯定只會有更多語言措辭要修修補補，你補不完」；範圍：同意由總監讀懂後記錄，程式只核對事實（KI-372）"
   },
   {
    "kind": "option",
@@ -526,6 +512,12 @@
    "name": "interim_5.1.0/README.md#會提醒什麼",
    "changed": "內建後不必另外安裝",
    "because": "基板 6.0.0（KI-347）內建同一個工具，過渡用的副本照它自己的說明拿掉"
+  },
+  {
+   "kind": "check",
+   "name": "variant A1: four CLD_ rules, G54 refined by the session rule",
+   "now": "variant A1: five CLD_ rules, G54 refined by the session rule",
+   "because": "多一條 CLD_STUCK_MAIL：寄給對話編號的訊息先停（KI-424）"
   }
  ]
 }

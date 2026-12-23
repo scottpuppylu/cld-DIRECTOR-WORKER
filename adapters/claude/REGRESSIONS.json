@@ -291,7 +291,7 @@
       "name": "test_ki_285_no_transcript_degrades",
       "ki": "KI-285",
       "added": "5.1.0",
-      "expect": "an approval whose transcript is gone degrades like a host without origin instead of failing",
+      "expect": "an approval whose transcript is gone degrades instead of failing, when the prompt hook kept the user's own words (6.0.0); the Director's record alone opens nothing",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
     },
@@ -444,6 +444,94 @@
       "expect": "a message to a local_ number stops with the name to use; a subagent, a name, a pipe and one that says 等整輪結束再讀 go; what did not arrive is named at a later tool call without a Stop hook, and to the user at a stop, without blocking or waking the model; a broken part says NOT_CHECKED",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
+      "name": "test_600_one_list_of_files",
+      "ki": "KI-419",
+      "added": "6.0.0",
+      "expect": "every file a hook loads from beside itself is in hooks.py FILES, and all of them are copied by apply",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_600_what_the_hooks_take_from_the_base_is_there",
+      "ki": "KI-372",
+      "added": "6.0.0",
+      "expect": "every name the adapter takes from a module of the base exists there (consent.VERDICTS was renamed and a command crashed)",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_419_the_installed_guard_when_it_is_broken",
+      "ki": "KI-419",
+      "added": "6.0.0",
+      "expect": "the installed entry with a broken guard: reading and saving go on, what cannot be undone stops",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_b14_a_new_conversation_hears_of_the_handover",
+      "ki": "KI-394",
+      "added": "6.0.0",
+      "expect": "SessionStart startup / clear prints a hand-over list that does not match as plain text; a subagent hears nothing",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_422_the_hooks_after_a_rollback",
+      "ki": "KI-422",
+      "added": "6.0.0",
+      "expect": "after install.py rollback the hooks answer as 5.1.0 did; check names the line that writes the older entries",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_427_cld_reads_a_huge_conversation_by_line",
+      "ki": "KI-427",
+      "added": "6.0.0",
+      "expect": "a 200 MB conversation: under 100 MB, the same answer as the short one",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_402_what_is_not_sure_says_what_to_do_next",
+      "ki": "KI-402",
+      "added": "6.0.0",
+      "expect": "UNVERIFIED and a message nobody can place name the next step",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_426_waiting_seen_through_the_dispatcher",
+      "ki": "KI-426",
+      "added": "6.0.0",
+      "expect": "waiting by Read / TaskOutput is named through post_tool_hook.py",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_425_a_long_subagent_is_told_and_so_is_the_director",
+      "ki": "KI-425",
+      "added": "6.0.0",
+      "expect": "a subagent of 150 answers is told once by all hooks together, the Director once; a short one hears nothing; nothing stops",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_405_every_reminder_has_a_row",
+      "ki": "KI-405",
+      "added": "6.0.0",
+      "expect": "every reminder id of the base is in the delivery table of adapters/claude/README.md",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_405_adding_only_the_stop_check",
+      "ki": "KI-405",
+      "added": "6.0.0",
+      "expect": "--stop-gate-only adds one Stop hook through hook_json.py; what it says reaches Claude; other hooks stay",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

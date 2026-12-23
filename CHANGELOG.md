@@ -4,13 +4,13 @@
 
 ## 6.0.0+cld.7 — 2026-12-22
 
-跟上基板 DIRECTOR-WORK 6.0.0（目前到 commit `a6f34ce`；基板還沒發版，這一版也還不是最終版）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `61e3b68`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 6.0.0 的檔案（KI-340～410） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| 基板 6.0.0 的檔案（KI-340～429） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
 | `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
 | `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
 | `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
@@ -34,18 +34,27 @@
 - `post_tool_hook.py` 遮住密鑰時加一句「只有顯示被遮，檔案沒變」。
 - `hooks.py apply --only-this` 寫進 `GUARDS.md` 的那一列也帶 `--only-this`，之後檢查不會跑去看別的工作樹。
 - 印給人照跑的指令，路徑都加雙引號（KI-381）：`GUARDS.md` 那一列的重建指令、`doctor.py` 印的修復指令。專案路徑有空白時照樣能跑。
-- `hooks.py apply` 拿掉 UserPromptSubmit 裡的 `approval_hook.py`；`hooks.py check` 看到它還在會提醒。
+- KI-285、KI-372：UserPromptSubmit 的 `approval_hook.py` 留著，但不再看使用者打了什麼句子。只有對話紀錄讀不到時，它才留下他打的原句；閘門拿原句和卡上抄的話比對，對得上才放行。只有總監自己記的不算。
+- KI-422：`install.py rollback` 退回 5.1.0 之後，cld 的 hook 還能用。`hooks.py apply` 換檔前先留下舊檔，退回後 hook 把呼叫交給舊檔，擋和放跟舊版一樣；`hooks.py check` 印 `OLD_TOOLS` 和要跑的那一行。
+- KI-419：守門入口改啟動基板的 `safe_hook_guard.py`，守門本身壞掉時讀檔、存檔和修復照走，救不回來的動作照擋。
+- KI-427：規格閘門讀對話紀錄改成一行一行讀，只留要核對的那幾則。200 MB 的紀錄，每次核對用不到 100 MB。
+- KI-425：子代理做太久的提醒，子代理和總監各收到一次。之前 cld 用自己的狀態資料夾，同一句會說兩次。
+- KI-402、KI-424：核准對不上（`UNVERIFIED`）、訊息查不到有沒有送達時，直接寫下一步怎麼做。
+- `--resume-inject` 會多接一個 SessionStart：開新對話或清空後，換手清單對不上就告訴 Claude（B14）。
+- 關閉規格閘門時加 `--read` 會當掉，已修。
 - 基板帶進來的：使用者的要求自動追到成品（KI-347）、檢查寫明查了什麼和沒查什麼（KI-348）、派工前先查做過沒有（KI-340、KI-341）、從字句猜意思的檢查只提醒不擋（KI-383）、對話資料夾是連結時同意照樣算數（KI-380）。
 
 ### 規則檔改動
 
-- `adapters/claude/README.md`：R6 一節改寫（怎麼核准、怎麼關、哪些對話要等），並補上提醒怎麼送到 Claude。
+- `adapters/claude/README.md`：R6 一節改寫（怎麼核准、怎麼關、哪些對話要等），新增「每一種提醒怎麼送到 Claude」和「退回上一版」。
+- 還沒在真的 Claude Code 對話裡實測 6.0.0 的 hook；用的是 Claude Code 的輸入格式餵給裝好的指令。
 - 基板的規則檔改動見 `CHANGELOG-upstream.md` 6.0.0 段。
 
 ### 從 5.1.0 升級
 
 - 先照 `CHANGELOG-upstream.md` 6.0.0 段的「遷移」做。
-- 重跑一次 `adapters/claude/hooks.py apply` 和專案原本的 `setup_project_settings.py` 指令。還沒重跑前，舊設定裡的核准 hook 不會出錯，只是什麼都不做。
+- 重跑一次 `adapters/claude/hooks.py apply` 和專案原本的 `setup_project_settings.py` 指令。還沒重跑前，舊設定的 hook 照樣能用。
+- 要退回 5.1.0：跑 `install.py rollback`，再跑 `hooks.py check` 印的那一行。
 - 總監看一次專案的程式，把開關寫在哪些檔填進 `requests.switch_patterns`；真的沒有開關就填 `[]`。
 - 已經核准的規格和關閉閘門的紀錄不用重做。`DIRECTOR/tools/local_checks/` 裡的 5.1.0 臨時檢查可以留著，不會重複提醒。
 
