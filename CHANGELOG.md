@@ -4,7 +4,7 @@
 
 ## 6.0.0+cld.7 — 2026-12-22
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `e7ade40`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `84c171e`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
