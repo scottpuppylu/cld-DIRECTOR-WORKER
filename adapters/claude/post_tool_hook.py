@@ -201,6 +201,13 @@ def main(argv=None):
     if not (a.audit or a.inject or a.poll):
         ap.error("nothing to run: give --audit/--log, --inject or --poll")
     raw = sys.stdin.buffer.read() if sys.stdin is not None else b""
+    try:
+        done = load(pathlib.Path(__file__).with_name("pairing.py"), "dw_cld_pairing").hand_over(  # KI-422: older tools are back
+            pathlib.Path(__file__).name, pathlib.Path(a.audit or a.inject or a.poll).parent, sys.argv[1:] if argv is None else argv, raw)
+    except Exception:  # noqa: BLE001 - it only looks for a kept version; without it this one works
+        done = None
+    if done is not None:
+        return done
     code, merged = dispatch(a, raw)
     if merged:
         print(json.dumps({"hookSpecificOutput": merged}, ensure_ascii=False))

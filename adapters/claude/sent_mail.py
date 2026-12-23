@@ -51,6 +51,9 @@ MOST_ROWS = 400
 MOST_BYTES = 256 * 1024 * 1024  # of transcripts, in one look
 NUMBER = re.compile(r"local_[0-9a-f-]{8,}")  # a conversation number of Claude Desktop, not a name or a mail address
 AGENT = re.compile(r"a[0-9a-f]{12,}")
+# 6.0.0 KI-402: what the Director does about a row that cannot be told
+NEXT_UNKNOWN = ("下一步：跑 ListAgents 找到對方，用「名字 [ref]」問一句「<那件事> 收到了嗎」；對方說沒有就把原文再寄一次；"
+                "已經看到對方的回覆或成果，或不重要，跑 sent_mail.py drop <編號> --why <原因>")
 OTHER_PROOF = "換工具或換做法的派工：完成條件寫一個只有新做法才做得出的檔案，不然對方照舊做法也交得了件（由你判斷，這裡不檢查；每個對話只說一次）。"
 
 
@@ -475,7 +478,7 @@ def report(book, session):
         out.append(f"~ SENT_MAIL: {len(waits)} 則說好等對方整輪結束，現在還沒送達：{by_name(waits)}")
     if unknown:
         why = "、".join(dict.fromkeys(str(r.get("why") or "") for r in unknown if r.get("why")))
-        out.append(f"~ SENT_MAIL: {len(unknown)} 則沒查：{by_name(unknown)}。{why}；不算送到，也不算沒送到，要緊的去問對方")
+        out.append(f"~ SENT_MAIL: {len(unknown)} 則沒查：{by_name(unknown)}。{why}；不算送到，也不算沒送到，狀態只能寫「已寄，沒查」。{NEXT_UNKNOWN}")
     return out
 
 
@@ -550,6 +553,10 @@ def main(argv=None):
     for r in book["rows"]:
         more = f" 不用再寄：{r['dropped']}" if r.get("dropped") else f" {r['why']}" if r.get("why") else ""
         print(f"{r['id']} {r['at']} {r['state']} -> {r.get('name') or r['to']}{more}")
+    if count[LOST]:
+        print("  沒送達：先跑 ListAgents，用「名字 [ref]」把同一段話再寄一次；不用再寄的，跑 sent_mail.py drop <編號> --why <原因>")
+    if count[UNKNOWN]:
+        print("  沒查：" + NEXT_UNKNOWN)
     print("SENT_MAIL: " + "、".join(f"{k} {v}" for k, v in count.items()))
     return 0
 

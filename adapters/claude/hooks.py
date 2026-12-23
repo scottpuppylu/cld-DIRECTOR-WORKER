@@ -8,7 +8,7 @@
 
 --tools is the project's installed base tools (install.py install --to DIRECTOR/tools). apply:
   1. copies this adapter (post_tool_hook.py, spec_gate_hook.py, approval_hook.py, GATE_RULES.json, hooks.py,
-     hook_json.py, sent_mail.py, VARIANT.json) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
+     hook_json.py, sent_mail.py, pairing.py, VARIANT.json) to DIRECTOR/adapters/claude/ and checks each copy's SHA-256, so the hooks never point
      into a rules checkout that may move;
      5.0.0 C4V (A10 / CLD4): DIRECTOR/tools/guard_check.py is the base one (BOOTSTRAP step 11, install.py puts it
      there); apply writes the base copy only when it is missing or is the old cld copy (`dw-cld-guard-check` mark);
@@ -114,7 +114,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 FILES = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "GATE_RULES.json", "hooks.py",
-         "hook_json.py", "sent_mail.py", "VARIANT.json")  # 5.0.0 C4V: VARIANT.json beside the installed tools (doctor hooks, approval_how)
+         "hook_json.py", "sent_mail.py", "pairing.py", "VARIANT.json")  # 5.0.0 C4V: VARIANT.json beside the installed tools (doctor hooks, approval_how)
 # 5.0.0 C4S (KI-263): the C4V cld guard_check.py layer is gone (base settings_replaced + the GUARDS.md row below)
 GUARDS_ROW = "cld hooks（hooks.py check）"
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
@@ -143,9 +143,20 @@ def sha(path):
 
 
 def deploy(tools, common):
-    """Copy the adapter next to the installed tools (DIRECTOR/adapters/claude); (folder, lines)."""
-    target = pathlib.Path(tools).resolve().parent / "adapters" / "claude"
-    lines = []
+    """Copy the adapter next to the installed tools (DIRECTOR/adapters/claude); (folder, lines). 6.0.0 KI-422: the files of the
+    version before are kept for its tools (pairing.py)."""
+    tools = pathlib.Path(tools).resolve()
+    target = tools.parent / "adapters" / "claude"
+    lines, pairing = [], load(HERE / "pairing.py", "dw_cld_pairing")
+    release = HERE.parent.parent / "VERSION"
+    version = release.read_text(encoding="utf-8-sig").strip() if release.is_file() and HERE.resolve() != target.resolve() else ""
+    if version:
+        was = pairing.version_in(target / pairing.DEPLOYED)
+        if not was and target.is_dir() and (tools / "install.py").is_file():  # put there by a version that wrote no DEPLOYED.json
+            backups = load(tools / "install.py", "dw_cld_install").backups_of(tools)
+            was = next((v for v, _ in backups if v != version), "")
+        kept = pairing.keep(target, was if was != version else "", common)
+        lines += [kept] if kept else []
     for name in FILES:
         src, dst = HERE / name, target / name
         if src.resolve() == dst.resolve():
@@ -156,6 +167,8 @@ def deploy(tools, common):
         if sha(dst) != sha(src):
             raise CannotRun(f"copy of {name} to {target} does not match its source")
         lines.append(f"DEPLOY      {dst.as_posix()}")
+    if version and pairing.version_in(target / pairing.DEPLOYED) != version:
+        common.write_json_atomic(target / pairing.DEPLOYED, {"schema": pairing.SCHEMA, "version": version})
     return target, lines
 
 
@@ -911,6 +924,13 @@ def run(a, passthrough):
                 print(f"SETUP_FAIL  setup_project_settings.py exit {done.returncode}: {done.stderr.strip()[-300:]}")
                 print("CLAUDE_HOOKS: FAIL worktrees=0 problems=1")
                 return 1
+    back = load(HERE / "pairing.py", "dw_cld_pairing").older(tools, adapter)
+    if back and a.action == "check":  # KI-422: install.py rollback put older tools back
+        again = f'"{PY}" -I -X utf8 "{(back[1] / "hooks.py").as_posix()}" apply --repo "{pathlib.Path(found.root).as_posix()}" --tools "{tools.as_posix()}"'
+        print(f"OLD_TOOLS   DIRECTOR/tools is {back[0]}: the hooks hand every call over to the files kept from it. Its own settings "
+              f"entries are written by: {again}{' --beginner' if a.beginner else ''}")
+        print("CLAUDE_HOOKS: FAIL worktrees=0 problems=1 warnings=0")
+        return 1
     gate_cmd = gate_command(adapter, tools, brief, director)
     doctor = load(tools / "doctor.py", "dw_doctor") if (tools / "doctor.py").is_file() else None
     fails, warns = environment(a, doctor)

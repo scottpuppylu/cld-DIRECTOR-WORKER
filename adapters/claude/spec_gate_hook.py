@@ -472,201 +472,20 @@ def dotted(node, names):
     return ""
 
 
-# 6.0.0 KI-417: commands that only show, search or store the words they are given, so a name in their words is text. A
-# command that is not here may run its words: the whole line is then searched for the names, as before 6.0.0.
-TEXT_COMMANDS = frozenset("""cat ls echo printf grep egrep fgrep rg head tail wc cut tr uniq nl diff date pwd cd mkdir sleep true false tee
- for done fi select-string sls get-content gc write-output write-host get-date get-childitem out-null out-string set-content
- add-content out-file""".split())
-GIT_TEXT = frozenset("log show diff status grep blame add commit rev-parse ls-files".split())
-TEXT_FILES = (".md", ".txt", ".log", ".rst", ".csv")
-PY_MODULES = frozenset("os sys re json pathlib io datetime collections textwrap subprocess csv hashlib time itertools math".split())
-PY_NAMES = frozenset("""print open len str repr sorted range min max sum enumerate zip int float dict list set tuple isinstance any all
- Path""".split())
-PY_ATTRS = frozenset("""write writelines read readline readlines read_text write_text read_bytes write_bytes open close mkdir exists is_file is_dir
- glob rglob iterdir relative_to resolve replace split rsplit join strip lstrip rstrip splitlines format encode decode append extend
- insert startswith endswith get items keys values count index find search match sub findall finditer group start end dumps loads
- dump load lower upper Path StringIO argv stdout stderr stdin path name stem suffix parent parents datetime now today isoformat
- strftime dirname basename abspath getcwd returncode DEVNULL PIPE STDOUT""".split())
-PY_CALL_OPTIONS = {"capture_output", "text", "check", "encoding", "errors", "cwd", "stdout", "stderr", "timeout"}
-
-
-def no_comments(command):
-    """(the Bash line without its comments, {placeholder: text} of each "$(cat <<'WORD' ... WORD)" in it), or None when it
-    cannot be told for sure. The base leaves a comment in the words, and a ' in one would hide the next lines."""
-    held = {}
-
-    def hold(found):
-        held[f"HELD_{len(held)}_"] = found.group(2)
-        return f'"HELD_{len(held) - 1}_"'
-    command = re.sub(r"\"\$\(cat <<'(\w+)'\n(.*?)\n\1\n\)\"", hold, command, flags=re.S)
-    out, quote, pending, i = [], None, [], 0
-    while i < len(command):
-        c = command[i]
-        if quote:
-            if quote == '"' and (c == "`" or command.startswith("$(", i)):
-                return None
-            step = 2 if quote == '"' and c == "\\" else 1
-            quote = None if c == quote and step == 1 else quote
-        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()"):
-            i = command.find("\n", i)
-            if i < 0:
-                break
-            continue
-        elif command.startswith("<<", i) and not command.startswith("<<<", i):
-            word = re.compile(r"<<(-?)[ \t]*(['\"]?)([\w.-]+)\2").match(command, i)
-            if not word:
-                return None
-            pending.append(word.group(3))
-            step = word.end() - i
-        elif c == "\n" and pending:
-            end = i
-            for word in pending:
-                close = re.compile(rf"\n[ \t]*{re.escape(word)}(?=\n|$)").search(command, end)
-                if not close:
-                    return None
-                end = close.end()
-            pending, step = [], end - i
-        else:
-            step = 3 if command.startswith("<<<", i) else 2 if c == "\\" else 1
-            quote = c if c in "'\"" else None
-        out.append(command[i:i + step])
-        i += step
-    return None if quote or pending else ("".join(out), held)
-
-
-def only_text(name, args, line):
-    """Whether this command only shows, searches or stores its words (`$GIT grep X` too, when the line does not set GIT)."""
-    args = [str(a) for a in args]
-    if name.startswith("$") and args[:1] and args[0] in GIT_TEXT and not re.search(rf"\b{re.escape(name[1:])}\W*=", line, re.I):
-        name = "git"
-    if name == "git":
-        while args[:1] and args[0].startswith("-"):
-            if args[0] == "--no-pager":
-                args = args[1:]
-            elif args[0] == "-C" or args[0] == "-c" and GIT_IDENTITY.match(args[1] if len(args) > 1 else ""):
-                args = args[2:]
-            else:
-                return False
-        return bool(args) and args[0] in GIT_TEXT and not first_hit(args, ("--open-files-in-pager", "--output", "--ext-diff")) \
-            and not any(a.startswith("-O") for a in args)
-    if name == "printf" and args[:1] and args[0].startswith("-") or name == "rg" and any(a.startswith("--") and a != "--" for a in args):
+def named_only(name, args):
+    """For the base's hook_guard.not_text: a command read word by word that names a script of the approval and does not approve
+    (approval_hook.py status, spec_gate.py check). A variable in it is not read, so then it is not known."""
+    try:
+        found = script_of(name, args, name)
+    except Unsplittable:
         return False
-    return name in TEXT_COMMANDS
-
-
-def harmless_python(code):
-    """Whether Python code only reads, builds and stores text: every module, name and method in it is on the lists above, and
-    a program it starts is an only_text one written out word by word. Second: whether all files it names are text files."""
-    try:
-        nodes = list(ast.walk(ast.parse(textwrap.dedent(code))))
-    except (SyntaxError, ValueError):
-        return False, False
-    known, files, bound = set(), True, set()
-    for n in nodes:
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
-            bound.add(n.id)
-        if isinstance(n, (ast.Import, ast.ImportFrom)):
-            if isinstance(n, ast.Import) and any(a.name not in PY_MODULES or a.asname for a in n.names):
-                return False, False
-            if isinstance(n, ast.ImportFrom) and (n.module not in PY_MODULES or any(
-                    a.asname or a.name not in PY_ATTRS for a in n.names)):
-                return False, False
-    for n in nodes:
-        if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            return False, False
-        if not isinstance(n, ast.Call):
-            continue
-        name = dotted(n.func, {})
-        if name in ("open", "Path", "pathlib.Path"):
-            files = files and bool(n.args) and isinstance(n.args[0], ast.Constant) and str(n.args[0].value).endswith(TEXT_FILES)
-        if name in ("subprocess.run", "subprocess.check_output", "subprocess.call"):
-            words = [e.value if isinstance(e, ast.Constant) else None for e in getattr(n.args[0], "elts", [])] if len(n.args) == 1 else []
-            if not words or not all(isinstance(w, str) for w in words) or any(k.arg not in PY_CALL_OPTIONS for k in n.keywords) \
-                    or not only_text(words[0], words[1:], ""):
-                return False, False
-            known.add(id(n.func))
-        elif isinstance(n.func, ast.Name) and n.func.id not in PY_NAMES or not isinstance(n.func, (ast.Name, ast.Attribute)):
-            return False, False
-    for n in nodes:
-        if isinstance(n, ast.Attribute) and id(n) not in known and n.attr not in PY_ATTRS:
-            return False, False
-        if isinstance(n, ast.Name) and n.id not in PY_NAMES | PY_MODULES | bound and not n.id == "__file__":
-            return False, False
-    return not bound & (PY_NAMES | PY_MODULES), files
-
-
-def not_text(command, shell_name, guard, depth=0):
-    """The part of a line in which a name may stand for something that is run: the line without what is proved to be text
-    only. Not proved is the whole line, so nothing found before 6.0.0 is missed (KI-417: the first form of this looked for
-    what runs, and 34 of 52 odd ways to run the approve passed it)."""
-    try:
-        line, held = no_comments(command) if shell_name == "bash" else (command, {})
-        parts, scripts, written, unsure = [], [], [], False
-        for text, bodies in guard.line_segments(line, shell_name):
-            shown = text
-            for body in bodies if shell_name == "powershell" else ():
-                shown = shown.replace(str(body), "")
-            commands = [(n, [str(a) for a in rest], rest) for n, rest in guard.simple_commands(text, shell_name)]
-            whole = " ".join([text, *map(str, bodies), *(t for k, t in held.items() if k in text)])
-            if re.search(r"[<>]\(|\(\s*\)", shown) or shell_name == "powershell" and re.search(r"[({]|::", shown):
-                return command
-            targets = [t for t in guard.redirect_targets(text, shell_name) if t.lower() not in ("/dev/null", "$null")]
-            for name, args, _ in commands:
-                if name in ("tee", "set-content", "add-content", "out-file"):
-                    known = ("-a", "-path", "-literalpath", "-filepath", "-value", "-encoding", "-append", "-force", "-nonewline")
-                    if any(a.startswith("-") and a.lower() not in known for a in args):
-                        return command
-                    named = [args[i + 1] for i, a in enumerate(args[:-1]) if a.lower() in ("-path", "-literalpath", "-filepath")]
-                    words = [a for a in args if not a.startswith("-")]
-                    targets += (words or [""]) if name == "tee" else named or words[:1] or [""]
-            for i, target in enumerate(targets):
-                given = re.findall(rf"(?<![\w$]){re.escape(target[1:])}=([^\s;&|'\"$]+)", line) if re.fullmatch(r"\$\w+", target) else ()
-                targets[i] = given[0] if len(given) == 1 else target
-            if any("$" in t or not t.endswith(TEXT_FILES) for t in targets):
-                return command
-            written += [re.split(r"[\\/]", t)[-1] for t in targets]
-            if not commands:
-                parts.append(whole)  # NAME=value: kept, and searched
-                continue
-            if all(only_text(n, a, line) for n, a, _ in commands):
-                unsure = unsure or any("commit" in a for n, a, _ in commands)
-                continue
-            name, args, rest = commands[0]
-            kind, words = guard.interpreter(name, rest)
-            inner = guard.string_run(name, rest)
-            code = [(k, guard.inline_code(k, w)) for k, w in (guard.interpreter(n, r) for n, _, r in commands) if k == "py"]
-            if inner and depth < 4 and len(args) == 2 and inner[1] in ("bash", "powershell") \
-                    and not re.search(r"[|<>]", shown.replace(inner[0], "")) and not not_text(*inner, guard, depth + 1).strip():
-                continue
-            if len(code) == 1 and code[0][1][0] and all(k == "python" or only_text(k, a, line) for k, a, _ in commands):
-                how, given = code[0][1][:2]
-                given = [str(g) for g in given] if how == "code" else [str(b) for b in bodies]
-                fine, files = harmless_python(given[0]) if len(given) == 1 else (False, False)
-                if not fine:
-                    return command
-                written.append(given[0])
-                unsure = unsure or not files and "file"
-                continue
-            script = str(words[0]) if kind and words else args[0] if name in guard.SHELL_NAMES and args else ""
-            if name in ("pwsh", "powershell") and len(args) == 2 and args[0].lower() == "-file":
-                script = args[1]
-            if len(commands) != 1 or bodies or not re.fullmatch(r"[\w./\\:$-]+\.(?:py|sh|ps1)", script) or re.search(r"[*?\[]|[<|]", shown):
-                return command
-            if re.split(r"[\\/]", script)[-1].lower() in APPROVE_SCRIPTS and "$" not in text and approves([(name, rest, name)], {}) is None:
-                continue  # approval_hook.py status, spec_gate.py check: named, read and no approve
-            parts.append(whole)
-            scripts += [re.split(r"[\\/]", str(a))[-1] for a in words or args if re.search(r"\w", str(a)) and str(a)[0] != "-"]
-        files = unsure == "file"
-        if files and (scripts or "commit" in line) or any("$" in s or s and any(s in w for w in written) for s in scripts):
-            return command
-        return " ".join(parts)
-    except Exception:  # noqa: BLE001 - what cannot be read is not proved
-        return command
+    return bool(found) and re.split(r"[\\/]", found[0])[-1].lower() in APPROVE_SCRIPTS and not any("$" in w for w in (name, *args)) \
+        and approves([(name, args, name)], {}) is None
 
 
 def line_approves(command, shell_name, guard, call, rough):
     """approves() for everything the line really runs. rough: a line cld cannot split is also searched for the names, but
-    for what is proved to be text (not_text), so a report that names the gate is written and an approve in a form
+    for what is proved to be text (the base's hook_guard.not_text), so a report that names the gate is written and an approve in a form
     really_run does not know stays blocked. A line the base cannot read at all is searched too."""
     try:
         hit = approves([(name, rest, name) for name, rest in really_run(command, shell_name, guard)], call)
@@ -676,7 +495,8 @@ def line_approves(command, shell_name, guard, call, rough):
     if hit or not rough:
         return hit
     for text, shell in ((command, shell_name), *((t, "powershell") for t in texts)):
-        found = APPROVE_ROUGH.search(not_text(text, shell, guard).replace("\\\n", " "))
+        runs = guard.not_text(text, shell, named_only) if hasattr(guard, "not_text") else text  # tools of 5.1.0: all of it is searched
+        found = APPROVE_ROUGH.search(runs.replace("\\\n", " "))
         if found:
             return f"{found.group(0)[:60]} (this line cannot be read; run the approve on a line of its own)"
     return None
@@ -1015,7 +835,7 @@ def transcripts():
 def transcript_roots(projects):
     """5.1.0 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
     folder in it that is a link or junction (a user may move one project's transcripts to another drive and leave a
-    junction). A link to a whole drive is left out. The same function is in approval_hook.py (each hook runs alone)."""
+    junction). A link to a whole drive is left out. approval_hook.py asks here."""
     roots = [os.path.realpath(projects)]
     try:
         children = list(os.scandir(projects))
@@ -1211,7 +1031,12 @@ def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-        return gate(call, argv)
+        try:  # KI-422: the tools of the version before are back
+            done = load(HERE / "pairing.py", "dw_cld_pairing").hand_over(
+                pathlib.Path(__file__).name, (argv_values(argv, "--tools") or [HERE.parent.parent / "tools"])[-1], argv, raw.encode("utf-8"))
+        except Exception:  # noqa: BLE001 - it only looks for a kept version; without it this one judges
+            done = None
+        return gate(call, argv) if done is None else done
     except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
         if off_already(argv, call):
             return 0  # 5.1.0 KI-286: the user switched the gate off; its own error is no reason to stop the work

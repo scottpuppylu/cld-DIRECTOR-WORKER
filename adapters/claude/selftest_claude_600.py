@@ -1,0 +1,248 @@
+"""6.0.0: groups of the Claude adapter's self-test. selftest_claude.py runs every `def test_*` here with its own helpers; this file run or
+loaded by itself (tools/regress_all.py) takes them, and main(), from there."""
+import ast
+import pathlib as _pathlib
+
+if "all_groups" not in globals():
+    _main = _pathlib.Path(__file__).with_name("selftest_claude.py")
+    exec(compile(_main.read_text(encoding="utf-8"), str(_main), "exec"), globals())
+
+
+def test_600_one_list_of_files(tmp):
+    """hooks.py FILES is what apply copies into a project. A file a hook loads from beside itself and that is not on the list would be missing
+    there (a hook that then fails, or says NOT_CHECKED for ever)."""
+    asked = {}
+    for path in sorted(HERE.glob("*.py")):
+        if path.name.startswith("selftest_") or path.name == "base_sync_check.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for name in re.findall(r"""(?:HERE / |Path\(__file__\)\.with_name\()["']([\w.-]+\.(?:py|json))["']""", text):
+            asked.setdefault(name, []).append(path.name)
+    missing = {n: by for n, by in asked.items() if n not in FILES_OF_ADAPTER and n not in ("BASE_SYNC.json", "SPEC_GATE_SWITCH.json", "selftest_claude.py")}
+    check("files: every file a hook loads from beside itself is one apply copies", asked and not missing, missing)
+    check("files: every file of the list is here", all((HERE / n).is_file() for n in FILES_OF_ADAPTER))
+
+
+def test_600_what_the_hooks_take_from_the_base_is_there(tmp):
+    """The base renamed consent.VERDICTS and one command of approval_hook.py ended in a traceback. Every name the adapter's files take from a
+    module of the base is there."""
+    known = {"consent": "consent", "guard": "hook_guard", "common": "_common", "doctor": "doctor", "setup": "setup_project_settings",
+             "box": "notices", "hints": "rule_hints"}
+    have = {alias: set(dir(load_module(TOOLS / f"{name}.py", f"cld_st_base_{alias.strip('_')}"))) for alias, name in known.items()}
+    gone, asked = [], 0
+    for path in sorted(HERE.glob("*.py")):
+        if path.name.startswith("selftest_") or path.name == "base_sync_check.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in have:
+                asked += 1
+                gone += [] if node.attr in have[node.value.id] else [f"{path.name}:{node.lineno} {node.value.id}.{node.attr}"]
+    check("base names: all there", asked > 60 and not gone, (asked, gone))
+
+
+def test_ki_419_the_installed_guard_when_it_is_broken(tmp):
+    """KI-419, cld: the installed entries start safe_hook_guard.py. With hook_guard.py cut in half a push and a delete are still stopped and
+    reading goes on; before, the hook ended with exit 1 (and onFailure block then stopped reading too)."""
+    repo, tools, _ = cld_hooks_project(tmp, "safe600", "--runtime-guard", "--danger-guard")
+    entries = [c for c in commands(settings(repo), "PreToolUse") if "hook_guard.py" in c]
+    check("ki419: both guard entries start safe_hook_guard.py", len(entries) == 2 and all("safe_hook_guard.py" in c for c in entries), entries)
+    guard = tools / "hook_guard.py"
+    text = guard.read_text(encoding="utf-8")
+    guard.write_text(text[:len(text) // 2] + "\n(", encoding="utf-8")
+
+    def ask(tool, given):
+        call = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(repo), "tool_name": tool, "tool_input": given})
+        out = [subprocess.run(shlex.split(c), input=call, capture_output=True, text=True, encoding="utf-8", timeout=120) for c in entries]
+        return [2 if '"deny"' in p.stdout else p.returncode for p in out], " ".join(p.stderr + p.stdout for p in out)  # the danger entry answers in JSON
+    for command in ("git push origin main", "git branch -D feature-x"):
+        codes, said = ask("Bash", {"command": command})
+        check(f"ki419: broken guard: {command} is stopped, with the way out", codes == [2, 2] and "--restore" in said, (codes, said[-300:]))
+    codes, said = ask("Read", {"file_path": str(repo / "app.py")})
+    check("ki419: broken guard: reading goes on", codes == [0, 0], (codes, said[-300:]))
+    codes, said = ask("Bash", {"command": "git add app.py"})
+    check("ki419: broken guard: saving goes on", codes == [0, 0], (codes, said[-300:]))
+
+
+def test_b14_a_new_conversation_hears_of_the_handover(tmp):
+    """B14 / KI-394, cld: with --resume-inject the project has a SessionStart entry for startup and clear, and what it prints is plain text:
+    Claude Code gives the plain text of a SessionStart hook to the model (hooks reference). A subagent hears nothing."""
+    repo, tools, _ = cld_hooks_project(tmp, "b14", "--runtime-guard", "--resume-inject", "RESUME_STATE.md")
+    found = [(e.get("matcher"), h["command"]) for e in settings(repo)["hooks"].get("SessionStart", []) for h in e["hooks"]]
+    mine = [(m, c) for m, c in found if "handoff.py" in c]
+    check("b14: one entry, for startup and clear", len(mine) == 1 and mine[0][0] == "startup|clear" and " takeover --hook " in mine[0][1], found)
+    director = repo / "DIRECTOR"
+    (director / "RESUME_STATE.md").write_text("LANG: zh-TW\n做到哪：x\n最新提交：0000000\n下一步：y\n卡住的事：沒有\n", encoding="utf-8")
+    (director / load_module(tools / "handoff.py", "cld_st_handoff").MANIFEST).write_text("{}", encoding="utf-8")  # a list nobody can check
+
+    def start(**more):
+        call = json.dumps(dict({"hook_event_name": "SessionStart", "source": "startup", "session_id": "new", "cwd": str(repo)}, **more))
+        done = subprocess.run(shlex.split(mine[0][1]), input=call, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        return done.returncode, done.stdout, done.stderr
+    code, out, err = start()
+    check("b14: a list that does not match: told in plain text, exit 0", code == 0 and "HANDOFF" in out and not out.lstrip().startswith("{"), (code, out[-300:], err[-300:]))
+    code, out, _ = start(session_id="third", agent_id="a1")
+    check("b14: a subagent is not told", code == 0 and not out.strip(), out[-300:])
+
+
+def test_ki_422_the_hooks_after_a_rollback(tmp):
+    """KI-422, cld: install.py rollback puts older tools back and knows nothing of DIRECTOR/adapters/claude; a 6.0.0 hook with 5.1.0 tools ended in
+    an error, and the gate then stopped every call that is no read. apply keeps the files it replaces; a hook that finds the
+    tools of that version hands the call over to them, exit code and answer as they are; `check` names the one line that writes that version's
+    entries. Tools of a version nobody kept: the hook judges itself."""
+    config = tmp / "back600.json"
+    config.write_text('{"mode": "general"}', encoding="utf-8")
+    repo, tools, hooks = cld_hooks_project(tmp, "back600", "--runtime-guard", "--stop-gate", "--config", str(config))
+    adapter = repo / "DIRECTOR" / "adapters" / "claude"
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    pairing = load_module(HERE / "pairing.py", "cld_st_pairing")
+    check("ki422: apply writes the version of the files down", pairing.version_in(adapter / "DEPLOYED.json") == version)
+    check("ki422: a first install keeps nothing", not (adapter / "before").exists())
+    # the project as an older version left it: its files say so, its tools are in a backup beside the new ones
+    old = "import sys\nraw = sys.stdin.buffer.read()\nprint('OLD', len(raw) > 2, *sys.argv[1:2])\nsys.stderr.write('old said')\nraise SystemExit(2)\n"
+    for name in ("spec_gate_hook.py", "post_tool_hook.py", "hook_json.py"):
+        (adapter / name).write_text(old, encoding="utf-8")
+    (adapter / "DEPLOYED.json").unlink()
+    record = {"schema": load_module(TOOLS / "install.py", "cld_st_install").SCHEMA, "version": "5.1.0+cld.6", "installed": "2026-12-19T10:00:00+08:00", "files": []}
+    backup = tools.with_name("tools.bak-5.1.0+cld.6-20261219-100000")
+    backup.mkdir()
+    (backup / "INSTALL_MANIFEST.json").write_text(json.dumps(record), encoding="utf-8")
+    code, out, err = run(hooks + ["apply", "--repo", repo, "--tools", tools])
+    kept = adapter / "before" / "5.1.0+cld.6"
+    check("ki422: apply keeps the files it replaces", code == 0 and "KEPT_BEFORE" in out and (kept / "spec_gate_hook.py").read_text(encoding="utf-8") == old
+          and (adapter / "spec_gate_hook.py").read_bytes() == (HERE / "spec_gate_hook.py").read_bytes(), out[-500:] + err)
+    data, manifest = settings(repo), tools / "INSTALL_MANIFEST.json"
+    entry = {"gate": next(c for c in commands(data, "PreToolUse") if "spec_gate_hook.py" in c), "post": commands(data, "PostToolUse")[0],
+             "stop": next(c for c in commands(data, "Stop") if "hook_json.py" in c)}
+    call = {"session_id": "s", "cwd": str(repo), "tool_name": "Bash", "tool_input": {"command": "git status"}, "tool_response": "x"}
+
+    def ask(which):
+        done = subprocess.run(shlex.split(entry[which]), input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", timeout=120)
+        return done.returncode, done.stdout, done.stderr
+    manifest.write_text(json.dumps(dict(record, version=version)), encoding="utf-8")
+    now = {which: ask(which) for which in entry}
+    check("ki422: tools of its own version: this version answers", all("OLD" not in out for _, out, _ in now.values()) and now["gate"][0] == 0, now)
+    manifest.write_text(json.dumps(record), encoding="utf-8")
+    for which in entry:
+        code, out, err = ask(which)
+        check(f"ki422: {which}: the older tools are back: the kept file answers, input and answer whole",
+              code == 2 and out.startswith("OLD True --") and "old said" in err, (code, out, err[-300:]))
+    done = subprocess.run(shlex.split(entry["gate"]), input=json.dumps(dict(call, tool_name="Read", tool_input={"file_path": "x"})), capture_output=True, text=True, timeout=120)
+    check("ki422: a read is answered before anything else", done.returncode == 0 and "OLD" not in done.stdout, done.stdout)
+    code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools])
+    check("ki422: check says that older tools are there, and the line to run", code == 1 and "OLD_TOOLS" in out and (kept / "hooks.py").as_posix() in out, out[-500:])
+    manifest.write_text(json.dumps(dict(record, version="4.4.4")), encoding="utf-8")
+    code, out, _ = ask("gate")
+    check("ki422: nothing kept for these tools: this version judges", code == 0 and "OLD" not in out, (code, out))
+    (adapter / "pairing.py").write_text("(", encoding="utf-8")
+    code, out, err = ask("gate")
+    check("ki422: a broken pairing.py stops no work", code == 0, (code, err[-300:]))
+
+
+KI427_CLD_CHILD = '''
+import ast, importlib.util, json, pathlib, sys, time
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+PEAK
+a = json.loads(sys.stdin.read())
+hook, spec = load(a["hook"], "h"), load(a["spec"], "s")
+load(pathlib.Path(a["spec"]).with_name("transcript_reader.py"), "t"); load(pathlib.Path(a["spec"]).with_name("consent.py"), "c")
+before, cpu = peak(), time.process_time()
+if a["what"] == "said":
+    ok, why = hook.said_by_user(spec, a["path"], a["words"]), ""
+else:
+    found, why = spec.chat_evidence(a["words"], a["path"], a["brief"], None, hook.human_reader(spec, a["words"], a["brief"])); ok = bool(found)
+print(json.dumps({"ok": ok, "why": why or "", "grew": (peak() - before) / 1048576, "cpu": time.process_time() - cpu}))
+'''
+
+
+def test_ki_427_cld_reads_a_huge_conversation_by_line(tmp):
+    """KI-427, cld: the approval of a card read the whole conversation into memory (2.26 GB took 13 GB). With 200 MB both questions of
+    approval_hook.py take under 100 MB, and the answer is the one of a short conversation: a yes at the start or the end counts, what he said after
+    it has to be read first, the words in Claude's own text or in what a tool answered are nobody's yes."""
+    source = (TOOLS / "selftest.py").read_text(encoding="utf-8")
+    peak = re.search(r"^def peak\(\):\n(?:[ \t].*\n)+", source[source.index("KI425_CHILD"):], re.M).group()
+    host = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "D--ki427"
+    host.mkdir(parents=True)
+    brief, yes = tmp / "ki427" / "BRIEF.md", "對，就是這樣，開始做"
+    brief.parent.mkdir()
+    brief.write_text(SPEC_OK, encoding="utf-8")
+    line = lambda role, content, n, **more: json.dumps(dict({"type": role, "uuid": f"{role}-{n}", "timestamp": "2026-12-22T01:00:00Z", "message": {"role": role, "content": content}}, **more), ensure_ascii=False) + "\n"  # noqa: E731
+    human = lambda words, n: line("user", words, n, origin={"kind": "human"})  # noqa: E731
+    draft = SPEC_OK.replace("狀態：LOCKED", "狀態：DRAFT").replace(f"「{yes}」", "")
+    wrote = lambda text, n: line("assistant", [{"type": "tool_use", "id": f"w{n}", "name": "Write", "input": {"file_path": str(brief), "content": text}}], n)  # noqa: E731
+    block = "".join(line("assistant", [{"type": "text", "text": f"第 {n} 步"}, {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": "echo " + "x" * 3000}}], f"b{n}")
+                    + line("user", [{"type": "tool_result", "tool_use_id": f"t{n}", "content": "輸出" * 9000}], f"r{n}", toolUseResult={"stdout": "x" * 9000}) for n in range(30)).encode("utf-8")
+
+    def ask(what, first, last, size, hook=HERE / "approval_hook.py"):
+        path = host / f"{what}-{size}.jsonl"
+        with open(path, "wb") as fh:
+            fh.write("".join(first).encode("utf-8"))
+            for _ in range(size * 1048576 // len(block)):
+                fh.write(block)
+            fh.write("".join(last).encode("utf-8"))
+        given = {"what": what, "hook": str(hook), "spec": str(TOOLS / "spec_gate.py"), "path": str(path), "words": yes, "brief": str(brief)}
+        done = subprocess.run([PY, "-I", "-X", "utf8", "-c", KI427_CLD_CHILD.replace("PEAK\n", peak)], input=json.dumps(given), capture_output=True, encoding="utf-8", timeout=600)
+        path.unlink()
+        return json.loads(done.stdout) if done.returncode == 0 else {"ok": None, "why": done.stderr[-500:], "grew": 9999, "cpu": 9999}
+    tool = line("user", [{"type": "tool_result", "tool_use_id": "z", "content": yes}], "z", toolUseResult={"stdout": yes})
+    cases = [("a yes at the start", [wrote(draft, 1), human(yes, 1), wrote(SPEC_OK, 2)], [], True, "", True),
+             ("a yes at the end", [wrote(draft, 1)], [human(yes, 1), wrote(SPEC_OK, 2)], True, "", True),
+             ("taken back at the end", [wrote(draft, 1), human(yes, 1), wrote(SPEC_OK, 2)], [human("等等，先不要", 2)], False, "先不要", True),
+             ("written before the card", [human(yes, 1)], [wrote(draft, 1), human("先看看", 2), wrote(SPEC_OK, 2)], False, "STALE_WORDS", True),
+             ("only Claude and a tool", [wrote(draft, 1), human("先看看", 1), line("assistant", yes, 3), tool], [], False, "SELF_APPROVAL", False)]
+    grew = []
+    for size in (0, 200):
+        for name, first, last, ok, why, said in cases:
+            card = ask("card", first, last, size)
+            check(f"ki427 {size} MB, {name}: the card", card["ok"] is ok and why in card["why"], card)
+            grew.append((name, size, card["grew"]))
+            if size == 0 or name in ("a yes at the end", "only Claude and a tool"):
+                found = ask("said", first, last, size)
+                check(f"ki427 {size} MB, {name}: did he say it", found["ok"] is said, found)
+                grew.append((name, size, found["grew"]))
+    check("ki427: under 100 MB each", all(mb < 100 for _, _, mb in grew), [g for g in grew if g[2] >= 100])
+    mutant = mutant_file(HERE / "approval_hook.py", [("        for m in self.base.claude_stream(source, results=False):", "        for m in self.base.claude_messages(source):"),
+                                                     ('            b\'"origin"\' in raw or any(', "            True or any(")], tmp / "ki427" / "approval_hook.py")
+    if mutant:
+        whole = ask("card", *cases[0][1:3], 200, hook=mutant)
+        check("ki427 mutant killed: the whole conversation is held", whole["grew"] > 100, whole)
+
+
+def test_ki_402_what_is_not_sure_says_what_to_do_next(tmp):
+    """KI-402 / KI-424: two answers of this adapter ended with "not checked": an approval recorded without a transcript (UNVERIFIED), and a sent
+    message nobody can say arrived. Both now name the next step the Director takes himself, and the model gets the line."""
+    repo, hook, _ = prelock_gate(tmp, "ki402")
+    brief = repo / "DIRECTOR" / "BRIEF.md"
+    brief.write_bytes(SPEC_OK.encode("utf-8"))
+    code, out, err = run([repo / "DIRECTOR" / "tools" / "spec_gate.py", "approve", "--brief", brief, "--from-chat"], env=dict(os.environ, CLAUDE_CODE_SESSION_ID=""))
+    path = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "D--ki402" / "s402.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"type": "user", "uuid": "u1", "origin": {"kind": "human"}, "message": {"role": "user", "content": "先看看"}}, ensure_ascii=False) + "\n", encoding="utf-8")
+    call = {"tool_name": "Write", "tool_input": {"file_path": str(repo / "src" / "a.py")}, "cwd": str(repo), "session_id": "s402", "transcript_path": str(path)}
+    code, _, said = run(hook, json.dumps(call))
+    check("ki402: an UNVERIFIED approval: three steps, the command, who does it", code == 2 and "UNVERIFIED" in said and "下一步" in said
+          and "--from-chat" in said and "--transcript" in said and "不要自己補他的話" in said, (out + err)[-300:] + said[-900:])
+    mail = load_module(HERE / "sent_mail.py", "cld_st_mail_402")
+    row = {"id": "M-1", "session": "me", "to": "B", "name": "工作線B", "at": "2026-12-22T10:00:00+08:00", "why": "找不到或打不開收件人的對話紀錄"}
+    unknown = "\n".join(mail.report({"rows": [dict(row, state=mail.UNKNOWN)]}, "me"))
+    lost = "\n".join(mail.report({"rows": [dict(row, state=mail.LOST)]}, "me"))
+    check("ki402: 沒查 names the next step", all(w in unknown for w in ("M-1", "下一步", "ListAgents", "再寄一次", "sent_mail.py drop")), unknown)
+    check("ki424: 沒送達 names the next step", all(w in lost for w in ("M-1", "ListAgents", "再寄一次", "sent_mail.py drop")), lost)
+
+
+def test_ki_426_waiting_seen_through_the_dispatcher(tmp):
+    """KI-426, cld: the one post hook hands every call to poll_hint.py, so a log read with the Read tool counts too, and the hint reaches the
+    model as additionalContext."""
+    repo, tools, _ = cld_hooks_project(tmp, "poll600", "--runtime-guard")
+    log = repo / "run.log"
+    log.write_text("x\n", encoding="utf-8")
+    hook = [HERE / "post_tool_hook.py", "--poll", tools / "poll_hint.py", "--poll-state-dir", tmp / "poll600-state"]
+    seen = []
+    for n in range(4):
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(f"{n}\n")
+        code, out, err = run(hook, json.dumps({"hook_event_name": "PostToolUse", "session_id": "p", "cwd": str(repo), "tool_name": "Read",
+                                               "tool_use_id": f"r{n}", "tool_input": {"file_path": str(log)}, "tool_response": {"type": "text"}}))
+        seen.append((code, answer(out).get("additionalContext", "")))
+    check("ki426: reading one log again and again with Read brings the hint to the model", all(c == 0 for c, _ in seen)
+          and any("等" in t and "NOT_CHECKED" not in t for _, t in seen), seen)

@@ -69,31 +69,11 @@ def config_dir():
     return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
 
 
-def transcript_roots(projects):
-    """5.1.0 KI-284: the real folders that hold session transcripts: projects itself and the target of every project
-    folder in it that is a link or junction (a user may move one project's transcripts to another drive and leave a
-    junction). A link to a whole drive is left out. The same function is in spec_gate_hook.py (each hook runs alone)."""
-    roots = [os.path.realpath(projects)]
-    try:
-        children = list(os.scandir(projects))
-    except OSError:
-        return roots
-    for child in children:
-        try:
-            flags = getattr(child.stat(follow_symlinks=False), "st_file_attributes", 0)
-            if child.is_symlink() or flags & 0x400:  # 0x400: FILE_ATTRIBUTE_REPARSE_POINT (a junction)
-                real = os.path.realpath(child.path)
-                if os.path.isdir(real) and os.path.dirname(real) != real:
-                    roots.append(real)
-        except OSError:
-            continue
-    return roots
-
-
 def in_projects(transcript):
     """The real path of a transcript under projects/ (KI-284: or where a project folder there links to), else None."""
     real = os.path.normcase(os.path.realpath(transcript))
-    roots = [os.path.normcase(root).rstrip("\\/") + os.sep for root in transcript_roots(config_dir() / "projects")]
+    found = load(HERE / "spec_gate_hook.py", "dw_cld_gate").transcript_roots(config_dir() / "projects")
+    roots = [os.path.normcase(root).rstrip("\\/") + os.sep for root in found]
     return real if any(real.startswith(root) for root in roots) else None
 
 
@@ -135,20 +115,25 @@ def write_record(common, path, data, spec=None):
 
 class HumanLines:
     """A transcript reader for spec_gate.chat_evidence: the base Claude reader, its user messages limited to the lines a
-    person sent (consent.spoken). no_origin: this host writes no origin on any user line (KI-018)."""
-    def __init__(self, reader, consent):
-        self.base, self.consent, self.no_origin = reader, consent, False
-        self.TOOL_MAP, self.PATH_FIELDS = reader.TOOL_MAP, reader.PATH_FIELDS
-        self.tool_calls, self.is_user = reader.CLAUDE.tool_calls, reader.base_is_user
+    person sent (consent.spoken). no_origin: this host writes no origin on any user line (KI-018).
+    6.0.0 KI-427: a conversation can be over 2 GB. It is read line by line; what a tool answered is not parsed, and only what
+    chat_evidence looks at is kept: his messages, those of Claude that hold WORDS, and the writes of the card BRIEF."""
+    def __init__(self, spec, consent, words="", brief=None):
+        self.base = spec.load_transcript_reader()
+        self.spec, self.consent, self.want, self.brief, self.no_origin = spec, consent, spec.squash(words), brief, False
+        self.TOOL_MAP, self.PATH_FIELDS, self.is_user = self.base.TOOL_MAP, self.base.PATH_FIELDS, self.base.base_is_user
 
     def __str__(self):
         return "cld human lines"
 
-    def read_messages(self, source):
+    def worth(self, raw):
+        """Can this line be the user's, or say that this host marks who sent a line?"""
+        return self.base.BLOB not in raw[:400] and (
+            b'"origin"' in raw or any(word in raw for word in self.consent.WORTH) and not self.consent.tool_said(raw))
+
+    def messages(self, source):
         typed, bare, marked = set(), set(), False
-        for seq, entry in enumerate(self.base.lines_of(source)):
-            if not isinstance(entry, dict):
-                continue
+        for seq, entry in self.base.numbered(source, self.worth):
             marked = marked or entry.get("type") == "user" and isinstance(entry.get("origin"), dict)
             said = self.consent.spoken(entry)
             if said and said["sure"]:
@@ -157,20 +142,30 @@ class HumanLines:
                     bare.add(seq)
         self.no_origin = not marked and bool(bare)
         typed = typed - bare if marked else typed
-        return [m for m in self.base.CLAUDE.read_messages(source) if m.get("role") != "user"
-                or m.get("kind") == "option_pick" or (m.get("meta") or {}).get("seq") in typed]
+        for m in self.base.claude_stream(source, results=False):
+            if m.get("role") == "user":
+                if m.get("kind") == "option_pick" or (m.get("meta") or {}).get("seq") in typed:
+                    yield m
+            elif m.get("role") == "assistant" and self.want and self.want in self.spec.squash(str(m.get("content") or "")):
+                yield m
+
+    def read_messages(self, source):
+        return list(self.messages(source))
+
+    def tool_calls(self, source):
+        return [c for c in self.base.claude_tool_stream(source, ("Write", "Edit", "MultiEdit"))
+                if self.brief is not None and any(self.spec.same_file(c["input"].get(k), self.brief) for k in self.PATH_FIELDS)]
 
 
-def human_reader(spec):
-    tools = pathlib.Path(spec.__file__).parent
-    return HumanLines(spec.load_transcript_reader(), load(tools / "consent.py", "dw_cld_consent"))
+def human_reader(spec, words="", brief=None):
+    return HumanLines(spec, load(pathlib.Path(spec.__file__).parent / "consent.py", "dw_cld_consent"), words, brief)
 
 
 def said_by_user(spec, transcript, words):
     """Does a message a person sent in this transcript hold these words (spaces and quote marks ignored)?"""
-    reader, want = human_reader(spec), spec.squash(words)
-    return bool(want) and any(reader.is_user(m) and want in spec.squash(str(m.get("content") or ""))
-                              for m in reader.read_messages(transcript))
+    reader = human_reader(spec, words)
+    return bool(reader.want) and any(reader.is_user(m) and reader.want in spec.squash(str(m.get("content") or ""))
+                                     for m in reader.messages(transcript))
 
 
 # ---- the gate's question: did the user approve this brief? ---------------------------------------------------------
@@ -183,9 +178,9 @@ def approve_command(spec, brief, folder, more=""):
             f"{where} --from-chat{more}")
 
 
-def backed(spec, record, path, call):
+def backed(spec, record, path, call, again):
     """(True, mode) when a record that `spec_gate.py approve --from-chat` wrote is good for the gate, else (False, why).
-    The facts are looked at again: the command may have been given any file."""
+    The facts are looked at again: the command may have been given any file. again: the line that records the yes once more."""
     listed = getattr(spec, "read_hash_list", lambda folder: None)(pathlib.Path(path).parent) or {}
     if listed.get(pathlib.Path(path).name) != spec.file_sha(path):
         return False, "核准紀錄不是 DW 工具寫的（HASHES 沒有它）"
@@ -202,8 +197,10 @@ def backed(spec, record, path, call):
     if isinstance(given, str) and given and pathlib.PureWindowsPath(given).stem == call.get("session_id") and not (
             os.path.isfile(given) and readable(given)):
         return True, "no_transcript"  # KI-285: Claude Code itself names a file that cannot be read
-    return False, ("這筆核准沒有對過對話紀錄（UNVERIFIED）；使用者是在別的對話說的，就加 "
-                   "--transcript <projects 裡那個對話的 .jsonl> 再跑一次")
+    return False, (f"這筆核准沒有對過對話紀錄（UNVERIFIED），所以還不算。下一步由你做，使用者不用動手：\n"
+                   f"    1. 使用者說過同意：跑 {again}\n"
+                   "    2. 是在別的對話說的：同一行後面加 --transcript <projects 裡那個對話的 .jsonl>\n"
+                   "    3. 找不到他說過：把卡貼給他看，再問一次；不要自己補他的話")  # KI-402
 
 
 def settle(spec, common, brief, folder, status, call=None):
@@ -223,7 +220,7 @@ def settle(spec, common, brief, folder, status, call=None):
     if record and status == "PASS" and record.get("brief_sha256") == sha and record.get("rev") == rev:
         if record.get("checked_by_gate") or record.get("verified") is True and "read_upto" not in record:
             return True, []  # looked at before, here or by 5.0.0 - 5.1.0
-        ok, how = backed(spec, dict(record, words=words), path, call)
+        ok, how = backed(spec, dict(record, words=words), path, call, approve_command(spec, brief, folder))
         if ok:
             write_record(common, path, dict(record, checked_by_gate=how, checked_at=now().isoformat(timespec="seconds")), spec)
             return True, [f"  CHAT_APPROVAL checked {path.name}", *degraded(how)]
@@ -234,7 +231,7 @@ def settle(spec, common, brief, folder, status, call=None):
     if not os.path.isfile(transcript) or not readable(transcript):
         return False, [*refused, "  - NO_CHAT_APPROVAL: 讀不到這個對話的紀錄，程式對不到使用者的話；使用者真的確認過，就跑："
                        f"\n    {approve_command(spec, brief, folder)}"]
-    reader = human_reader(spec)
+    reader = human_reader(spec, words, brief)
     status, lines = spec.check(brief, folder, approve=True, from_chat=True, transcript=transcript, reader=reader)
     if status != "PASS":
         first = next((line for line in lines if "READ_FIRST" in line), None)
@@ -340,8 +337,7 @@ def consented_off(call, director, tools, message):
             or in_projects(source) is None:
         return "讀不到這個對話的紀錄，程式對不到使用者的話"
     consent, action = load(pathlib.Path(tools) / "consent.py", "dw_cld_consent"), off_action(director, session)
-    # the base knows the actions of git; this one is given to it as it is. A changed git remote has no part in it.
-    consent.resolve, consent.remote_changed = (lambda words, cwd: action), (lambda path, offset: False)
+    consent.own_kind(action["kind"], lambda words, cwd: action)  # the base takes an action of this platform (KI-418)
     cwd = call.get("cwd") if isinstance(call.get("cwd"), str) else None
     try:
         if any(r.get("message_id") == message and r["want"] == "off" for r in decisions(read_record(switch_path(director)))):
@@ -357,7 +353,7 @@ def consented_off(call, director, tools, message):
             asked = None if GATE_NAME in told["text"] else question_before(consent, source, cite["offset"])
             if asked is None and GATE_NAME not in told["text"]:
                 return f"訊息 {message} 和它前面你問的話都沒有講到「{GATE_NAME}」，對不出他答應的是關這道閘門"
-            consent.grant(message, [], cwd, session, source, context=[asked] if asked else [])
+            consent.grant(message, [action["kind"]], cwd, session, source, context=[asked] if asked else [])
         return consent.check(action, call)[1] or None
     except (consent.NoConsent, OSError) as error:
         return str(error)
@@ -380,7 +376,7 @@ def switch(a, out=print):
             raise consent.NoConsent("對話紀錄不在 Claude Code 的 projects 資料夾裡")
         session = str(entry.get("sessionId") or pathlib.Path(source).stem)
         book, grants = off_grants(consent, None, off_action(a.director, session)) if a.want == "off" else (None, [])
-        read = {i for i, how in book["read"].items() if consent.VERDICTS.get(how.get("verdict"))} if book else ()
+        read = {i for i, how in book["read"].items() if consent.agreed(how)} if book else ()
         later = [m for m in consent.once(consent.said_since(source, cite["offset"])[0])
                  if m["id"] != said["id"] and m["id"] not in read and m.get("was") not in read]
     except (consent.NoConsent, OSError) as error:

@@ -2006,7 +2006,7 @@ def test_chat_approval(tmp):
              lambda: conversation(before, typed(WORDS, origin=None, promptSource=None)), None),
             ("a transcript anywhere", [("    return real if any(real.startswith(root) for root in roots) else None",
                                         "    return real")], lambda: conversation(typed("先看一下")), outside),
-            ("an unverified record", [("    return False, (\"這筆核准沒有對過", "    return True, (\"這筆核准沒有對過")],
+            ("an unverified record", [("    return False, (f\"這筆核准沒有對過", "    return True, (f\"這筆核准沒有對過")],
              lambda: conversation(typed("先看一下")), "none"))):
         target = tmp / f"chat-mutant{n}"
         if not mutant_file(HERE / "approval_hook.py", swaps, target / "approval_hook.py"):
@@ -2261,10 +2261,6 @@ def test_ki_273_cld_config_keys(tmp):
     variant.write_text(text, encoding="utf-8")
 
 
-FILES_OF_ADAPTER = ("post_tool_hook.py", "spec_gate_hook.py", "approval_hook.py", "GATE_RULES.json",
-                    "hooks.py", "hook_json.py", "sent_mail.py", "VARIANT.json")
-
-
 def test_ki_018_approval_without_origin_kind(tmp):
     """5.0.0 KI-018 (ZERO_MANUAL_INVENTORY C1): a Claude Code build that writes no `origin` on transcript lines left the
     user no way to approve. Expected values come from the inventory's rule: when no user line of the session transcript
@@ -2372,11 +2368,11 @@ def test_ki_284_transcripts_behind_a_junction(tmp):
             check(f"ki284 not blocked: {tool} {str(given)[:70]}", code == 0, f"{code} {err[-200:]}")
         # mutations: without the link targets the approval is refused and the real path is not protected
         target = tmp / "ki284-mutant"
-        for name in ("spec_gate_hook.py", "approval_hook.py"):
-            if not mutant_file(HERE / name, [("                    roots.append(real)", "                    pass")],
-                               target / name):
-                return
-        shutil.copy2(HERE / "GATE_RULES.json", target / "GATE_RULES.json")
+        if not mutant_file(HERE / "spec_gate_hook.py", [("                    roots.append(real)", "                    pass")],
+                           target / "spec_gate_hook.py"):  # 6.0.0: the one place; approval_hook.py asks there
+            return
+        for name in ("approval_hook.py", "GATE_RULES.json"):
+            shutil.copy2(HERE / name, target / name)
         cmd = [target / "spec_gate_hook.py", *hook[1:]]
         code, _, err = gate("Write", {"file_path": str(real)}, cmd=cmd)
         check("ki284 mutant killed: the real path is not protected", code == 0, f"{code} {err[-200:]}")
@@ -2694,6 +2690,7 @@ def test_ki_286_chat_line_switches_the_gate(tmp):
                                                       "        said = {'id': 'message-p1', 'text': 'x', 'at': None}\n")],
                          tmp / "ki286-n" / "approval_hook.py")
     if target:
+        shutil.copy2(HERE / "spec_gate_hook.py", target.parent / "spec_gate_hook.py")  # approval_hook.py asks it for the folders
         code, out, _ = switch(first, "off", "message-p1", "--director", director, tool=target)
         check("ki286 mutant killed: who spoke is not asked", code == 0 and record.is_file(), out)
 
@@ -3736,6 +3733,9 @@ def load_module(path, name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+FILES_OF_ADAPTER = load_module(HERE / "hooks.py", "cld_st_hooks_files").FILES  # 6.0.0: one list, the one apply copies
 
 
 def test_c4v_variant_json(tmp):
@@ -5092,8 +5092,26 @@ def all_groups():
                      test_ki_286_chat_line_switches_the_gate, test_ki_286_the_users_words_let_claude_switch_it_off,
                      test_ki_424_the_36_lost_messages, test_ki_424_not_known_is_not_lost,
                      test_ki_424_before_and_after_sending,
-                     test_identity) + ((test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE")
-                                     else ())
+                     test_identity) + tuple(EXTRA_GROUPS.values()) + (
+                         (test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE") else ())
+
+
+def extra_groups():
+    """6.0.0 (as tools/selftests/ of the base): {name: test} of selftest_claude_*.py beside this file, loaded with the names of
+    this one. New groups go there. A name used twice would hide a group: that ends the run."""
+    found = {}
+    for path in sorted(HERE.glob("selftest_claude_*.py")):
+        text = path.read_text(encoding="utf-8")
+        names = re.findall(r"^def (test_\w+)", text, re.M)
+        twice = [n for n in names if n in found or n in globals() or names.count(n) > 1]
+        if twice:
+            raise SystemExit(f"selftest_claude.py: {path.name} uses a name that is there already: {', '.join(twice)}")
+        exec(compile(text, str(path), "exec"), globals())
+        found.update({n: globals()[n] for n in names})
+    return found
+
+
+EXTRA_GROUPS = extra_groups()
 
 
 def only_groups(argv):

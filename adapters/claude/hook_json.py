@@ -150,10 +150,10 @@ def big_work(call, argv):
     try:
         if load(folder / "pause_ctl.py", "dw_cld_pause").shared_pause_verdict(call):
             return None  # what goes on under a pause: reading, git add / commit
-        guard, gate = load(folder / "hook_guard.py", "dw_cld_guard"), load(HERE / "spec_gate_hook.py", "dw_cld_gate")
+        guard = load(folder / "hook_guard.py", "dw_cld_guard")
         shell = "powershell" if call.get("tool_name") == "PowerShell" else "bash"
         commands = list(guard.simple_commands(guard.FD_DUP.sub(" ", text), shell)) if command else []
-        if commands and not guard.has_redirect(command, shell) and all(gate.only_text(n, r, command) for n, r in commands):
+        if commands and not guard.has_redirect(command, shell) and all(guard.only_text(n, r, command) for n, r in commands):
             return None  # cat, grep, git log: reading
     except Exception:  # noqa: BLE001 - not known to be reading or saving
         pass
@@ -292,6 +292,13 @@ def main(argv):
         return 1
     event, tool = argv[1], argv[2:]
     raw = sys.stdin.buffer.read()
+    try:
+        done = load(HERE / "pairing.py", "dw_cld_pairing").hand_over(  # KI-422: the tools of the version before are back
+            pathlib.Path(__file__).name, pathlib.Path(tool[0]).parent, argv, raw)
+    except Exception:  # noqa: BLE001 - it only looks for a kept version; without it this one works
+        done = None
+    if done is not None:
+        return done
     try:
         call = json.loads(raw.decode("utf-8-sig"))
     except ValueError:
