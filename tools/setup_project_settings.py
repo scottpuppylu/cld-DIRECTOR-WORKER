@@ -1274,6 +1274,11 @@ def limited(data):
     return any("timeout" in h and seconds_of(h.get("command")) for h in each_hook(data))
 
 
+class Plain(dict):
+    """What plain_settings gives. limits: the file it was read from had the time limits, so shell_settings writes them again (KI-432)."""
+    limits = False
+
+
 def plain_settings(data):
     """KI-205: a settings object as read, in the form the checks of this file compare (old and new quoting alike; the time limits
     this file writes left out, KI-432: no_limit looks at them)."""
@@ -1281,11 +1286,16 @@ def plain_settings(data):
     for h in each_hook(out):
         if "timeout" in h and h["timeout"] == seconds_of(h.get("command")):
             del h["timeout"]
+    if isinstance(out, dict):
+        out = Plain(out)
+        out.limits = limited(data)
     return out
 
 
-def shell_settings(data, limits=False):
-    """KI-205: a settings object in the form written to disk (see shell_command); limits: every hook of this pack with its time limit (KI-432)."""
+def shell_settings(data, limits=None):
+    """KI-205: a settings object in the form written to disk (see shell_command); limits: every hook of this pack with its time limit (KI-432);
+    None: as the file these settings were read from."""
+    limits = getattr(data, "limits", False) if limits is None else limits
     out = map_commands(data, shell_command)
     for h in each_hook(out) if limits else ():
         seconds = seconds_of(h.get("command"))
@@ -1925,7 +1935,7 @@ def main():
         if cld_dir and glob_miss:
             miss.append(f"config runtime.roles.director_may_write {DIRECTOR_MAY_WRITE}")
         cld_test = cld_works(cld_want, cld_status, cld_dir) if cld_want or cld_status else None
-        if shell_settings(data, limited(as_read)) != as_read:  # 5.0.0 C2W (KI-205): a $ path in the old double quotes runs the wrong path
+        if shell_settings(data) != as_read:  # 5.0.0 C2W (KI-205): a $ path in the old double quotes runs the wrong path
             miss += ["hook quoting (KI-205)"] if map_commands(as_read, shell_command) != as_read else []
             miss += ["hook timeout (KI-432)"] if limited(as_read) and no_limit(as_read) else []
         if not miss:
@@ -1964,7 +1974,7 @@ def main():
         cld_install(data, cld_want, cld_status, cld_dir, miss, remove)
         path.parent.mkdir(exist_ok=True)
         # 3.0.0 G1: fsync, unique temp name, temp removed on failure; 5.0.0 KI-205: the quoting the hook shell reads
-        load_tool("_common").write_json_atomic(path, shell_settings(data, limited(as_read)))
+        load_tool("_common").write_json_atomic(path, shell_settings(data))
         reread = plain_settings(json.loads(path.read_text(encoding="utf-8")))
         again = wanted_missing(reread, wt_window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
         again += ["hooks.PostToolUse poll_hint.py matcher"] if poll_wider(reread) is not None else []
