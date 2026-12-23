@@ -2,15 +2,15 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
-## 6.0.0+cld.7 — 2026-12-22
+## 6.0.0+cld.7 — 2026-12-24
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `69efc03`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `a2be4b1`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 6.0.0 的檔案（KI-340～429） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| 基板 6.0.0 的檔案（KI-340～437） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
 | `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標，替每個 hook 補上時限（KI-432）；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
 | `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
 | `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
@@ -57,9 +57,9 @@
 - 還沒在真的 Claude Code 對話裡實測 6.0.0 的 hook；用的是 Claude Code 的輸入格式餵給裝好的指令。
 - 基板的規則檔改動見 `CHANGELOG-upstream.md` 6.0.0 段。
 
-### 從 5.1.0 升級
+### 從 5.x 升級
 
-- 先照 `CHANGELOG-upstream.md` 6.0.0 段的「遷移」做。
+- 先照基板 6.0.0 的「從 5.x 升級」做（`CHANGELOG-upstream.md` 的 6.0.0 段），再做下面這些。5.x 的舊設定、舊工單、舊指令照樣能用。
 - 照安裝時印的每一行 `NEXT` 跑，最後一行是 `adapters/claude/hooks.py apply`。還沒跑前，舊設定的 hook 照樣能用。
 - 要退回 5.1.0：照安裝時印的那一行 `~ BACK` 跑，再跑 `hooks.py check` 印的那一行。那一行弄丟了，在 6.0.0 規則包的資料夾跑 `python -I -X utf8 tools/install.py rollback --to <專案>/DIRECTOR/tools`，它不改東西，只把完整的 `~ BACK` 再印一次。
 - 總監看一次專案的程式，把開關寫在哪些檔填進 `requests.switch_patterns`；真的沒有開關就填 `[]`。
