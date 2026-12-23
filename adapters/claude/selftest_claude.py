@@ -3260,7 +3260,8 @@ GIT_READS = (  # 5.0.0 KI-020: read forms that run before the brief (expected va
     "git reflog", "git reflog show main", "git reflog -n 5", "git reflog exists HEAD",
     "git notes", "git notes list", "git notes show HEAD", "git notes --ref review list",
     "git symbolic-ref HEAD", "git symbolic-ref --short HEAD",
-    "git -C sub tag -l", "git --no-pager config --get core.autocrlf")
+    "git -C sub tag -l", "git --no-pager config --get core.autocrlf",
+    "git ls-remote origin")  # 6.0.0 KI-435: it only reads, and a real conversation was stopped at it
 GIT_WRITES = (  # write forms of the same commands still wait
     "git tag v1.0", "git tag -a v1 -m x", "git tag -d v1", "git tag -f v1", "git tag -s v1", "git tag -am x v1",
     "git remote add o https://example.invalid/x.git", "git remote remove origin", "git remote set-url origin x",
@@ -3272,7 +3273,7 @@ GIT_WRITES = (  # write forms of the same commands still wait
     "git stash branch feat", "git worktree add ../w", "git worktree remove ../w", "git worktree prune",
     "git reflog expire --all", "git reflog delete HEAD@{1}", "git reflog drop main",
     "git notes add -m x", "git notes remove HEAD", "git notes --ref review add -m x",
-    "git symbolic-ref HEAD refs/heads/x", "git symbolic-ref -d HEAD", "git grep -Ovim x", "git ls-remote origin",
+    "git symbolic-ref HEAD refs/heads/x", "git symbolic-ref -d HEAD", "git grep -Ovim x", "git ls-remote --upload-pack=x origin", "git ls-remote ext::sh",
     "git rev-list --all > out.txt", "git -c core.pager=x tag -l")
 
 
