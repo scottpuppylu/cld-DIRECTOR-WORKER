@@ -129,7 +129,7 @@ def test_ki_422_the_hooks_after_a_rollback(tmp):
     done = subprocess.run(shlex.split(entry["gate"]), input=json.dumps(dict(call, tool_name="Read", tool_input={"file_path": "x"})), capture_output=True, text=True, timeout=120)
     check("ki422: a read is answered before anything else", done.returncode == 0 and "OLD" not in done.stdout, done.stdout)
     code, out, _ = run(hooks + ["check", "--repo", repo, "--tools", tools])
-    check("ki422: check says that older tools are there, and the line to run", code == 1 and "OLD_TOOLS" in out and (kept / "hooks.py").as_posix() in out, out[-500:])
+    check("ki422: check says that older tools are there, and the line to run", code == 1 and "OLD_TOOLS" in out and (kept / "hooks.py").resolve().as_posix() in out, out[-900:])  # resolve: a temp folder may come with its short name
     manifest.write_text(json.dumps(dict(record, version="4.4.4")), encoding="utf-8")
     code, out, _ = ask("gate")
     check("ki422: nothing kept for these tools: this version judges", code == 0 and "OLD" not in out, (code, out))
