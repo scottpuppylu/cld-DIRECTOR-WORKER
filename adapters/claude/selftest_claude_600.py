@@ -607,12 +607,17 @@ def test_fix11_another_conversation_needs_the_users_words(tmp):
     other = conversation(typed("第三件事"))
     for tool, given in (("Task", {"subagent_type": "general-purpose", "prompt": "做"}), ("Agent", {"prompt": "做"}),
                         ("mcp__ccd_session__start_session", {"prompt": "做"}), ("Bash", {"command": "claude -p 'build it'"}),
-                        ("Bash", {"command": "python prepare.py && claude --model x -p 'build it'"}), ("PowerShell", {"command": "claude -p 'build it'"})):
+                        ("Bash", {"command": "python prepare.py && claude --model x -p 'build it'"}), ("PowerShell", {"command": "claude -p 'build it'"}),
+                        *(("Bash", {"command": c}) for c in ("nohup claude -p 'x' &", "npx @anthropic-ai/claude-code -p 'x'", "npx -y @anthropic-ai/claude-code@latest -p 'x'",
+                                                             "codex exec 'x'", "npx @openai/codex exec 'x'", "timeout 60 claude -p x")),
+                        ("PowerShell", {"command": "Start-Process claude -ArgumentList '-p','x'"}), ("PowerShell", {"command": "start claude -p x"})):
         code, _, err = gate(other, tool, given)
         check(f"aside600: a guest's worker is stopped once, with the way out: {tool} {str(given)[:50]}", code == 2 and "a worker" in err and "aside --why" in err,
               (code, err[-300:]))
     for tool, given in (("Agent", {"subagent_type": "Explore", "prompt": "找"}), ("Bash", {"command": "claude --version"}), ("Bash", {"command": "claude mcp list"}),
-                        ("Bash", {"command": "grep -r claude docs"}), ("Bash", {"command": "ls ~/.claude"}), ("Bash", {"command": "python build.py"})):
+                        ("Bash", {"command": "grep -r claude docs"}), ("Bash", {"command": "ls ~/.claude"}), ("Bash", {"command": "python build.py"}),
+                        *(("Bash", {"command": c}) for c in ("codex --version", "codex login status", "npx @anthropic-ai/claude-code --version", "npm view @anthropic-ai/claude-code version",
+                                                             "echo 'codex exec x'", "grep -rn 'claude -p' docs"))):
         code, _, err = gate(other, tool, given)
         check(f"aside600: no worker, no stop: {tool} {str(given)[:50]}", code == 0, (code, err[-300:]))
     build = {"command": "python build.py"}

@@ -1209,6 +1209,24 @@ def product_writes(call, a, rules, common, guard):
 NO_WORKER = ("mcp", "config", "doctor", "update", "install", "auth", "plugin", "--version", "-v", "--help", "-h")  # claude <word>
 
 
+def worker_name(name, rest):
+    """What this one command starts: claude with a job, codex exec, either of them through npx and its like or `start`; None for anything else."""
+    words = [str(w) for w in rest]
+    if name in ("npx", "bunx", "pnpm", "npm", "yarn"):
+        at = next((i for i, w in enumerate(words) if re.match(r"(?:@anthropic-ai/)?claude(?:-code)?(?:@|$)|@openai/codex(?:@|$)", w)), None)
+        if at is None or words[0] in ("install", "i", "add", "update", "view", "ls", "uninstall", "remove", "outdated"):
+            return None
+        name, words = "codex" if "codex" in words[at] else "claude", [w for w in words[at + 1:] if w != "--"]
+    elif name == "start":  # cmd: start "title" /b claude -p ...
+        at = next((i for i, w in enumerate(words) if re.fullmatch(r"(?:.*[/\\])?(?:claude|codex)(?:\.exe|\.cmd)?", w, re.I)), None)
+        if at is None:
+            return None
+        name, words = "codex" if "codex" in words[at].lower() else "claude", words[at + 1:]
+    if name == "claude" and not (words and words[0] in NO_WORKER) or name == "codex" and words[:1] in (["exec"], ["e"]):
+        return " ".join([name, *words[:2]])
+    return None
+
+
 def starts_worker(call, rules, guard):
     """The worker this call starts, as far as the call shows it, or None: an Agent / Task (a read-only type never gets here), a tool that
     opens a conversation, or `claude` with a job anywhere on a shell line. A line that cannot be read and names claude counts."""
@@ -1218,14 +1236,14 @@ def starts_worker(call, rules, guard):
     if tool in rules["mcp"]["dispatch"]:
         return tool
     command = given.get("command")
-    if tool not in SHELL_TOOLS or not isinstance(command, str) or "claude" not in command.lower():
+    if tool not in SHELL_TOOLS or not isinstance(command, str) or not re.search("claude|codex", command, re.I):
         return None
     try:
         commands = simple(guard.FD_DUP.sub(" ", command), SHELL_TOOLS[tool], guard)
     except Unsplittable:
         return "claude" if re.search(r"(?<![\w./\\~-])claude(?:\.exe|\.cmd)?[\s\"']", command, re.I) else None
-    return next(("claude " + " ".join(map(str, rest[:2])) for name, rest, _ in commands
-                 if name == "claude" and not (rest and rest[0] in NO_WORKER)), None)
+    commands = [(name, rest) for name, rest, _ in commands] + list(really_run(command, SHELL_TOOLS[tool], guard))  # nohup, Start-Process
+    return next((found for found in (worker_name(name, rest) for name, rest in commands) if found), None)
 
 
 def said_aside(director, session):
