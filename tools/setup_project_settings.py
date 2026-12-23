@@ -165,9 +165,8 @@ DIRECTOR/adapters/claude/, where adapters/claude/hooks.py apply copies it), whic
 JSON Claude Code reads: a Stop block is {"decision": "block"}, a PreToolUse block is hookSpecificOutput
 permissionDecision "deny", a reminder is additionalContext; exit 0 always. --pause-hook runs through it since 6.0.0.
 The judging stays in the base tools. The setup test run expects these blocks as "2(json)".
-Every hook of this pack is written with its "timeout" in seconds (KI-432, 6.0.0): 90 for the guards, 60 for the others; an
-entry of an older version gets it at the next --apply (MISSING "hook timeout (KI-432)" until then), a hook of the project's
-own is not touched.
+Every hook of this pack has its "timeout" in seconds (KI-432, 6.0.0): 90 for the guards, 60 for the others. hooks.py apply (install and
+upgrade) writes it; this program keeps it, and writes it itself into the user's own settings. A hook of the project's own is not touched.
 Every cld PreToolUse entry (danger_guard, usage_line, pause_hook) has "onFailure": "block" (Claude Code >= 2.1.295):
 a hook that cannot start, times out or exits other than 0 / 2 blocks the call instead of letting it through. Stop,
 InstructionsLoaded and SessionStart entries get none (it has no effect there; https://code.claude.com/docs/en/hooks).
@@ -610,7 +609,7 @@ def apply_user_snippet(want, status, target, stamp):
     elif status:
         kept_status = " statusLine=kept (another command is set)"
     try:
-        load_tool("_common").write_json_atomic(target, shell_settings(data))
+        load_tool("_common").write_json_atomic(target, shell_settings(data, True))
         again = plain_settings(json.loads(target.read_text(encoding="utf-8")))
     except (OSError, ValueError) as error:
         return False, (f"CLD_USER_SNIPPET: FAILED writing {target.as_posix()} ({error}); the old file is "
@@ -850,7 +849,7 @@ def add_stop_gate(repo, cfg_path, apply, backup):
         backup.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         shutil.copy2(path, common.free_path(backup / f"{repo.name}-{stamp}.settings.local.json", ".settings.local.json"))
-    data.setdefault("hooks", {}).setdefault("Stop", []).append(shell_settings({"hooks": {"Stop": [want]}})["hooks"]["Stop"][0])
+    data.setdefault("hooks", {}).setdefault("Stop", []).append(shell_settings({"hooks": {"Stop": [want]}}, limited(data))["hooks"]["Stop"][0])
     path.parent.mkdir(exist_ok=True)
     common.write_json_atomic(path, data)
     print(f"STOP_GATE: SET {path.as_posix()} (hook test: {said}; the hooks already there are kept)")
@@ -1000,7 +999,7 @@ def merge_user_lang_hook(cfg_path, apply, repo="."):
         common.write_bytes_atomic(common.free_path(user_file.with_name(f"settings.json.bak-dw-{stamp}")), raw)
     user_file.parent.mkdir(parents=True, exist_ok=True)
     # 5.0.0 C2W (KI-205): the quoting the hook shell reads
-    common.write_bytes_atomic(user_file, (json.dumps(shell_settings(merged), indent=2, ensure_ascii=False)
+    common.write_bytes_atomic(user_file, (json.dumps(shell_settings(merged, True), indent=2, ensure_ascii=False)
                                           + "\n").encode("utf-8"))
     print(f"LANG_HOOK_USER: MERGED {', '.join(changed)} into {user_file.as_posix()}")
     return 0
@@ -1270,6 +1269,11 @@ def no_limit(data):
     return any("timeout" not in h and seconds_of(h.get("command")) for h in each_hook(data))
 
 
+def limited(data):
+    """KI-432: were the time limits written into this file (hooks.py apply does)? Then this program keeps writing them."""
+    return any("timeout" in h and seconds_of(h.get("command")) for h in each_hook(data))
+
+
 def plain_settings(data):
     """KI-205: a settings object as read, in the form the checks of this file compare (old and new quoting alike; the time limits
     this file writes left out, KI-432: no_limit looks at them)."""
@@ -1280,10 +1284,10 @@ def plain_settings(data):
     return out
 
 
-def shell_settings(data):
-    """KI-205: a settings object in the form written to disk (see shell_command), every hook of this pack with its time limit (KI-432)."""
+def shell_settings(data, limits=False):
+    """KI-205: a settings object in the form written to disk (see shell_command); limits: every hook of this pack with its time limit (KI-432)."""
     out = map_commands(data, shell_command)
-    for h in each_hook(out):
+    for h in each_hook(out) if limits else ():
         seconds = seconds_of(h.get("command"))
         if seconds:
             h.setdefault("timeout", seconds)
@@ -1921,9 +1925,9 @@ def main():
         if cld_dir and glob_miss:
             miss.append(f"config runtime.roles.director_may_write {DIRECTOR_MAY_WRITE}")
         cld_test = cld_works(cld_want, cld_status, cld_dir) if cld_want or cld_status else None
-        if shell_settings(data) != as_read:  # 5.0.0 C2W (KI-205): a $ path in the old double quotes runs the wrong path
+        if shell_settings(data, limited(as_read)) != as_read:  # 5.0.0 C2W (KI-205): a $ path in the old double quotes runs the wrong path
             miss += ["hook quoting (KI-205)"] if map_commands(as_read, shell_command) != as_read else []
-            miss += ["hook timeout (KI-432)"] if no_limit(as_read) else []
+            miss += ["hook timeout (KI-432)"] if limited(as_read) and no_limit(as_read) else []
         if not miss:
             problems += tested(wt, "OK", want if wt_hooks else None, extra, cld_test)
             continue
@@ -1960,7 +1964,7 @@ def main():
         cld_install(data, cld_want, cld_status, cld_dir, miss, remove)
         path.parent.mkdir(exist_ok=True)
         # 3.0.0 G1: fsync, unique temp name, temp removed on failure; 5.0.0 KI-205: the quoting the hook shell reads
-        load_tool("_common").write_json_atomic(path, shell_settings(data))
+        load_tool("_common").write_json_atomic(path, shell_settings(data, limited(as_read)))
         reread = plain_settings(json.loads(path.read_text(encoding="utf-8")))
         again = wanted_missing(reread, wt_window, plugins_off, wt_hooks, want, perms, wt_audit, runtime, ours, extra)
         again += ["hooks.PostToolUse poll_hint.py matcher"] if poll_wider(reread) is not None else []

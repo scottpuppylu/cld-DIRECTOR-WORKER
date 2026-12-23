@@ -960,6 +960,8 @@ def run(a, passthrough):
     # hook shell reads; the base tool has both, so there is no fallback copy here
     plain, shellify = setup.plain_settings, setup.shell_settings
     no_limit = getattr(setup, "no_limit", lambda data: False)  # KI-432; the tools of another version have none
+    if hasattr(setup, "no_limit"):
+        shellify = lambda data: setup.shell_settings(data, True)  # noqa: E731
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     count, off = 0, gate_off(adapter)
     for wt in trees:

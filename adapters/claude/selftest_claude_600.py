@@ -418,8 +418,8 @@ def test_ki_432_every_hook_has_a_time_limit(tmp):
     old["hooks"]["Stop"] = [{"hooks": [mine[2]]}]
     theirs = lambda data: [h for h in each(data) if h in mine]  # noqa: E731
     line = ["--repo", repo, "--tools", tools]
-    for name, command in {"hooks.py apply": hooks + ["apply", *line], "setup_project_settings.py --apply": [
-            tools / "setup_project_settings.py", "--repo", repo, "--apply", *flags]}.items():
+    setup_line = [tools / "setup_project_settings.py", "--repo", repo, "--apply", *flags]
+    for name, command in {"hooks.py apply": hooks + ["apply", *line], "hooks.py apply -- flags": hooks + ["apply", *line, "--", *flags]}.items():
         path.write_text(json.dumps(old), encoding="utf-8")
         code, out, _ = run(hooks + ["check", *line])
         check(f"ki432: {name}: before it, check names the missing limit", code == 1 and "hook timeout (KI-432" in out, out[-500:])
@@ -433,6 +433,12 @@ def test_ki_432_every_hook_has_a_time_limit(tmp):
         kept = path.read_bytes()
         run(command)
         check(f"ki432: {name}: once more changes nothing", path.read_bytes() == kept)
+        run(setup_line)
+        check(f"ki432: {name}: setup_project_settings.py by itself keeps the limits", path.read_bytes() == kept)
+        run([*setup_line, "--pause-hook", tmp / "PAUSE600"])
+        check(f"ki432: {name}: ... and gives one to the hook it adds", settings(repo)["hooks"]["PreToolUse"][-1]["hooks"][0].get("timeout") == 60
+              and right({"hooks": {e: [dict(x, hooks=[h for h in x["hooks"] if h not in mine]) for x in rows] for e, rows in settings(repo)["hooks"].items()}}),
+              settings(repo)["hooks"]["PreToolUse"])
     longer = settings(repo)
     for h in each(longer):
         if "spec_gate_hook.py" in h["command"]:
