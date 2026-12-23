@@ -14,6 +14,8 @@
      "repair": "python -I -X utf8 \"<DW rules checkout>/adapters/claude/hooks.py\" apply --repo \"{repo}\" --tools \"{director}/tools\""}
   ],
   "_why_hooks": "5.0.0 C4V A2 (base KI-240): doctor reads this list and prints NOT_ENFORCED with the repair line when a cld hook file is not where the settings run it from; hooks.py apply copies them into DIRECTOR/adapters/claude (and this file too, so the installed DIRECTOR/tools see it); whether the settings entries are there is hooks.py check's job (5.0.0 C4S: the GUARDS.md row that guard_check all runs)",
+  "setup_command": "adapters/claude/hooks.py apply",
+  "_why_setup_command": "6.0.0: an upgrade prints this as its last NEXT line: the cld hooks and their copies in DIRECTOR/adapters/claude are put in place by hooks.py apply, not by install.py; it keeps the options the project already uses",
   "block_rule_modules": ["adapters/claude/spec_gate_hook.py"],
   "_why_block_rule_modules": "5.0.0 C4V A1 (base KI-249 / KI-251): rules_purpose_check.py check reads BLOCK_RULES and runs each negative through spec_gate_hook.false_block_probe",
   "history_writers": ["approval_hook.py (cld: writes the CHAT_APPROVAL record and the HASHES of brief-history once the words the card quotes are found in a message the user sent)"],

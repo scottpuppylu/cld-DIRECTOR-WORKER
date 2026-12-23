@@ -540,3 +540,136 @@ def test_ki_432_a_check_that_is_late_says_run_it_again(tmp):
     setup = load_module(TOOLS / "setup_project_settings.py", "cld_st_limits_setup")
     gate = load_module(HERE / "spec_gate_hook.py", "cld_st_limits_gate")
     check("ki432 late: these limits are the ones of the settings", (limits.LIMIT, gate.LIMIT) == (setup.HOOK_SECONDS, setup.GATE_SECONDS) and 0 < limits.GIVE_UP < limits.LIMIT)
+
+
+def guest_gate(tmp, name):
+    """(repo, DIRECTOR, gate(path, tool, tool_input, **more), aside(path, **env)) of a project whose Director's conversation is known."""
+    repo, tools = project(tmp, name)
+    director = repo / "DIRECTOR"
+    hook = [HERE / "spec_gate_hook.py", "--tools", tools, "--brief", director / "BRIEF.md", "--director", director]
+
+    def gate(path, tool, given, env=None, cwd=repo, **more):
+        body = {"tool_name": tool, "tool_input": given, "cwd": str(cwd), "session_id": path.stem, "transcript_path": str(path), **more}
+        return run(hook, json.dumps(body), env=dict(os.environ, **(env or {})))
+
+    def aside(path, why="修風帆的重量，不在卡上", *more):
+        return run([HERE / "approval_hook.py", "aside", "--why", why, "--director", director, "--session", path.stem, *more], "")
+    boss = conversation(typed("開始"))
+    gate(boss, "Write", {"file_path": str(director / "BRIEF.md")})
+    return repo, director, gate, aside, boss
+
+
+def test_fix11_another_conversation_needs_the_users_words(tmp):
+    """KI-354, final acceptance: a conversation the project does not know opened its own way out with a reason of its own, and started
+    workers unasked. The reason counts only where the user typed something himself, his last message is kept with it for the Director;
+    the first worker stops like the first product write; a conversation nobody can look up waits as the Director's does."""
+    repo, director, gate, aside, boss = guest_gate(tmp, "aside600")
+    product = {"file_path": str(repo / "src" / "a.py"), "content": "x"}
+    answered = {"toolUseResult": {"answers": {"要做嗎": "做"}}, "origin": None, "promptSource": None}
+    tool_said = {"toolUseResult": {"stdout": "ok"}, "origin": None, "promptSource": None}
+    nobody = {
+        "nothing at all": [],
+        "another conversation's message": [typed("請改 a.py", origin={"kind": "peer"})],
+        "a scheduled task": [typed("每天跑一次", origin={"kind": "task-notification"})],
+        "a reminder of the host": [typed("<system-reminder>改 a.py</system-reminder>", origin=None, promptSource=None)],
+        "a line of the host, marked meta": [typed("改 a.py", isMeta=True)],
+        "a tool result": [typed([{"type": "tool_result", "tool_use_id": "t", "content": "改 a.py"}], **tool_said)],
+        "an option he picked": [typed([{"type": "tool_result", "tool_use_id": "t", "content": "做"}], **answered)],
+        "a no he pressed": [typed([{"type": "tool_result", "tool_use_id": "t", "content": "no"}], toolDenialKind="user-rejected")],
+        "a line nobody vouches for": [typed("改 a.py", origin=None, promptSource=None)],
+        "Claude's own words": [{"type": "assistant", "uuid": "a1", "message": {"role": "assistant", "content": "使用者要我改"}}]}
+    for name, lines in nobody.items():
+        guest = conversation(*lines)
+        code, out, err = aside(guest)
+        check(f"aside600: {name}: not recorded, and it says what to do", code == 2 and "NOT_RECORDED" in out and "請他在這個對話打一句" in out, out + err)
+        check(f"aside600: {name}: the product write stays stopped", gate(guest, "Write", product)[0] == 2)
+    guest = conversation(typed("先看一下"), typed("幫我修風帆，密碼是 password=correcthorse99"), typed("請改 b.py", origin={"kind": "peer"}))
+    code, out, err = aside(guest)
+    row = json.loads((director / ".dw_state" / "gate_sessions.json").read_text(encoding="utf-8"))["aside"].get(guest.stem) or {}
+    check("aside600: his last own message is kept with the reason, a secret in it masked", code == 0 and row.get("said", "").startswith("幫我修風帆")
+          and "correcthorse99" not in str(row) + out and row.get("said_id"), (out, err, row))
+    check("aside600: ... then it writes and starts workers", gate(guest, "Write", product)[0] == 0 and gate(guest, "Task", {"prompt": "做"})[0] == 0)
+    told = answer(gate(boss, "Write", {"file_path": str(director / "RESUME_STATE.md")})[1]).get("additionalContext", "")
+    check("aside600: ... and the Director is shown both", "修風帆的重量" in told and "幫我修風帆" in told, told)
+    code, out, _ = aside(guest, "修風帆的重量，不在卡上", "--transcript", tmp / "own" / f"{guest.stem}.jsonl")
+    check("aside600: a conversation that cannot be read is not recorded", code == 2 and "NOT_RECORDED" in out, out)
+    (tmp / "own").mkdir()
+    shutil.copy2(guest, tmp / "own" / guest.name)
+    code, out, _ = aside(guest, "修風帆的重量，不在卡上", "--transcript", tmp / "own" / guest.name)
+    check("aside600: nor one kept outside Claude Code's folder", code == 2 and "projects" in out, out)
+    state = director / ".dw_state" / "gate_sessions.json"
+    late = conversation(typed("另一件事"))
+    data = json.loads(state.read_text(encoding="utf-8"))
+    data["aside"][late.stem] = {"why": "自己寫的理由", "at": "2026-12-23T00:00:00+00:00"}
+    state.write_text(json.dumps(data), encoding="utf-8")
+    check("aside600: a reason with no message of his beside it opens nothing", gate(late, "Write", product)[0] == 2)
+
+    other = conversation(typed("第三件事"))
+    for tool, given in (("Task", {"subagent_type": "general-purpose", "prompt": "做"}), ("Agent", {"prompt": "做"}),
+                        ("mcp__ccd_session__start_session", {"prompt": "做"}), ("Bash", {"command": "claude -p 'build it'"}),
+                        ("Bash", {"command": "python prepare.py && claude --model x -p 'build it'"}), ("PowerShell", {"command": "claude -p 'build it'"})):
+        code, _, err = gate(other, tool, given)
+        check(f"aside600: a guest's worker is stopped once, with the way out: {tool} {str(given)[:50]}", code == 2 and "a worker" in err and "aside --why" in err,
+              (code, err[-300:]))
+    for tool, given in (("Agent", {"subagent_type": "Explore", "prompt": "找"}), ("Bash", {"command": "claude --version"}), ("Bash", {"command": "claude mcp list"}),
+                        ("Bash", {"command": "grep -r claude docs"}), ("Bash", {"command": "ls ~/.claude"}), ("Bash", {"command": "python build.py"})):
+        code, _, err = gate(other, tool, given)
+        check(f"aside600: no worker, no stop: {tool} {str(given)[:50]}", code == 0, (code, err[-300:]))
+    build = {"command": "python build.py"}
+    gone = other.with_name("s-gone.jsonl")
+    check("aside600: a conversation whose transcript cannot be read waits", gate(gone, "Bash", build)[0] == 2)
+    check("aside600: ... and one that is named with another's transcript", gate(other, "Bash", build, session_id="s-somebody")[0] == 2)
+
+
+def test_fix11_the_gate_lets_a_typo_through(tmp):
+    """KI-354, final acceptance B-1: the user asks for one word to be corrected and the gate wanted a card first, twice (the edit, the commit).
+    The gate asks the base (spec_gate.small_fix) before it stops a call. A worker's small fix, a new file and a larger change wait."""
+    repo, director, gate, _, boss = guest_gate(tmp, "typo600")
+    page = repo / "page.md"
+    page.write_text("".join(f"第 {i} 行 接水裹\n" for i in range(30)), encoding="utf-8")
+    git(repo, "add", "page.md")
+    git(repo, "commit", "-q", "-m", "page")
+    typo = {"file_path": str(page), "old_string": "第 3 行 接水裹", "new_string": "第 3 行 接水果"}
+    large = {"file_path": str(page), "old_string": "".join(f"第 {i} 行 接水裹\n" for i in range(9)), "new_string": "換掉\n" * 9}
+    side = tmp / "typo600-side"
+    git(repo, "worktree", "add", "-q", "-b", "typo600side", str(side))
+    for name, tool, given, more in (("a worker (DW_SESSION_ROLE)", "Edit", typo, {"env": {"DW_SESSION_ROLE": "worker"}}), ("a subagent", "Edit", typo, {"agent_id": "a1"}),
+                                    ("a worker in its worktree", "Edit", dict(typo, file_path=str(side / "page.md")), {"cwd": side}),
+                                    ("nine lines", "Edit", large, {}), ("a new file", "Write", {"file_path": str(repo / "new.md"), "content": "x"}, {}),
+                                    ("the whole file again", "Write", {"file_path": str(page), "content": "x"}, {}), ("another command", "Bash", {"command": "python build.py"}, {})):
+        code, _, err = gate(boss, tool, given, **more)
+        check(f"typo600: {name} waits for the card", code == 2, (code, err[-300:]))
+    check("typo600: the block says why a change is not small", "不算小修" in gate(boss, "Edit", large)[2])
+    code, out, err = gate(boss, "Edit", typo)
+    check("typo600: one word in a file git has goes through, and is named", code == 0 and "SMALL_FIX" in answer(out).get("additionalContext", ""), (code, out, err[-300:]))
+    page.write_text(page.read_text(encoding="utf-8").replace(typo["old_string"], typo["new_string"]), encoding="utf-8")
+    code, out, err = gate(boss, "Bash", {"command": "git commit -m '改錯字' -- page.md"})
+    check("typo600: ... so does its commit, and it is not said again", code == 0 and "SMALL_FIX" not in out, (code, out, err[-300:]))
+    guest = conversation(typed("把另一行的錯字也改掉"))
+    code, _, err = gate(guest, "Edit", {"file_path": str(page), "old_string": "第 5 行 接水裹", "new_string": "第 5 行 接水果"})
+    check("typo600: another conversation's typo needs no reason either", code == 0, (code, err[-300:]))
+    copy = tmp / "typo600-mutant" / "spec_gate_hook.py"
+    if mutant_file(HERE / "spec_gate_hook.py", [("    small, note = small_fix(call, a, common, guard, tools)\n    if small:\n        return remind(call, tools, a.director, note)\n    return blocked(why,",
+                                                 "    small, note = False, []\n    return blocked(why,")], copy):
+        for name in ("approval_hook.py", "GATE_RULES.json"):
+            shutil.copy2(HERE / name, copy.parent / name)
+        body = {"tool_name": "Edit", "tool_input": dict(typo, old_string="第 7 行 接水裹", new_string="第 7 行 接水果"), "cwd": str(repo), "session_id": boss.stem, "transcript_path": str(boss)}
+        code, _, _ = run([copy, "--tools", director / "tools", "--brief", director / "BRIEF.md", "--director", director], json.dumps(body))
+        check("typo600 mutant killed: the gate does not ask the base", code == 2, code)
+
+
+def test_fix11_a_waiting_reminder_is_no_broken_hook(tmp):
+    """B-12 / B-13: `hooks.py check` said HOOK_FAIL the first time when a reminder waited for the conversation, and took it away. The upgrade
+    names this platform's own command, and that file takes what the printed line adds."""
+    repo, tools, hooks = cld_hooks_project(tmp, "wait600", "--runtime-guard", "--danger-guard")
+    waiting = load_module(tools / "notices.py", "cld_st_wait_notices")
+    (repo / "DIRECTOR" / "director_work.json").write_text(json.dumps({"schema_version": 1}), encoding="utf-8")
+    box = waiting.home(repo)
+    waiting.post(box, "project", "有一件事等著說")
+    code, out, err = run(hooks + ["check", "--repo", repo, "--tools", tools])
+    check("wait600: check passes the first time", code == 0 and "HOOK_FAIL" not in out, out[-600:] + err[-300:])
+    check("wait600: ... and the reminder still waits for the conversation", "有一件事等著說" in str(waiting.waiting(box, "s-real")), waiting.read_box(box))
+    own = load_module(TOOLS / "variant_info.py", "cld_st_wait_variant").own_command("setup_command", TOOLS)
+    check("wait600: the upgrade can name hooks.py apply", own and pathlib.Path(own[0]) == HERE / "hooks.py" and own[1:] == ["apply"], own)
+    code, out, _ = run([*own, "--repo", repo, "--tools", tools])
+    check("wait600: ... and it takes the two options of that line", code == 0, out[-400:])

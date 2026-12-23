@@ -710,7 +710,7 @@ def test_general_walk(tmp):
     got = shell("git check-ignore -q CLAUDE.local.md", ["git", "check-ignore", "-q", "CLAUDE.local.md"], "step 4",
                 git_cmd=True)
     check("walk step 4: CLAUDE.local.md is ignored by git", got is not None and got[0] == 0, got)
-    (repo / "app.py").write_text("print('staged by someone else')\n", encoding="utf-8")
+    (repo / "app.py").write_text("print('staged by someone else')\n" * 12, encoding="utf-8")  # 6.0.0: more than a small fix, which would not wait
     git(repo, "add", "app.py")  # a staged product change the director's commit must not take along
     got = shell("git add CLAUDE.md", ["git", "add", "CLAUDE.md"], "step 4", git_cmd=True)
     check("walk step 4: git add CLAUDE.md", got is not None and got[0] == 0, got)
@@ -950,7 +950,8 @@ def test_beginner_fast_path(tmp):
     argv = shlex.split(gate)
     for label, tool, given, want in (
             ("Write product code", "Write", {"file_path": str(repo / "app.py"), "content": "x"}, 2),
-            ("Edit product code", "Edit", {"file_path": str(repo / "app.py"), "old_string": "hi", "new_string": "yo"}, 2),
+            ("Edit product code", "Edit", {"file_path": str(repo / "app.py"), "old_string": "hi", "new_string": "yo\n1\n2\n3"}, 2),
+            ("Edit one word (6.0.0 KI-354: a small fix)", "Edit", {"file_path": str(repo / "app.py"), "old_string": "hi", "new_string": "yo"}, 0),
             ("shell write to product code", "Bash", {"command": "echo x > app.py"}, 2),
             ("new branch", "Bash", {"command": "git switch -c feat"}, 2),
             ("worker", "Agent", {"subagent_type": "general-purpose", "prompt": "build it"}, 2),
@@ -3980,7 +3981,7 @@ def test_ki_354_whose_conversation(tmp):
     for name, text, swap, call in (
             ("covered() always true", "spec_gate_hook.py", ("    if not covered(call, a.director, common):", "    if False:"),
              lambda cmd: gate(guest, cmd=cmd)),
-            ("first write not stopped", "spec_gate_hook.py", ("        if written and call", "        if False and call"),
+            ("first write not stopped", "spec_gate_hook.py", ("        if (written or worker) and not", "        if False and not"),
              lambda cmd: (0 if gate(conversation(typed("第三件事")), cmd=cmd)[0] else 2,)),
             ("no memory folder", "spec_gate_hook.py",
              ('            if label == "the session transcripts" and is_memory(target):', "            if False:"),

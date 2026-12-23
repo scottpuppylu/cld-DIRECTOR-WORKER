@@ -54,7 +54,12 @@ gate. While the user has the gate switched off, the approval is still written wh
 6.0.0 (KI-354): the gate is for the conversations of this project's Director and workers. One is known by
 runtime.roles.director_sessions, DW_SESSION_ROLE, a linked worktree, or because it wrote a file in DIRECTOR/ (kept in
 DIRECTOR/.dw_state/gate_sessions.json). Another conversation in the same folder waits for nothing and is told so once, but only
-while a known one was active in the last 24 hours; with none, every conversation counts as the Director's, as before.
+while a known one was active in the last 24 hours; with none, every conversation counts as the Director's, as before. So does
+one whose transcript cannot be read or is not its own. While the card is not approved its first product write and the first
+worker it starts stop once, until approval_hook.py aside is recorded, which takes a message the user typed in that conversation.
+
+6.0.0: a small fix (spec_gate.small_fix of the base: a few lines in a file git has, or the commit of nothing else) runs before
+the brief passes too, and is named once. Not for a subagent or a worker.
 
 When the brief passes, every other call runs. The brief is read on each gated call (no cache), so a brief edited
 after approval (CHANGED) closes the gate again at once. A hook input that is not a JSON object, a brief that cannot be
@@ -1121,10 +1126,15 @@ def roles_of(director):
 
 def covered(call, director, common):
     """Is this conversation the project's Director or one of its workers? Facts only: the settings, the folder, and which
-    conversation wrote DIRECTOR's files. Not told apart (no session id, no transcript path, nobody known): it is."""
+    conversation wrote DIRECTOR's files. Not told apart (no session id, no transcript of its own that can be read, nobody known): it is."""
     session, source = call.get("session_id"), call.get("transcript_path")
-    if not isinstance(session, str) or not session or not isinstance(source, str) or not source:
+    if not isinstance(session, str) or not session or not isinstance(source, str) or pathlib.PureWindowsPath(source).stem != session:
         return True
+    try:
+        with open(source, "rb") as handle:
+            handle.read(1)
+    except OSError:
+        return True  # nobody can look up later what the user said there
     roles = roles_of(director)
     listed = [s for s in roles.get("director_sessions") or [] if isinstance(s, str)]
     known = {*listed, *read_state(director)["sessions"]}
@@ -1196,6 +1206,43 @@ def product_writes(call, a, rules, common, guard):
     return product(words) or git and "git " + " ".join(map(str, git[:4]))
 
 
+NO_WORKER = ("mcp", "config", "doctor", "update", "install", "auth", "plugin", "--version", "-v", "--help", "-h")  # claude <word>
+
+
+def starts_worker(call, rules, guard):
+    """The worker this call starts, as far as the call shows it, or None: an Agent / Task (a read-only type never gets here), a tool that
+    opens a conversation, or `claude` with a job anywhere on a shell line. A line that cannot be read and names claude counts."""
+    tool, given = call.get("tool_name"), call.get("tool_input") if isinstance(call.get("tool_input"), dict) else {}
+    if tool in AGENT_TOOLS:
+        return str(given.get("subagent_type") or "general-purpose")
+    if tool in rules["mcp"]["dispatch"]:
+        return tool
+    command = given.get("command")
+    if tool not in SHELL_TOOLS or not isinstance(command, str) or "claude" not in command.lower():
+        return None
+    try:
+        commands = simple(guard.FD_DUP.sub(" ", command), SHELL_TOOLS[tool], guard)
+    except Unsplittable:
+        return "claude" if re.search(r"(?<![\w./\\~-])claude(?:\.exe|\.cmd)?[\s\"']", command, re.I) else None
+    return next(("claude " + " ".join(map(str, rest[:2])) for name, rest, _ in commands
+                 if name == "claude" and not (rest and rest[0] in NO_WORKER)), None)
+
+
+def said_aside(director, session):
+    """Did this conversation say how its work stands to the brief, with a message of the user on record (approval_hook.aside)?"""
+    row = read_state(director)["aside"].get(session)
+    return isinstance(row, dict) and bool(row.get("said"))
+
+
+def small_fix(call, a, common, guard, tools):
+    """(True, lines to say) when the base calls this a small fix that needs no card, else (False, [why not]). Not for a worker."""
+    role = os.environ.get(str(roles_of(a.director).get("identity_env") or ROLE_ENV))
+    repo = common.find_repo(call["cwd"]) if isinstance(call.get("cwd"), str) and call["cwd"] else None
+    if not_director(call) or role and role != "director" or repo is not None and repo.linked:
+        return False, []
+    return load(tools / "spec_gate.py", "spec_gate").small_fix(call, a.director, guard)
+
+
 def aside_news(call, a, common, tools):
     """For a known conversation: what another one said about its own work in the product folder, once."""
     state = read_state(a.director)
@@ -1203,7 +1250,8 @@ def aside_news(call, a, common, tools):
         return []
     return [line for other, row in state["aside"].items() if isinstance(row, dict) for line in say_once(
         call, a.director, common, tools, f"aside-{other}-{row.get('at')}",
-        f"SPEC_GATE_ASIDE: 對話 {other[:8]} 在產品資料夾改檔，它說：「{row.get('why')}」（{row.get('at')}）。不對就去那個對話處理。")]
+        f"SPEC_GATE_ASIDE: 對話 {other[:8]} 在產品資料夾做事，它說：「{row.get('why')}」；使用者在那裡最近打的是：「{str(row.get('said'))[:200]}」"
+        f"（{row.get('at')}）。不對就去那個對話處理。")]
 
 
 def late_approval(call, a, common, tools, approval):
@@ -1382,14 +1430,19 @@ def gate(call, argv):
         spec = load(tools / "spec_gate.py", "spec_gate")
         folder = a.snapshot_dir or spec.default_folder(a.brief)
         status, lines = spec.check(a.brief, folder)
-        written = product_writes(call, a, rules, common, guard)
-        if written and call.get("session_id") not in read_state(a.director)["aside"] and not (
+        written, worker = product_writes(call, a, rules, common, guard), starts_worker(call, rules, guard)
+        if (written or worker) and not said_aside(a.director, session) and not (
                 waits_for_yes(status, lines) and approval.settle(spec, common, a.brief, folder, status, call, a.director)[0]):
-            return blocked(f"other: {call.get('tool_name')} {written} (product code, from a conversation the project does not know)",
-                           ["規格還沒核准，這個對話又不是登記過的總監或工作者，所以先停一次（讀檔、查資料、改別處的檔不受影響）。二選一：",
-                            "這件事不在初衷卡上：由你寫明是什麼、和卡有什麼關係，再重做這一步，之後不再停："
+            small, note = small_fix(call, a, common, guard, tools)
+            if small:
+                return remind(call, tools, a.director, note)
+            return blocked(f"other: {call.get('tool_name')} {written or worker} ({'product code' if written else 'a worker'}, "
+                           "from a conversation the project does not know)",
+                           ["規格還沒核准，這個對話又不是登記過的總監或工作者，所以改產品檔和派工作者先停一次（讀檔、查資料、改別處的檔不受影響）。二選一：",
+                            "這件事不在初衷卡上，是使用者在這個對話要你做的：由你寫明是什麼、和卡有什麼關係，再重做這一步，之後不再停"
+                            "（程式會核對這個對話裡有他自己打的話，最近那句一起給總監看）："
                             f'python -I -X utf8 "{(HERE / "approval_hook.py").as_posix()}" aside --why "<這件事是什麼、和卡的關係>"',
-                            "這件事就是卡上的功能：交給管卡的那個對話，等使用者同意規格再做。"])
+                            "這件事就是卡上的功能：交給管卡的那個對話，等使用者同意規格再做。", *note])
         return remind(call, tools, a.director, say_once(
             call, a.director, common, tools, "other", "SPEC_GATE: NOT_COVERED 這個專案的初衷卡由另一個對話在管，規格閘門不擋這個對話。"
             "要做的是卡上的產品功能，就交給那個對話；由這個對話接手，就先更新 DIRECTOR 的狀態檔（寫了就算登記）。"))
@@ -1401,7 +1454,10 @@ def gate(call, argv):
         if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
             return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: ")])
         status, lines = "FAIL", more if any("READ_FIRST" in x for x in more) else [*more, *(x for x in lines if x not in more)]
-    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:8],
+    small, note = small_fix(call, a, common, guard, tools)
+    if small:
+        return remind(call, tools, a.director, note)
+    return blocked(why, tail=f" SPEC_GATE: {status} brief={a.brief}", extra=[*switch, *lines[:8], *note,
                    "規格還沒過關卡：先和使用者把需求談完、寫進 BRIEF.md（LOCKED、確認時間），使用者說同意的那句話照抄進"
                    "「使用者確認原話」，閘門會自己核對，不用請他打固定的句子。讀檔、查資料、寫 DIRECTOR 狀態檔不受影響。",
                    switch_note(call)])
@@ -1420,7 +1476,8 @@ BLOCK_RULES = [
              "(使用者確認原話): the gate looks it up by itself, and says which messages to read when he said more; "
              "for a user who does not want this gate the Director runs the line the block shows with the id of his answer "
              "(approval_hook.py switch off --message ID --only-session); a conversation of another matter writes down once "
-             "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354)",
+             "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354), when the user typed something there; "
+             "a small fix of a few lines in a file git has, and its commit, run at once",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/spec_gate.py approve --from-chat"],

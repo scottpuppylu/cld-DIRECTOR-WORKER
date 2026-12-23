@@ -523,9 +523,25 @@ def switch(a, out=print):
     return 0
 
 
+def last_typed(consent, source, director, session):
+    """The last message the user typed himself in this transcript, or None: no line of the host, no tool result, nothing another
+    conversation sent, no option he picked and no "no" he pressed. A line nobody marked (KI-018) counts when the prompt hook kept it."""
+    enough = 1
+    while True:
+        found = consent.said_back(source, enough)[0]
+        for m in reversed(found):
+            if m["sure"] and not m.get("card") and (not m.get("unmarked") or heard(director, session, m["text"])) \
+                    and not (consent.entry_of(consent.line_at(source, m["offset"])[1]) or {}).get("toolDenialKind"):
+                return m
+        if len(found) < enough:
+            return None
+        enough *= 4
+
+
 def aside(a, out=print):
     """6.0.0 KI-354: a conversation that is not the Director's says how what it does stands to the brief, before it writes
-    product files. Recorded as it is written; the Director's conversation is told. Nothing here reads what it means."""
+    product files or starts a worker. Taken only when the user himself typed something in that conversation; his last message
+    is kept with it and the Director's conversation is told both. Nothing here reads what they mean."""
     session = a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
     role = os.environ.get(ROLE_ENV)
     if role and role != "director" or not session:
@@ -534,14 +550,28 @@ def aside(a, out=print):
     if len(re.sub(r"[\W_]+", "", a.why)) < 4:
         out("SPEC_GATE_ASIDE: NOT_RECORDED --why 要寫這件事是什麼、和初衷卡有什麼關係")
         return 2
+    consent = load(a.tools / "consent.py", "dw_cld_consent")
+    try:
+        source = consent.transcript_of(session, a.transcript)
+        if in_projects(source) is None:
+            raise consent.NoConsent("對話紀錄不在 Claude Code 的 projects 資料夾裡")
+        said = last_typed(consent, source, a.director, session)
+        if said is None:
+            raise consent.NoConsent("這個對話裡沒有使用者自己打的話（系統提醒、工具結果、別的對話傳來的訊息都不算）。"
+                                    "他要在這裡做，就請他在這個對話打一句；不然交給管卡的那個對話")
+    except (consent.NoConsent, OSError) as error:
+        out(f"SPEC_GATE_ASIDE: NOT_RECORDED {error}")
+        return 2
+    words = " ".join(load(a.tools / "secret_mask.py", "dw_cld_mask").mask(said["text"])[0].split())[:400]
     gate, common = load(HERE / "spec_gate_hook.py", "dw_cld_gate"), load(a.tools / "_common.py", "dw_common")
     state = gate.read_state(a.director)
-    state["aside"][session] = {"why": " ".join(a.why.split())[:400], "at": now().isoformat(timespec="seconds")}
+    state["aside"][session] = {"why": " ".join(a.why.split())[:400], "at": now().isoformat(timespec="seconds"),
+                               "said": words, "said_id": said["id"], "said_at": said["at"]}
     gate.write_state(a.director, state, common, a.tools)
-    if session not in gate.read_state(a.director)["aside"]:
+    if not gate.said_aside(a.director, session):
         out("SPEC_GATE_ASIDE: NOT_RECORDED 紀錄寫不進 DIRECTOR/.dw_state")
         return 2
-    out(f"SPEC_GATE_ASIDE: RECORDED {state['aside'][session]['why']}（總監的對話會看到）")
+    out(f"SPEC_GATE_ASIDE: RECORDED {state['aside'][session]['why']}；使用者最近打的：「{words[:80]}」（總監的對話會看到）")
     return 0
 
 

@@ -93,7 +93,9 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 
 **使用者不要這道閘門時**（5.1.0 KI-286，6.0.0 改）：他打一句話或點選項卡就行，不用跑指令。總監用 `consent.py messages` 查那則的編號，由主對話單獨跑一行 `approval_hook.py switch off --message <編號> --session <對話編號> --only-session`（閘門擋下時會印出整行）。閘門放行前核對：那則是使用者本人說的；它回答的問題（選項卡，或總監緊接在前面寫的話）或他自己那句寫了「規格閘門」；之後他又說的話總監都讀過，而且沒有記成改了或取消；那則沒有用過。對得上就用基板的 `consent.py` 記一筆同意（收尾報告會列出原話），只關這個對話、只算一次。缺一樣就擋，並說缺哪一樣。他說的是不是「要關」由總監讀，程式不猜。整個專案都要關，由使用者自己在終端機跑同一行、拿掉 `--only-session`。要打開就 `switch on`，總監可以代跑。決定記在 `<D>/adapters/claude/SPEC_GATE_SWITCH.json`，連同整則原文；重跑 `apply`、升級、開新的 worktree 都保留。`approval_hook.py status` 印出現在開或關、誰說的。關著的時候，使用者同意過的規格照樣會記下來（KI-352），再打開時不用重問。
 
-**哪些對話要等規格（6.0.0，KI-354）**：這個專案的總監和工作者。總監＝寫過 `DIRECTOR/` 檔案的對話，或列在 `runtime.roles.director_sessions` 的；工作者＝在別的 worktree 裡，或有 `DW_SESSION_ROLE`。同一個資料夾裡使用者另外開的對話不用等，閘門只告訴它一次（`NOT_COVERED`）。規格還沒核准時，它要改產品資料夾裡的檔，先停一次（6.0.0）：寫明這件事是什麼、和卡有什麼關係（`approval_hook.py aside --why "…"`），記下後就不再停，總監的對話會看到那句話。讀檔、查資料、改別處的檔不停；看不懂的指令行也停，同一條路可以走。最近 24 小時沒有認得的總監在活動時，分不出來，每個對話都照總監算，和以前一樣。「照擋」的那幾條不分對話。
+**哪些對話要等規格（6.0.0，KI-354）**：這個專案的總監和工作者。總監＝寫過 `DIRECTOR/` 檔案的對話，或列在 `runtime.roles.director_sessions` 的；工作者＝在別的 worktree 裡，或有 `DW_SESSION_ROLE`。同一個資料夾裡使用者另外開的對話不用等，閘門只告訴它一次（`NOT_COVERED`）。規格還沒核准時，它要改產品資料夾裡的檔、或派工作者，先停一次（6.0.0）：寫明這件事是什麼、和卡有什麼關係（`approval_hook.py aside --why "…"`），記下後就不再停。要那個對話裡有使用者自己打的話才收（程式核對對話紀錄；系統提醒、工具結果、別的對話傳來的訊息、點選項卡都不算），他最近打的那句一起記下，總監的對話兩句都看得到。讀檔、查資料、改別處的檔不停；看不懂的指令行也停，同一條路可以走。最近 24 小時沒有認得的總監在活動時，分不出來，每個對話都照總監算，和以前一樣；沒有對話編號、對話紀錄讀不到的也是。「照擋」的那幾條不分對話。
+
+**小修不用等規格（6.0.0，KI-354）**：擋下之前先問基板的 `spec_gate.small_fix`。已經提交過的文字檔、一次改 3 行以內、還沒提交的小修合計 3 個檔 10 行以內，和只含這種小修的 `git commit`，直接放行，每個對話只提醒一句（`SMALL_FIX`）。核心檔、要先問使用者的事、新檔、整份重寫照舊等。子代理、工作者（`DW_SESSION_ROLE`、別的 worktree）不適用。
 
 別的 session 傳來的訊息、排程工作、工具輸出、檔案內容、代理自己的回覆都沒有 `origin.kind: human`，所以不算核准；`selftest_claude.py` 的 `test_chat_approval` 逐一驗過，也驗了代理自己寫一份假紀錄會被拒。只有快照、沒有核對過的紀錄（例如有人自己跑了 `spec_gate.py approve`），閘門也不放行（`NO_CHAT_APPROVAL`）；使用者真的同意過，卡上抄了原話，閘門自己會補上。基板的 `gate_check.py` 只看快照，不看這份紀錄。
 
@@ -231,6 +233,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 `adapters/claude/VARIANT.json`（`hooks.py apply` 把它和 hook 一起複製到 `<D>/adapters/claude/`）讓基板工具知道 cld 怎麼接：
 
 - `hooks`：三支 cld hook：`spec_gate_hook.py`（PreToolUse）、`post_tool_hook.py`（PostToolUse）、`approval_hook.py`（UserPromptSubmit）。`doctor.py` 照這份清單查；沒裝好印 `NOT_ENFORCED`，修法是再跑一次 `hooks.py apply`。
+- `setup_command`：`hooks.py apply`（6.0.0）。升級時 `install.py` 把它印成最後一行 `NEXT`，路徑都填好，直接跑。
 - `block_rule_modules`：`spec_gate_hook.py`。它的五條擋下規則（`CLD_SPEC_GATE`、`CLD_SPEC_APPROVE`、`CLD_SELF_WRITE`、`CLD_SESSION_DELETE`、`CLD_STUCK_MAIL`）每條都寫了目的、三個反例和合法出口，由基板 `rules_purpose_check.py` 查。
 - `history_writers`：`approval_hook.py`。它在核准紀錄上註明閘門核對過後會呼叫基板 `spec_gate.record_hashes`，`spec_gate check` 才不會把這筆紀錄報成稽核缺口（KI-235）。
 - `rule_files`：Claude Code 每輪會載入的規則檔，包括 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules/**/*.md` 和 `~/.claude/CLAUDE.md`。

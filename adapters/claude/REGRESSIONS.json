@@ -564,6 +564,30 @@
       "expect": "a call with a byte order mark or in UTF-16 gets the answers of the plain one from every installed hook; a force push with a mark went past both guards",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_fix11_another_conversation_needs_the_users_words",
+      "ki": "KI-354",
+      "added": "6.0.0",
+      "expect": "a conversation the project does not know records why it works beside the card only when the user typed something there; his last message is kept and shown to the Director; its first worker stops like its first product write; one that cannot be looked up waits",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_fix11_the_gate_lets_a_typo_through",
+      "ki": "KI-354",
+      "added": "6.0.0",
+      "expect": "before the card is approved the gate lets through an Edit of three lines in a tracked file and its commit; a worker's, a new file, a larger change and any other command wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_fix11_a_waiting_reminder_is_no_broken_hook",
+      "ki": "KI-319",
+      "added": "6.0.0",
+      "expect": "hooks.py check passes while a reminder waits, and leaves it there; setup_command of VARIANT.json is hooks.py apply and takes --repo and --tools",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

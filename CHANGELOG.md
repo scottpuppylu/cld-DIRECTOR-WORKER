@@ -4,7 +4,7 @@
 
 ## 6.0.0+cld.7 — 2026-12-22
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `9aa2790`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `ce59d60`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
@@ -23,7 +23,9 @@
 - KI-286 改法：不再認「關閉規格閘門」這類固定句子。使用者打字或點選項卡都算，不用跑指令：總監用那則訊息的編號跑 `approval_hook.py switch off … --only-session`，閘門核對是他本人說的、講的是這道閘門、之後的話都讀過、沒有用過，才放行，只關這個對話、只算一次。對不上照舊擋。整個專案都要關，由使用者自己在終端機跑同一行。打開（`switch on`）總監可以代跑。舊的紀錄照樣有效。
 - KI-352：規格核准前可以跑 `consent.py`、`request_ledger.py`、`have_it.py`、`prior_art_check.py`。以前會擋，使用者同意了也沒地方記。只准單獨一行：前後接別的指令、接管線、設變數、輸出到檔案、寫到這個專案的 `DIRECTOR/` 以外，照舊擋。
 - KI-353：Claude 可以寫自己的筆記資料夾（`~/.claude/projects/<專案>/memory/`），不再被當成對話紀錄擋下。
-- KI-354：同一個資料夾裡使用者另外開的對話不用等規格，閘門只告訴它一次。規格還沒核准時，它要改產品資料夾裡的檔會先停一次：用 `approval_hook.py aside --why` 寫明和卡的關係，記下後照做，總監的對話會看到。讀檔和改別處的檔不停。分不出來時和以前一樣，每個對話都要等。
+- KI-354：同一個資料夾裡使用者另外開的對話不用等規格，閘門只告訴它一次。規格還沒核准時，它要改產品資料夾裡的檔、或派工作者，會先停一次：用 `approval_hook.py aside --why` 寫明和卡的關係，記下後照做。那個對話裡要真的有使用者自己打的話才收，程式會核對對話紀錄；系統提醒、工具結果、別的對話傳來的訊息、點選項卡都不算。他最近打的那句一起記下，總監的對話看得到。讀檔和改別處的檔不停。分不出是哪個對話、或讀不到它的紀錄時，和以前一樣要等。
+- 初衷卡還沒核准時，小修直接放行（KI-354）：規格閘門擋下之前先問基板的 `spec_gate.small_fix`。已經提交過的檔、一次 3 行以內，和只含這種小修的 `git commit`，不用等；每個對話只提醒一句。子代理和工作者不適用。這一條比 5.1.0 寬，依據和完整條件寫在 `CHANGELOG-upstream.md`「總驗收找到、這一版修好的」。
+- 升級時多印一行 `NEXT`，直接給 cld 自己要跑的 `hooks.py apply`（`VARIANT.json` 的 `setup_command`）。
 - KI-359：停下時的提醒以前只有使用者看得到（`systemMessage`），Claude 收不到。現在同一段也放進信箱，Claude 下一次呼叫工具時收到，收到才記成已送達（當下就送到的做法見 KI-405）。
 - KI-405：停下時的提醒多放一份在官方支援的 `additionalContext`，Claude 當下就看到，不必等下一次呼叫工具。使用者照舊每次都看到全部（`systemMessage`）。`stop_hook_active` 時不再叫醒，同一句在同一個對話只叫醒一次，一次最多 3 行，其餘放信箱。
 - KI-405、KI-411：檢查工具不見了、啟動不了或當掉時，Claude 會收到 `NOT_CHECKED`：哪支、為什麼、這次沒查什麼、怎麼修。停下和動作前（`hook_json.py`）、動作後（`post_tool_hook.py` 的每一部分）、規格閘門的提醒都一樣。以前停下時只有使用者看得到，動作前會把每一次呼叫都擋掉，動作後完全沒說。危險指令守門壞掉照舊擋。用量檢查壞掉時，登記過的重工作先停，讀檔、存檔和其他工作照常。
@@ -56,8 +58,8 @@
 ### 從 5.1.0 升級
 
 - 先照 `CHANGELOG-upstream.md` 6.0.0 段的「遷移」做。
-- 重跑一次 `adapters/claude/hooks.py apply` 和專案原本的 `setup_project_settings.py` 指令。還沒重跑前，舊設定的 hook 照樣能用。
-- 要退回 5.1.0：跑 `install.py rollback`，再跑 `hooks.py check` 印的那一行。
+- 照安裝時印的每一行 `NEXT` 跑，最後一行是 `adapters/claude/hooks.py apply`。還沒跑前，舊設定的 hook 照樣能用。
+- 要退回 5.1.0：照安裝時印的那一行 `~ BACK` 跑，再跑 `hooks.py check` 印的那一行。那一行弄丟了，在 6.0.0 規則包的資料夾跑 `python -I -X utf8 tools/install.py rollback --to <專案>/DIRECTOR/tools`，它不改東西，只把完整的 `~ BACK` 再印一次。
 - 總監看一次專案的程式，把開關寫在哪些檔填進 `requests.switch_patterns`；真的沒有開關就填 `[]`。
 - 已經核准的規格和關閉閘門的紀錄不用重做。`DIRECTOR/tools/local_checks/` 裡的 5.1.0 臨時檢查可以留著，不會重複提醒。
 
