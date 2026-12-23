@@ -37,6 +37,8 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 
 - Claude Code ≥2.1.295：hook 項目的 `"onFailure": "block"` 從這一版起才有作用。更舊的版本 hook 壞掉時呼叫會照常執行。
 - `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
+- 每個 hook 都寫明時限（6.0.0，KI-432）：設定裡的 `"timeout"` 單位是秒，守門（`spec_gate_hook.py`、`safe_hook_guard.py`）90，其他 60；沒寫時 Claude Code 等 600 秒（UserPromptSubmit 是 30 秒）。`hooks.py apply` 和 `setup_project_settings.py --apply` 會補進舊設定，只補 DW 自己的項目；`hooks.py check` 把沒寫的列成 `hook timeout (KI-432)`。使用者自己的 hook、自己改過的時限都不動。
+- 超過時限：會擋動作的項目有 `onFailure: "block"`，逾時照擋，和檢查壞掉一樣；不靠 `--guard-profile`、模式是 `block`／`ask` 或帶 `--protect` 的守門，6.0.0 起也加上這個欄位。2.1.295 以前沒有這個欄位，逾時會放行（規格閘門自己先擋，不受影響）。`adapters/claude/` 裡的 hook 早 10 秒自己收尾，說「電腦忙，再跑一次」。基板的守門（`safe_hook_guard.py`）、`lang_check.py`、`resume_inject.py` 做不到：逾時的訊息由 Claude Code 印，只有 `timed out`，看到時同一個動作再跑一次就好。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
 - 對話裡核准規格（5.0.1+cld.5）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息有 `origin.kind: "human"`，工作中途送出的訊息和選項卡的回答也認得（6.0.0，照基板 `consent.py` 的 `spoken`）。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面 R6 一節），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
 - 使用者怎麼說都行（5.1.0 KI-310，6.0.0 KI-372）：不用打固定的句子，也沒有字數限制。意思由總監讀，程式只核對那句話是不是使用者本人說的、什麼時候說的、之後他還說了什麼。
@@ -176,6 +178,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 | 擋下（exit 2） | `{"decision": "block", "reason": 理由}` | `hookSpecificOutput.permissionDecision: "deny"`＋`permissionDecisionReason` |
 | 提醒（exit 0 有文字） | `systemMessage`：使用者每次都看到全部（和 5.1.0 一樣）。新的內容另外放 `hookSpecificOutput.additionalContext`（6.0.0，KI-405）：Claude 當下就看到，接著做，不算擋下。`stop_hook_active` 時不叫醒；同一句在同一個對話只叫醒一次（只有數字不同算同一句）；一次最多 3 行。沒當場給 Claude 的放進信箱（`notices.py`），下一次呼叫工具時給 | `hookSpecificOutput.additionalContext`（Claude 看得到，工具照跑） |
 | 放行 | 不印東西 | 不印東西 |
+| 太慢（50 秒還沒查完，6.0.0 KI-432） | 退回一次：「電腦忙，收工檢查沒有做完，再結束一次」；`stop_hook_active` 時只告訴使用者 | 讀檔照常並說這次沒查；其他先擋：「電腦忙，再跑一次」 |
 | 檢查壞了（工具檔不存在、啟動不了、其他結束碼） | `additionalContext`：`NOT_CHECKED`，寫明哪支、為什麼、這次沒查什麼、怎麼修 | 同左，工具照跑，每次都說；暫停旗標還在時，讀檔以外先擋 |
 
 都用 exit 0。修法只在同一個對話第一次說，之後縮成一句。危險指令守門（`hook_guard.py`）不經過這支，壞掉照舊擋下。設定時的試跑結果，JSON 的擋下記成 `2(json)`，JSON 的放行或提醒記成 `0(json)`。

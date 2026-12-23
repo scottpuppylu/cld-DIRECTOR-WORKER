@@ -265,6 +265,11 @@ def kept(director, session):
         return []
 
 
+def heard(director, session, text):
+    """Did the hook keep this whole message of this conversation?"""
+    return " ".join(str(text).split()) in [" ".join(str(row.get("text")).split()) for row in kept(director, session)]
+
+
 def was_typed(spec, director, brief, session, words):
     """Did the hook keep these words as a whole message of this conversation, sent for the card as it asks now?"""
     want, card = spec.plain(words), asked_for(spec, brief)
@@ -285,14 +290,16 @@ def backed(spec, record, path, call, again, brief=None, director=None):
     listed = getattr(spec, "read_hash_list", lambda folder: None)(pathlib.Path(path).parent) or {}
     if listed.get(pathlib.Path(path).name) != spec.file_sha(path):
         return False, "核准紀錄不是 DW 工具寫的（HASHES 沒有它）"
-    if record.get("verified") is True:
+    no_sender = record.get("why") == "NO_SENDER"  # the base found the line, and that nobody wrote who sent it (KI-018)
+    if record.get("verified") is True or no_sender:
         source = record.get("transcript")
         real = in_projects(source) if isinstance(source, str) and source else None
         if real is None:
             return False, "核准引用的對話紀錄不在 Claude Code 的 projects 資料夾裡"
-        if not os.path.isfile(real) or not readable(real):
+        there = os.path.isfile(real) and readable(real)
+        if not there and not no_sender:
             return True, "no_transcript"  # it was read when the record was made
-        how = rests_on(spec, real, record["words"])
+        how = rests_on(spec, real, record["words"]) if there else "no_origin_kind"
         if how is None:
             return False, "對話紀錄裡沒有使用者說過這句話（只有助理、別的對話或工具輸出有）"
         if how == "no_origin_kind" and not was_typed(spec, director, brief, pathlib.Path(real).stem, record["words"]):
@@ -447,13 +454,9 @@ def consented_off(call, director, tools, message):
         return "讀不到這個對話的紀錄，程式對不到使用者的話"
     consent, action = load(pathlib.Path(tools) / "consent.py", "dw_cld_consent"), off_action(director, session)
     consent.own_kind(action["kind"], lambda words, cwd: action)  # the base takes an action of this platform (KI-418)
+    consent.own_proof(lambda path, said: pathlib.Path(path).stem == session and heard(director, session, said["text"]))  # KI-018
     cwd = call.get("cwd") if isinstance(call.get("cwd"), str) else None
     try:
-        if unmarked(source):  # KI-018: the hook that kept his message is what tells it from one of another session
-            told = consent.spoken(consent.place(source, message)[0]) or {}
-            if not told.get("card") and " ".join(str(told.get("text")).split()) not in [
-                    " ".join(str(row.get("text")).split()) for row in kept(director, session)]:
-                return f"{NO_ORIGIN}，掛鉤也沒有收到使用者打過訊息 {message}。用選項卡問他一次，他點選的就算"
         if any(r.get("message_id") == message and r["want"] == "off" for r in decisions(read_record(switch_path(director)))):
             return f"訊息 {message} 已經關過一次；同意只算那一次，要再關就再問使用者"
         mine = [g for g in off_grants(consent, cwd, action)[1] if g["message"]["id"] == message]
@@ -593,7 +596,12 @@ def main(argv=None):
             done = load(HERE / "pairing.py", "dw_cld_pairing").hand_over("approval_hook.py", a.tools, argv, raw)  # KI-422: older tools are back
             if done is not None:
                 return done
+            say = load(HERE / "hook_json.py", "dw_cld_hook_json") if (HERE / "hook_json.py").is_file() else None
+            timer = say and say.in_time(say.LIMIT - say.GIVE_UP, lambda: ("CLD_SPEC_APPROVAL: NOT_CHECKED " + say.busy(
+                "approval_hook.py", say.LIMIT - say.GIVE_UP, "使用者這句話可能沒有存下來；他要是在核准規格而閘門對不到，請他再說一次。"), "", 0))  # KI-432
             keep_typed(json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else None, a)
+            if timer:
+                timer.cancel()
         except (Exception, SystemExit) as error:  # noqa: BLE001 - never costs the user his prompt
             print(f"CLD_SPEC_APPROVAL: NOT_CHECKED 讀不到對話紀錄，使用者這句話也存不下來（{type(error).__name__}）；他要是在核准規格，先修好再請他說一次")
         return 0

@@ -165,6 +165,9 @@ DIRECTOR/adapters/claude/, where adapters/claude/hooks.py apply copies it), whic
 JSON Claude Code reads: a Stop block is {"decision": "block"}, a PreToolUse block is hookSpecificOutput
 permissionDecision "deny", a reminder is additionalContext; exit 0 always. --pause-hook runs through it since 6.0.0.
 The judging stays in the base tools. The setup test run expects these blocks as "2(json)".
+Every hook of this pack is written with its "timeout" in seconds (KI-432, 6.0.0): 90 for the guards, 60 for the others; an
+entry of an older version gets it at the next --apply (MISSING "hook timeout (KI-432)" until then), a hook of the project's
+own is not touched.
 Every cld PreToolUse entry (danger_guard, usage_line, pause_hook) has "onFailure": "block" (Claude Code >= 2.1.295):
 a hook that cannot start, times out or exits other than 0 / 2 blocks the call instead of letting it through. Stop,
 InstructionsLoaded and SessionStart entries get none (it has no effect there; https://code.claude.com/docs/en/hooks).
@@ -215,19 +218,22 @@ def hook_entry(protect, profile=None, pause=None, audit=None, review=False, sess
     or, with a guard profile, one that checks every tool call against the rules file and blocks when it fails.
     With audit, hook_guard also logs its decisions there. A mode other than remind adds --mode. With loop (2.4.0,
     needs audit) it also reminds of loops (--loop-guard) and sees every tool (matcher *). 5.0.0 (C2W): only (rule ids,
-    comma list) adds --only: the hook checks those rules alone (the beginner install: G54)."""
+    comma list) adds --only: the hook checks those rules alone (the beginner install: G54). cld 6.0.0 (KI-432): an entry that
+    stops or asks has "onFailure": "block" without a profile too."""
     log = f' --audit "{audit.as_posix()}"' if audit else ""
     if loop and audit:
         log += " --loop-guard" + (f' --loop-config "{loop_config.as_posix()}"' if loop_config else "")
     base = HOOK["hooks"][0]["command"] + (f" --mode {mode}" if mode and mode != "remind" else "")
+    # cld 6.0.0 (KI-432): cut off after 90 seconds, a guard that may stop a call stops it; without this the call would go through
+    stops = {"onFailure": "block"} if protect or mode in ("ask", "block") else {}
     if not protect and not profile:
         if base + log == HOOK["hooks"][0]["command"]:
             return HOOK
-        return {"matcher": "*" if "--loop-guard" in log else HOOK["matcher"], "hooks": [{"type": "command", "command": base + log}]}
+        return {"matcher": "*" if "--loop-guard" in log else HOOK["matcher"], "hooks": [dict({"type": "command", "command": base + log}, **stops)]}
     command = base + (f' --protect "{protect.as_posix()}"' if protect else "")
     if not profile:
         return {"matcher": "*" if "--loop-guard" in log else SHELL_MATCHER + "|Write|Edit",
-                "hooks": [{"type": "command", "command": command + log}]}
+                "hooks": [dict({"type": "command", "command": command + log}, **stops)]}
     command += f' --rules "{RULES.as_posix()}" --profile {profile}' + (f" --only {only}" if only else "")
     command += f' --pause-flag "{pause.as_posix()}"' if pause else ""
     command += f' --sessions "{sessions.as_posix()}"' if sessions else ""
@@ -1239,14 +1245,49 @@ def map_commands(data, fn):
     return out
 
 
+GATES = (SAFE.name, GUARD.name, "spec_gate_hook.py")
+GATE_SECONDS, HOOK_SECONDS = 90, 60  # Claude Code counts "timeout" in seconds; without one a hook may take 600
+
+
+def seconds_of(command):
+    """cld 6.0.0 (KI-432): the time limit of a hook of this pack: it starts a program of this tools folder or of adapters/claude beside it.
+    None for every other hook: the project's own keep what they have."""
+    file = next((pathlib.Path(w) for w in hook_words(command) or [] if w.endswith(".py")), None)
+    real = lambda folder: os.path.normcase(os.path.realpath(folder))  # noqa: E731
+    if file is None or real(file.parent) not in (real(GUARD.parent), real(HOOK_JSON.parent)):
+        return None
+    return GATE_SECONDS if file.name in GATES else HOOK_SECONDS
+
+
+def each_hook(data):
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    return [h for entries in (hooks.values() if isinstance(hooks, dict) else []) if isinstance(entries, list) for e in entries
+            if isinstance(e, dict) and isinstance(e.get("hooks"), list) for h in e["hooks"] if isinstance(h, dict)]
+
+
+def no_limit(data):
+    """KI-432: is there a hook of this pack that does not say how long it may take?"""
+    return any("timeout" not in h and seconds_of(h.get("command")) for h in each_hook(data))
+
+
 def plain_settings(data):
-    """KI-205: a settings object as read, in the form the checks of this file compare (old and new quoting alike)."""
-    return map_commands(data, plain_command)
+    """KI-205: a settings object as read, in the form the checks of this file compare (old and new quoting alike; the time limits
+    this file writes left out, KI-432: no_limit looks at them)."""
+    out = map_commands(data, plain_command)
+    for h in each_hook(out):
+        if "timeout" in h and h["timeout"] == seconds_of(h.get("command")):
+            del h["timeout"]
+    return out
 
 
 def shell_settings(data):
-    """KI-205: a settings object in the form written to disk (see shell_command)."""
-    return map_commands(data, shell_command)
+    """KI-205: a settings object in the form written to disk (see shell_command), every hook of this pack with its time limit (KI-432)."""
+    out = map_commands(data, shell_command)
+    for h in each_hook(out):
+        seconds = seconds_of(h.get("command"))
+        if seconds:
+            h.setdefault("timeout", seconds)
+    return out
 
 
 PY_HEAD = re.compile(r'^"([^"]+)"( -I -X utf8 "[^"]+".*)$', re.S)
@@ -1881,7 +1922,8 @@ def main():
             miss.append(f"config runtime.roles.director_may_write {DIRECTOR_MAY_WRITE}")
         cld_test = cld_works(cld_want, cld_status, cld_dir) if cld_want or cld_status else None
         if shell_settings(data) != as_read:  # 5.0.0 C2W (KI-205): a $ path in the old double quotes runs the wrong path
-            miss.append("hook quoting (KI-205)")
+            miss += ["hook quoting (KI-205)"] if map_commands(as_read, shell_command) != as_read else []
+            miss += ["hook timeout (KI-432)"] if no_limit(as_read) else []
         if not miss:
             problems += tested(wt, "OK", want if wt_hooks else None, extra, cld_test)
             continue

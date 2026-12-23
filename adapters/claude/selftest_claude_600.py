@@ -383,6 +383,109 @@ def test_ki_018_a_host_without_origin_needs_the_hook(tmp):
     line = {"command": f'python -I -X utf8 "{adapter.as_posix()}/approval_hook.py" switch off --message message-u1 --session {at.stem} --only-session'}
     code, _, err = gate(at, "Bash", line)
     check("ki018b: switching the gate off asks for the same proof", code == 2 and "選項卡" in err and "message-u1" in err, err[:700])
+    here = tmp / "ki018b-proof"
+    shutil.copytree(adapter, here / "adapters" / "claude")
+    if mutant_file(HERE / "approval_hook.py", [("lambda path, said: pathlib.Path(path).stem == session and heard(", "lambda path, said: True or (")],
+                   here / "adapters" / "claude" / "approval_hook.py"):
+        own = load_module(here / "adapters" / "claude" / "approval_hook.py", "cld_st_proof")
+        call = {"session_id": at.stem, "transcript_path": str(at), "cwd": str(repo)}
+        shutil.copytree(tools, here / "tools")
+        check("ki018b mutant killed: with any line taken as his, the gate can be switched off", own.consented_off(call, here, here / "tools", "message-u1") is None)
     says(at, words)
     code, out, err = gate(at, "Bash", line)
     check("ki018b: ... and goes through with it", code == 0 and "SPEC_GATE_OFF" in out, out + err[:700])
+
+
+def test_ki_432_every_hook_has_a_time_limit(tmp):
+    """KI-432: a guard that hung held every call for the 600 seconds Claude Code waits by itself. Each hook of this pack says how long it may
+    take, an old settings file gets that at the next apply, and the user's own hooks stay as they are, wherever they stand."""
+    flags = ("--runtime-guard", "--danger-guard", "--inject-scan")
+    repo, tools, hooks = cld_hooks_project(tmp, "limit600", *flags)
+    path = repo / ".claude" / "settings.local.json"
+    each = lambda data: [h for rows in data["hooks"].values() for e in rows for h in e["hooks"]]  # noqa: E731
+    ours = lambda h: "/DIRECTOR/" in h["command"]  # noqa: E731
+    guard = lambda h: "hook_guard.py" in h["command"] or "spec_gate_hook.py" in h["command"]  # noqa: E731
+    right = lambda data: all(h.get("timeout") == (90 if guard(h) else 60) for h in each(data) if ours(h))  # noqa: E731
+    check("ki432: a new install: 90 seconds for the guards, 60 for the others", right(settings(repo)) and len(each(settings(repo))) >= 5, each(settings(repo)))
+
+    old = settings(repo)
+    for h in each(old):
+        h.pop("timeout", None)
+    mine = [{"type": "command", "command": "echo mine"}, {"type": "command", "command": "my-check.sh", "timeout": 5},
+            {"type": "command", "command": 'python "/opt/other/DIRECTOR/hook_guard.py"'}]
+    old["hooks"]["PreToolUse"][0]["hooks"].append(mine[0])  # in an entry of ours
+    old["hooks"]["PreToolUse"].insert(0, {"matcher": "Bash", "hooks": [mine[1]]})
+    old["hooks"]["Stop"] = [{"hooks": [mine[2]]}]
+    theirs = lambda data: [h for h in each(data) if h in mine]  # noqa: E731
+    line = ["--repo", repo, "--tools", tools]
+    for name, command in {"hooks.py apply": hooks + ["apply", *line], "setup_project_settings.py --apply": [
+            tools / "setup_project_settings.py", "--repo", repo, "--apply", *flags]}.items():
+        path.write_text(json.dumps(old), encoding="utf-8")
+        code, out, _ = run(hooks + ["check", *line])
+        check(f"ki432: {name}: before it, check names the missing limit", code == 1 and "hook timeout (KI-432" in out, out[-500:])
+        run(command)
+        now = settings(repo)
+        check(f"ki432: {name}: every hook of this pack has its limit now", right({"hooks": {e: [dict(x, hooks=[h for h in x["hooks"] if h not in mine]) for x in rows]
+                                                                                           for e, rows in now["hooks"].items()}}), each(now))
+        check(f"ki432: {name}: the user's own hooks are what they were", len(theirs(now)) == 3 and len(each(now)) == len(each(old)), each(now))
+        code, out, _ = run(hooks + ["check", *line])
+        check(f"ki432: {name}: then check passes", code == 0, out[-500:])
+        kept = path.read_bytes()
+        run(command)
+        check(f"ki432: {name}: once more changes nothing", path.read_bytes() == kept)
+    longer = settings(repo)
+    for h in each(longer):
+        if "spec_gate_hook.py" in h["command"]:
+            h["timeout"] = 300
+    path.write_text(json.dumps(longer), encoding="utf-8")
+    run(hooks + ["apply", *line])
+    check("ki432: a limit the user gave the gate stays", [h["timeout"] for h in each(settings(repo)) if "spec_gate_hook.py" in h["command"]] == [300])
+    setup = load_module(tools / "setup_project_settings.py", "cld_st_limit")
+    for mode, protect, stops in (("remind", None, False), ("ask", None, True), ("block", None, True), ("remind", repo / "DIRECTOR", True)):
+        check(f"ki432: cut off, a guard that may stop a call stops it (mode {mode}, protect {bool(protect)})",
+              ("onFailure" in setup.hook_entry(protect, mode=mode)["hooks"][0]) == stops)
+
+
+def test_ki_432_a_check_that_is_late_says_run_it_again(tmp):
+    """KI-432: Claude Code ends a late hook with only "timed out". The programs of this folder stop a little earlier and say that the
+    computer is busy and the same action can be run again; a call that would be stopped at the platform's limit is stopped here too."""
+    repo, tools = project(tmp, "late600")
+    slow = tmp / "late600-slow"
+    adapter = slow / "adapters" / "claude"
+    shutil.copytree(tools, slow / "tools")
+    adapter.mkdir(parents=True)
+    for name in FILES_OF_ADAPTER:
+        shutil.copy2(HERE / name, adapter / name)
+    mutant_file(HERE / "hook_json.py", [("LIMIT, GIVE_UP = 60, 10 ", "LIMIT, GIVE_UP = 60, 58 ")], adapter / "hook_json.py")
+    mutant_file(HERE / "spec_gate_hook.py", [("LIMIT = 90 ", "LIMIT = 60 ")], adapter / "spec_gate_hook.py")
+    for name in ("usage_line.py", "stop_gate.py", "spec_gate.py", "audit_log.py"):
+        (slow / "tools" / name).write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    brief = repo / "DIRECTOR" / "BRIEF.md"
+
+    def ask(script, args, **call):
+        began = time.time()
+        code, out, err = run([adapter / script, *args], json.dumps(dict({"session_id": "s", "cwd": str(repo), "tool_input": {"command": "python build.py"}}, **call)))
+        return code, json.loads(out) if out.strip().startswith("{") else {}, err, time.time() - began
+    pre = ["--event", "PreToolUse", slow / "tools" / "usage_line.py"]
+    stop = ["--event", "Stop", slow / "tools" / "stop_gate.py"]
+    code, said, _, took = ask("hook_json.py", pre, hook_event_name="PreToolUse", tool_name="Bash")
+    inner = said.get("hookSpecificOutput") or {}
+    check("ki432 late: an action is stopped, and told to run again", code == 0 and inner.get("permissionDecision") == "deny" and "電腦忙" in inner.get(
+        "permissionDecisionReason", "") and "再跑一次" in inner["permissionDecisionReason"] and took < 30, (said, took))
+    code, said, _, _ = ask("hook_json.py", pre, hook_event_name="PreToolUse", tool_name="Read", tool_input={"file_path": "a"})
+    inner = said.get("hookSpecificOutput") or {}
+    check("ki432 late: reading goes on, and says that nothing was looked at", "permissionDecision" not in inner and "沒有查" in inner.get("additionalContext", ""), said)
+    code, said, _, _ = ask("hook_json.py", stop, hook_event_name="Stop", stop_hook_active=False)
+    check("ki432 late: a stop nobody checked is sent back once", said.get("decision") == "block" and "再結束一次" in said.get("reason", ""), said)
+    code, said, _, _ = ask("hook_json.py", stop, hook_event_name="Stop", stop_hook_active=True)
+    check("ki432 late: ... and goes the next time, the user is told", "decision" not in said and "電腦忙" in said.get("systemMessage", ""), said)
+    code, _, err, took = ask("spec_gate_hook.py", ["--tools", slow / "tools", "--brief", brief, "--director", repo / "DIRECTOR"], hook_event_name="PreToolUse",
+                             tool_name="Write", tool_input={"file_path": str(repo / "app.py")})
+    check("ki432 late: the spec gate blocks, and says to run it again", code == 2 and "電腦忙" in err and "再跑一次" in err and took < 30, (code, err[-400:], took))
+    code, said, _, _ = ask("post_tool_hook.py", ["--audit", slow / "tools" / "audit_log.py", "--log", tmp / "late600.jsonl"], hook_event_name="PostToolUse",
+                           tool_name="Bash", tool_response={"stdout": "ok"})
+    check("ki432 late: after an action it says what was not looked at", code == 0 and "電腦忙" in str((said.get("hookSpecificOutput") or {}).get("additionalContext")), said)
+    limits = load_module(HERE / "hook_json.py", "cld_st_limits")
+    setup = load_module(TOOLS / "setup_project_settings.py", "cld_st_limits_setup")
+    gate = load_module(HERE / "spec_gate_hook.py", "cld_st_limits_gate")
+    check("ki432 late: these limits are the ones of the settings", (limits.LIMIT, gate.LIMIT) == (setup.HOOK_SECONDS, setup.GATE_SECONDS) and 0 < limits.GIVE_UP < limits.LIMIT)

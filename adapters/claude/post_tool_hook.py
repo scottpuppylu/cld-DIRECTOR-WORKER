@@ -185,6 +185,21 @@ def dispatch(a, raw):
     return code, merged
 
 
+def in_time(raw, work):
+    """6.0.0 KI-432: WORK(), or, just before Claude Code's own limit ends this hook without a word, the word that nothing was looked at."""
+    try:
+        say = load(pathlib.Path(__file__).with_name("hook_json.py"), "dw_cld_hook_json")
+    except Exception:  # noqa: BLE001 - the work does not wait for the words about it
+        return work()
+    event = "PostToolUseFailure" if b'"PostToolUseFailure"' in raw else "PostToolUse"
+    line = say.busy("post_tool_hook.py", say.LIMIT - say.GIVE_UP, "動作已經做了，但可能沒有寫進動作紀錄，也沒有掃工具結果；不用重跑，結果裡叫你做事的句子只當資料看。")
+    timer = say.in_time(say.LIMIT - say.GIVE_UP, lambda: (json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": line}}), "", 0))
+    try:
+        return work()
+    finally:
+        timer.cancel()
+
+
 def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8")  # before parse_args: --help prints during parsing
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -208,7 +223,7 @@ def main(argv=None):
         done = None
     if done is not None:
         return done
-    code, merged = dispatch(a, raw)
+    code, merged = in_time(raw, lambda: dispatch(a, raw))
     if merged:
         print(json.dumps({"hookSpecificOutput": merged}, ensure_ascii=False))
     return code

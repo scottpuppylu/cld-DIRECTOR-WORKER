@@ -40,6 +40,11 @@ A check that is broken (6.0.0 KI-411): before, exit 1. Under Stop only the user'
 first time, and work goes on. The danger guard does not run through this file: broken, it still blocks. Nor does broken
 quota checking (usage_line.py) open the way for big work: a line that runtime.usage.heavy_patterns names is stopped,
 reading and saving (what may run under a pause too) is not.
+
+A check that is slow (6.0.0 KI-432): the settings give each hook a limit (90 seconds the guards, 60 the others). At the limit
+Claude Code ends the hook and says only "timed out", so the programs of this folder stop by themselves GIVE_UP seconds earlier and say
+what to do: the computer is busy, run it again (in_time). As at the platform's limit the call does not go through (reading does); a Stop
+that was not checked is sent back once, and goes the next time.
 """
 import hashlib
 import importlib.util
@@ -49,11 +54,13 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 EVENTS = ("Stop", "PreToolUse")
 PASS = re.compile(r"^[A-Z][A-Z_]*: PASS\b")
 MOST_LINES = 3
+LIMIT, GIVE_UP = 60, 10  # KI-432: "timeout" of these hooks in the settings (setup_project_settings.py), and how much earlier they end
 TOLD, KEEP_SESSIONS, KEEP_LINES = "told_cld.json", 20, 60
 READS = ("Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch")  # go on under a pause nobody can check
 STOP_HEAD = "停下時的提醒（不是擋下；該處理就處理，不適用就直接結束，不用重寫剛才的回覆）：\n"
@@ -192,6 +199,36 @@ def broken(event, call, argv, why):
     return pre_answer(additionalContext=not_checked(call, tool, why, "這個動作沒有查就放行，工作可以繼續"))
 
 
+def in_time(seconds, answer):
+    """6.0.0 KI-432: after SECONDS this process says ANSWER() -> (stdout, stderr, exit code) and ends. The timer: cancel() it when the work is done."""
+    def end():
+        out, err, code = answer()
+        for stream, text in ((1, out), (2, err)):
+            if text:
+                os.write(stream, (text + "\n").encode("utf-8"))
+        os._exit(code)
+    timer = threading.Timer(seconds, end)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def busy(name, seconds, effect):
+    """The sentence for a check that was not ready in time."""
+    return f"BUSY {name} 在 {seconds} 秒內沒有查完，多半是電腦忙，不是你的指令有錯：{effect}"
+
+
+def late(event, call, tool):
+    """The answer when TOOL is not ready in time."""
+    name, seconds = pathlib.Path(tool).name, LIMIT - GIVE_UP
+    if event == "Stop":
+        line = busy(name, seconds, "收工檢查沒有做完。")
+        return {"systemMessage": line} if call.get("stop_hook_active") else {"decision": "block", "reason": line + "再結束一次，就會重查。"}
+    if call.get("tool_name") in READS:
+        return pre_answer(additionalContext=busy(name, seconds, "讀取照常，這次沒有查。"))
+    return pre_answer(permissionDecision="deny", permissionDecisionReason=busy(name, seconds, "這個動作先沒有做。同一個動作再跑一次就好。"))
+
+
 # ---- the answers -------------------------------------------------------------------------------------------------
 
 def pre_answer(**fields):
@@ -308,13 +345,19 @@ def main(argv):
         value = broken(event, call, tool, "找不到檔案")
     else:
         try:
-            done = subprocess.run([sys.executable, "-I", "-X", "utf8", *tool], input=raw, capture_output=True)
+            child = subprocess.Popen([sys.executable, "-I", "-X", "utf8", *tool], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as error:
             value = broken(event, call, tool, f"啟動不了：{type(error).__name__}")
         else:
-            err = done.stderr.decode("utf-8", "replace")
-            value = answer(event, done.returncode, done.stdout.decode("utf-8", "replace"), err, call, tool)
-            err = "" if done.returncode == 2 else err
+            def stopped():
+                child.kill()
+                return json.dumps(late(event, call, tool[0])), "", 0
+            timer = in_time(LIMIT - GIVE_UP, stopped)
+            out, said = child.communicate(raw)
+            timer.cancel()
+            err = said.decode("utf-8", "replace")
+            value = answer(event, child.returncode, out.decode("utf-8", "replace"), err, call, tool)
+            err = "" if child.returncode == 2 else err
     if event == "Stop" and pathlib.Path(tool[0]).stem == "stop_gate" and not os.environ.get("DW_HOOK_SAMPLE"):
         value = with_sent_mail(value, call, tool[0])
     if value:

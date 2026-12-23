@@ -540,6 +540,22 @@
       "expect": "5.1.0+cld.6: an approval on a host that writes no origin rested on the record of the UserPromptSubmit hook; its own test_ki_310 refused the bare line",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_432_every_hook_has_a_time_limit",
+      "ki": "KI-432",
+      "added": "6.0.0",
+      "expect": "5.1.0+cld.6 wrote no timeout, so a hung guard held a call for 600 seconds; every hook of the pack has one now, an old settings file gets it, the user's own hooks stay",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_432_a_check_that_is_late_says_run_it_again",
+      "ki": "KI-432",
+      "added": "6.0.0",
+      "expect": "a late check stops the call as the platform's limit does, and says the computer is busy and to run it again; a stop is sent back once",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

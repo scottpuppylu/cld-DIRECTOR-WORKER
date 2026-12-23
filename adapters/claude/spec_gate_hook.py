@@ -94,6 +94,7 @@ APPROVE_NOTE = ("規格只能由使用者自己核准，程式要對得到他說
 SWITCH_OFF = "only the user switches the gate off"
 ROLE_ENV = "DW_SESSION_ROLE"
 SESSIONS, ACTIVE_HOURS = "gate_sessions.json", 24  # 6.0.0 KI-354
+LIMIT = 90  # KI-432: "timeout" of this hook in the settings (setup_project_settings.py)
 LATE_SECONDS = 600  # 6.0.0 KI-352: gate off: how often the approval is looked for again
 
 
@@ -1019,6 +1020,17 @@ def blocked(why, extra=(), tail=""):
     return 2
 
 
+def stop_in_time():
+    """6.0.0 KI-432: just before Claude Code's own limit (LIMIT) blocks the call with a bare "timed out", this hook blocks it and says to run it again."""
+    try:
+        say = load(HERE / "hook_json.py", "dw_cld_hook_json")
+    except Exception:  # noqa: BLE001 - Claude Code's own limit still blocks
+        return None
+    seconds = LIMIT - say.GIVE_UP
+    text = say.busy("spec_gate_hook.py", seconds, "這個動作先沒有做。同一個動作再跑一次就好。")
+    return say.in_time(seconds, lambda: ("", f"spec_gate_hook: BLOCKED (busy). {text}", 2))
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     raw = sys.stdin.buffer.read().decode("utf-8", errors="replace") if sys.stdin is not None else ""
@@ -1036,7 +1048,14 @@ def main(argv=None):
                 pathlib.Path(__file__).name, (argv_values(argv, "--tools") or [HERE.parent.parent / "tools"])[-1], argv, raw.encode("utf-8"))
         except Exception:  # noqa: BLE001 - it only looks for a kept version; without it this one judges
             done = None
-        return gate(call, argv) if done is None else done
+        if done is not None:
+            return done
+        timer = stop_in_time()
+        try:
+            return gate(call, argv)
+        finally:
+            if timer:
+                timer.cancel()
     except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
         if off_already(argv, call):
             return 0  # 5.1.0 KI-286: the user switched the gate off; its own error is no reason to stop the work

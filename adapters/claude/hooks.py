@@ -77,6 +77,9 @@ check, once (P1-6), because a hook that answers right in a test may still never 
     so that line is a NOTE, not a WARN (5.0.0 C4S); every other check is the same;
   - the post-checkout hook of step 4: missing or pointing at other tools is a FAIL (NO_WT_HOOK / STALE_WT_HOOK); the
     project's own hook or core.hooksPath is a WARN.
+Time limits (6.0.0, KI-432): every hook of this pack has "timeout" (setup_project_settings.shell_settings: 90 seconds for the
+guards, 60 for the others; Claude Code's own default is 600, and a stuck guard held every call that long). check reads one
+without it as MISSING, apply adds it; the project's own hooks stay as they are.
 Quoting (5.0.0, KI-205): a word of a hook command that holds $, ` or a backslash is written in single quotes
 ('\\'' for an apostrophe), every other word in double quotes as before (setup_project_settings.shell_command): the
 hook shell (sh; Git Bash on Windows) expands $ and ` inside double quotes, so a project under a folder named `a$b` ran
@@ -956,6 +959,7 @@ def run(a, passthrough):
     # 5.0.0 KI-205 (in the base setup since C2W): old and new quoting compare alike, and the file gets the form the
     # hook shell reads; the base tool has both, so there is no fallback copy here
     plain, shellify = setup.plain_settings, setup.shell_settings
+    no_limit = getattr(setup, "no_limit", lambda data: False)  # KI-432; the tools of another version have none
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     count, off = 0, gate_off(adapter)
     for wt in trees:
@@ -976,7 +980,8 @@ def run(a, passthrough):
             print(f"NOT_IGNORED {wt} left untouched (bootstrap_repo.py --repo <this worktree> ignores it)")
             count += 1
             continue
-        miss = problems(data, adapter, gate_cmd, a.beginner, setup)
+        late = ["hook timeout (KI-432: hooks.py apply writes how long each hook may take)"]
+        miss = problems(data, adapter, gate_cmd, a.beginner, setup) + (late if no_limit(disk) else [])
         label = "OK"
         fixable = miss and a.action == "apply" and miss != [m for m in miss if m.startswith("hook_guard")]
         requote = path.exists() and shellify(data) != disk  # KI-205: written in the old quoting
@@ -995,7 +1000,7 @@ def run(a, passthrough):
             common.write_json_atomic(path, shellify(data))
             disk = json.loads(path.read_text(encoding="utf-8"))
             data, requote = plain(disk), False
-            miss, label = problems(data, adapter, gate_cmd, a.beginner, setup), "SET"
+            miss, label = problems(data, adapter, gate_cmd, a.beginner, setup) + (late if no_limit(disk) else []), "SET"
         if miss:
             print(f"MISSING     {wt} ({', '.join(miss)})")
             count += 1

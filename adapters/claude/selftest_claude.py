@@ -1434,7 +1434,8 @@ def test_cld_wiring(tmp):
 
     # mutations: each blocking rule broken on purpose must be caught
     mutations = (
-        ("danger rule", "hook_guard.py", [("    hit = danger_hit(rules, lines, written, cwd, home, call)\n", "    hit = None\n")],
+        ("danger rule", "hook_guard.py", [("    hit = danger_hit(rules, lines, written, cwd, home, call)\n", "    hit = None\n"),
+                                          ("        stop = asks_first(dict(left", "        stop = None and asks_first(dict(left")],  # it asks about a reset too (KI-418)
          ["--danger-guard"], "danger_block=0"),
         ("DW6 director write", "hook_guard.py", [('    if seen["director"]:\n', "    if False:\n")],
          ["--director-no-edit"], "director_write=0"),

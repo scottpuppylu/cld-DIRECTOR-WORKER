@@ -4,14 +4,14 @@
 
 ## 6.0.0+cld.7 — 2026-12-22
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `61e3b68`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `d76a679`；基板還沒發版，這一版也還沒發）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
 | 基板 6.0.0 的檔案（KI-340～429） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
-| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
+| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標，替每個 hook 補上時限（KI-432）；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
 | `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
 | `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
 
@@ -37,6 +37,8 @@
 - KI-285、KI-372：UserPromptSubmit 的 `approval_hook.py` 留著，但不再看使用者打了什麼句子。對話紀錄讀不到，或舊版 Claude Code 沒寫每一則是誰送的（KI-018），它才留下他打的原句；閘門拿原句和卡上抄的話比對，對得上才放行。只有總監自己記的不算。
 - KI-422：`install.py rollback` 退回 5.1.0 之後，cld 的 hook 還能用。`hooks.py apply` 換檔前先留下舊檔，退回後 hook 把呼叫交給舊檔，擋和放跟舊版一樣；`hooks.py check` 印 `OLD_TOOLS` 和要跑的那一行。
 - KI-419：守門入口改啟動基板的 `safe_hook_guard.py`，守門本身壞掉時讀檔、存檔和修復照走，救不回來的動作照擋。
+- KI-432：每個 hook 都寫明時限，守門 90 秒，其他 60 秒。以前沒寫，卡住的檢查會讓每個動作等滿 600 秒。重跑一次 `hooks.py apply` 就補進舊設定，使用者自己的 hook 不動。逾時照樣擋；cld 自己的 hook 會說「電腦忙，再跑一次」。基板守門逾時的訊息由 Claude Code 印，改不了。
+- KI-018：舊版 Claude Code 沒寫每一則是誰送的時，使用者打字同意關閘門、核准規格，改由掛鉤留下的原句證明（基板 `consent.own_proof`）；掛鉤沒收到過的照舊不算。
 - KI-427：規格閘門讀對話紀錄改成一行一行讀，只留要核對的那幾則。200 MB 的紀錄，每次核對用不到 100 MB。
 - KI-425：子代理做太久的提醒，子代理和總監各收到一次。之前 cld 用自己的狀態資料夾，同一句會說兩次。
 - KI-402、KI-424：核准對不上（`UNVERIFIED`）、訊息查不到有沒有送達時，直接寫下一步怎麼做。
