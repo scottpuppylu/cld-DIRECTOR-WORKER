@@ -254,7 +254,7 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 
 ### 每一種提醒怎麼送到 Claude（6.0.0，KI-405）
 
-送達的欄位：PreToolUse、PostToolUse、Stop 用 `additionalContext`；SessionStart、UserPromptSubmit 印的純文字 Claude 直接看得到；擋下時的理由 Claude 也看得到。`systemMessage` 只有使用者看得到，不算送達。「驗證」欄的「模擬」＝把 Claude Code 的 JSON 餵給裝好的指令，看答案在不在對的欄位；還沒有在 6.0.0 開真的對話看過。
+送達的欄位：PreToolUse、PostToolUse、Stop 用 `additionalContext`；SessionStart、UserPromptSubmit 印的純文字 Claude 直接看得到；擋下時的理由 Claude 也看得到。`systemMessage` 只有使用者看得到，不算送達。「驗證」欄的「模擬」＝把 Claude Code 的 JSON 餵給裝好的指令，看答案在不在對的欄位；6.0.0 還沒有開真的對話看過。欄位本身有真實證據：2026-12-23 只讀算過 12 份真的對話紀錄（Claude Code 2.1.308～2.1.354，裝的是舊版 DW），平台寫下交給 Claude 的 `hook_additional_context` 有 SessionStart 1,364 筆、PostToolUse 493 筆、PreToolUse 13 筆；Stop、UserPromptSubmit 和子代理是 0 筆，所以這三種只有模擬。
 
 | 提醒 | 從哪裡來 | 怎麼到 Claude | 驗證 |
 |---|---|---|---|
