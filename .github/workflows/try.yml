@@ -1,0 +1,34 @@
+# Only on try/ branches: single commands of one worker, side by side. Never part of a release.
+name: try
+
+on:
+  push:
+    branches: ["try/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"n": 1, "cmd": "export HOME=\"$RUNNER_TEMP/h x\" USERPROFILE=\"$RUNNER_TEMP/h x\"; mkdir -p \"$HOME\" \"$RUNNER_TEMP/proj/DIRECTOR\"; R=\"$PWD\"; cd \"$RUNNER_TEMP/proj\"; git init -q -b main; echo d > README.md; git add README.md; git -c user.name=t -c user.email=t@example.invalid commit -qm i; echo \"{}\" > DIRECTOR/director_work.json; P=\"python -I -B -X utf8\"; $P \"$R/tools/install.py\" install --rules \"$R\" --to DIRECTOR/tools --execute | tail -2; $P DIRECTOR/tools/bootstrap_repo.py --repo . | tail -2; $P DIRECTOR/tools/setup_project_settings.py --repo . --runtime-guard --config DIRECTOR/director_work.json --apply | tail -2; $P \"$R/adapters/claude/hooks.py\" apply --repo . --tools DIRECTOR/tools --home \"$HOME\"; echo rc=$?"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - shell: bash
+        env:
+          CMD: ${{ matrix.cmd }}
+        run: bash -c "$CMD"
