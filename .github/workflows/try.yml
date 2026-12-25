@@ -1,0 +1,28 @@
+# Only on try/ branches: what the token of one repository may read of another. Never part of a release.
+name: try
+
+on:
+  push:
+    branches: ["try/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - run: |
+          gh --version | head -1; strace -V | head -1
+          B=repos/$OWNER/DIRECTOR-WORK/actions
+          gh api "$B/runs?per_page=2" -q '.workflow_runs[]|"\(.id) \(.conclusion)"' || echo RUNS_NO
+          gh api $B/runs/51840275844/jobs -q '.jobs[].id' || echo JOBS_NO
+          gh api $B/jobs/160269203889/logs > log.txt 2> err.txt && wc -c log.txt || { echo LOGS_NO; head -c 400 err.txt; }
+          gh api $B/runs/51840275844/logs > z.zip 2> err.txt && wc -c z.zip || { echo ZIP_NO; head -c 400 err.txt; }
+          gh api "repos/$OWNER/DIRECTOR-WORK/commits/bc3d23b9bd7ab9e106454d293091dcf32aba7dd6/check-runs" -q '.total_count' || echo CHECKS_NO
+          time sudo apt-get install -y -q strace > /dev/null

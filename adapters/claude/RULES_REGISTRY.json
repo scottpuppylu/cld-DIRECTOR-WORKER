@@ -11,10 +11,11 @@
       "enforced_by": [
         "adapters/claude/spec_gate_hook.py:shell_reasons",
         "adapters/claude/spec_gate_hook.py:write_reasons",
+        "adapters/claude/spec_gate_hook.py:agreed",
         "test_gate"
       ],
       "added": "4.0.0",
-      "changed": "5.0.0"
+      "changed": "6.0.0"
     },
     {
       "id": "CLD_SPEC_APPROVE",
