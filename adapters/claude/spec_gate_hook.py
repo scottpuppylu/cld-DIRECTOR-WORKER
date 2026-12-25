@@ -786,13 +786,85 @@ def alone_reason(commands, command, rules):
     return None
 
 
+def given_to(args, option):
+    """The values a DW tool's words give OPTION: `--opt VALUE`, `--opt=VALUE`, shortened too."""
+    return [a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "") for k, a in enumerate(args) if option_hit(a, option)]
+
+
+def this_repo(path, home, common):
+    """Is PATH in the folder that holds this project's DIRECTOR/, or in another worktree of its repository?"""
+    if inside(path, home):
+        return True
+    there, here = (common.find_repo(p) for p in (path, home)) if common is not None else (None, None)
+    return bool(there and here and key(there.common_dir) == key(here.common_dir))
+
+
+def own_config(base, entry, args, cwd, tools, rules, common, guard):
+    """6.0.0 KI-449: why a DW tool that acts by the project's config (which file to write, what to stop, what to open) waits, or None. Only the
+    project's own director_work.json counts, and only while it names no product file to write and nothing to open when the wake goes off."""
+    director = pathlib.Path(os.path.normpath(tools.parent))
+    home, given = director.parent, given_to(args, "--config")
+    if cwd is None and not all(os.path.isabs(v) for v in given or [""]):
+        return f"{base}：看不出在哪個資料夾跑，不要先 cd，直接在專案資料夾單獨跑這一行"
+    runtime = load(pathlib.Path(guard.__file__).with_name("_runtime.py"), "dw_cld_runtime_config")
+    if given:
+        repo = common.find_repo(cwd) if common is not None and cwd else None
+        roots = [home, *([pathlib.Path(repo.root)] if repo and this_repo(repo.root, home, common) else [])]
+        own = {key(p) for r in roots for p in (r / runtime.CONFIG_NAME, r / director.name / runtime.CONFIG_NAME)}
+        paths = [os.path.join(cwd or "", v) for v in given]
+        if not all(key(p) in own for p in paths):
+            return f"{base} --config 只認這個專案自己的 {(director / runtime.CONFIG_NAME).as_posix()}"
+    else:
+        if not this_repo(cwd, home, common):
+            return f"{base}：要在這個專案的資料夾裡跑，或加 --config {(director / runtime.CONFIG_NAME).as_posix()}"
+        try:
+            paths = [p for p in [runtime.config_for(cwd)] if p]
+        except ValueError:
+            return None  # the tool says so itself and does nothing
+    a = argparse.Namespace(director=str(director), brief=str(director / "BRIEF.md"), snapshot_dir=None)
+    for path in paths:
+        try:
+            block = json.loads(pathlib.Path(path).read_text(encoding="utf-8-sig")).get("runtime") or {}
+        except (OSError, ValueError, AttributeError):
+            continue  # nor with a config that cannot be read
+
+        def named(where, dotted):
+            for part in dotted.split("."):
+                where = where.get(part) if isinstance(where, dict) else None
+            return where
+        for dotted in entry["config"]:
+            value = named(block, dotted)
+            if not isinstance(value, str) or not value or value == named(runtime.DEFAULTS, dotted):
+                continue
+            target = runtime.at(pathlib.Path(path).resolve().parent, value)
+            always, why = write_reasons("Write", {"file_path": str(target)}, None, a, rules, common, guard)
+            state = any(fnmatch.fnmatch(fold(target.name), fold(g)) for g in rules["director_allow"]["globs"] if "/" not in g)
+            if always or why and "(product code in " in why and not state:
+                return f"{base}：設定檔的 runtime.{dotted} 指到 {value}，會寫進產品檔"
+        arms, off = entry.get("opens") or (None, None)
+        if arms and first_hit(args, [arms]) and not first_hit(args, [off]) and named(block, "stop_gate.wake_os.open"):
+            return f"{base}：設定檔寫了喚醒時間到要開的東西（runtime.stop_gate.wake_os.open），初衷卡核准前先加 {off} 再跑"
+    return None
+
+
+def result_file(base, args, cwd, director, rules, common, guard, option, globs):
+    """6.0.0 KI-449: why the file a DW tool is told to write its result to (OPTION) waits, or None: a file the Write tool may write now, or one of
+    GLOBS in DIRECTOR/."""
+    a = argparse.Namespace(director=str(director), brief=str(director / "BRIEF.md"), snapshot_dir=None)
+    for value in given_to(args, option):
+        always, why = write_reasons("Write", {"file_path": value}, cwd, a, rules, common, guard)
+        rel = os.path.relpath(key(os.path.join(cwd or "", value)), key(director)).replace("\\", "/")
+        if always or why and not any(guard.glob_regex(fold(g), "").fullmatch(rel) for g in globs):
+            return f"{base} {option} {value}：初衷卡核准前，結果寫到 DIRECTOR/evidence/ 裡，或專案外面"
+    return None
+
+
 def writes_elsewhere(base, entry, args, cwd, director, common):
     """6.0.0 KI-352: why a DW tool that records would write outside this project's DIRECTOR/ (or, for consent.py, its own
     records), or None. An option left out counts with its default, seen from the folder the call runs in."""
     for kind in ("director", "project"):
         for option, default in (entry.get(kind) or {}).items():
-            given = [a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "")
-                     for k, a in enumerate(args) if option_hit(a, option)] or [default]
+            given = given_to(args, option) or [default]
             for value in given:
                 if cwd is None and not os.path.isabs(value):
                     return f"{base} {option} {value} with no cwd"
@@ -805,15 +877,13 @@ def writes_elsewhere(base, entry, args, cwd, director, common):
                 if not same:
                     return f"{base} {option} {value} writes outside this project's {'DIRECTOR/' if kind == 'director' else 'records'}"
     for option in entry.get("names") or []:
-        for k, a in enumerate(args):
-            if option_hit(a, option):
-                value = a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "")
-                if not re.fullmatch(r"[\w-]+", value):
-                    return f"{base} {option} {value} is no name"
+        for value in given_to(args, option):
+            if not re.fullmatch(r"[\w-]+", value):
+                return f"{base} {option} {value} is no name"
     return None
 
 
-def tool_reason(script, args, rules, cwd, homes, common=None):
+def tool_reason(script, args, rules, cwd, homes, common=None, guard=None):
     base = re.split(r"[\\/]", script)[-1].lower()
     entry = rules["shell"]["dw_tools"].get(base)
     if not isinstance(entry, dict) or base == "about":
@@ -825,20 +895,29 @@ def tool_reason(script, args, rules, cwd, homes, common=None):
     path = os.path.join(cwd or "", script)
     if not any(inside(path, home) for home in homes):
         return f"{base} outside DIRECTOR/tools and DIRECTOR/adapters/claude"
+    if args in (["-h"], ["--help"]):
+        return None  # argparse prints the help and stops
     first = entry.get("first")
     if first and positional(args)[:1] not in [[f] if f else [] for f in first]:  # cld.4: "" = no first word
         return f"{base} {' '.join(positional(args)[:1]) or '(no command)'}"
     bad = first_hit(args, entry.get("blocked") or [])
     if bad:
         return f"{base} {bad.split('=', 1)[0]}"
+    barred = next((w for w in args if w in (entry.get("never") or [])), None)  # KI-449: wherever it stands, argparse may take it for the action
+    if barred:
+        return f"{base} {barred}"
     for option, allowed in (entry.get("values") or {}).items():  # cld fix L2: an option that takes only these values
-        for k, arg in enumerate(args):
-            if option_hit(arg, option):
-                value = arg.split("=", 1)[1] if "=" in arg else (args[k + 1] if k + 1 < len(args) else "")
-                if value not in allowed:
-                    return f"{base} {option} {value} (only {', '.join(allowed)} before the brief)"
+        for value in given_to(args, option):
+            if value not in allowed:
+                return f"{base} {option} {value} (only {', '.join(allowed)} before the brief)"
     own = args[:args.index("--")] if "--" in args else args  # consent.py grant ... -- <the command the user agreed to>
-    return writes_elsewhere(base, entry, own, cwd, pathlib.Path(homes[0]).parent, common)
+    tools = pathlib.Path(homes[0])
+    for option, globs in (entry.get("result") or {}).items():
+        why = result_file(base, args, cwd, tools.parent, rules, common, guard, option, globs)
+        if why:
+            return why
+    return writes_elsewhere(base, entry, own, cwd, tools.parent, common) or (
+        own_config(base, entry, args, cwd, tools, rules, common, guard) if "config" in entry else None)
 
 
 PRINTS = re.compile(r"(?:(?:\d+|\$)(?:,(?:\d+|\$))?p)(?:;(?:\d+|\$)(?:,(?:\d+|\$))?p)*")  # sed -n '1,90p'
@@ -858,7 +937,7 @@ def only_shows(name, rest):
     return name == "unzip" and bool(options) and all(LISTS_ZIP.fullmatch(w) for w in options)
 
 
-def command_reason(name, rest, word, rules, cwd, homes, common=None):
+def command_reason(name, rest, word, rules, cwd, homes, common=None, guard=None):
     """None when this simple command only reads, else why it waits."""
     shell = rules["shell"]
     if name == "claude":
@@ -872,7 +951,7 @@ def command_reason(name, rest, word, rules, cwd, homes, common=None):
     except Unsplittable as error:
         return str(error)
     if found:
-        return tool_reason(*found, rules, cwd, homes, common)
+        return tool_reason(*found, rules, cwd, homes, common, guard)
     if name in ("foreach-object", "foreach", "%") and rest and all(w == READ_WORD for w in rest):
         return None  # KI-311: only prints properties; with a name (% Delete) it calls a method, so that waits
     if name not in shell["commands"]:
@@ -923,7 +1002,7 @@ def shell_reasons(command, shell_name, guard, rules, cwd, homes, common=None, ca
     if crowd:
         return None, f"shell: {crowd}"
     for name, rest, word in commands:
-        why = command_reason(name, rest, word, rules, cwd, homes, common)
+        why = command_reason(name, rest, word, rules, cwd, homes, common, guard)
         if name in CHANGE_DIR:
             cwd = None  # cld fix: after cd a relative DW tool or git add / commit no longer resolves from the call's cwd
         if why:
@@ -1352,6 +1431,60 @@ def said_aside(director, session):
     return isinstance(row, dict) and bool(row.get("said"))
 
 
+def uses_counted(call, director):
+    """Does another guard of this project take the use of a recorded yes (hook_guard.py in the settings, not the beginner's `--only` entry)?"""
+    top = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+    folders = [pathlib.Path(p) / ".claude" for p in (os.environ.get("CLAUDE_PROJECT_DIR"), pathlib.Path(director).parent, call.get("cwd")) if p]
+
+    def lines(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("command"), str):
+                yield " ".join([node["command"], *map(str, node.get("args") or [])])
+            node = list(node.values())
+        for value in node if isinstance(node, list) else []:
+            yield from lines(value)
+    for path in (f / n for f in [*folders, top] for n in ("settings.json", "settings.local.json")):
+        try:
+            hooks = json.loads(path.read_text(encoding="utf-8-sig"))["hooks"]["PreToolUse"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if any("hook_guard.py" in line and "--only" not in line for line in lines(hooks)):
+            return True
+    return False
+
+
+def agreed(call, a, rules, common, guard, tools):
+    """6.0.0 KI-448: is all that waits on this line an action the user agreed to? His recorded yes (consent.py) is for exactly that push, delete
+    or publishing. The same code hook_guard.py takes it out of the line with is asked here, so the two never differ; what is left of the line is
+    judged as ever. Only a shell line, only the user's own conversation; what cannot be looked up is no yes. It only looks and writes nothing: both
+    hooks run at the same time and hook_guard.py takes the use. Where no other guard does, it is taken here, after the look."""
+    role, given = os.environ.get(str(roles_of(a.director).get("identity_env") or ROLE_ENV)), call.get("tool_input")
+    if call.get("tool_name") not in SHELL_TOOLS or not_director(call) or role and role != "director":
+        return False
+    try:
+        books = pathlib.Path(a.director) / ".sessions.json"
+        sessions = guard.load_sessions(books) if books.is_file() else None
+        if sessions and call.get("session_id") in (sessions.get("sessions") or {}) and guard.session_profile(sessions, call, "worker") != "director":
+            return False
+        ask, own = (dict(call, look=True), given["command"], SHELL_TOOLS[call["tool_name"]]), guard.load_consent
+
+        def silent():
+            module = own()
+            module.save = lambda book: None
+            return module
+        data = guard.load_rules(tools / "guard_rules.json")
+        guard.load_consent = silent
+        try:
+            left, done, _ = guard.released(*ask, data=data)
+        finally:
+            guard.load_consent = own
+        if not done or reasons(dict(call, tool_input=dict(given, command=left)), a, rules, common, guard) != (None, None):
+            return False
+        return uses_counted(call, a.director) or guard.released(call, *ask[1:], data=data)[:2] == (left, done)
+    except Exception:  # noqa: BLE001 - not known is not agreed: the gate stops it as before
+        return False
+
+
 def small_fix(call, a, common, guard, tools):
     """(True, lines to say) when the base calls this a small fix that needs no card, else (False, [why not]). Not for a worker."""
     role = os.environ.get(str(roles_of(a.director).get("identity_env") or ROLE_ENV))
@@ -1550,7 +1683,8 @@ def gate(call, argv):
         status, lines = spec.check(a.brief, folder)
         written, worker = product_writes(call, a, rules, common, guard), starts_worker(call, rules, guard)
         if (written or worker) and not said_aside(a.director, session) and not (
-                waits_for_yes(status, lines) and approval.settle(spec, common, a.brief, folder, status, call, a.director)[0]):
+                waits_for_yes(status, lines) and approval.settle(spec, common, a.brief, folder, status, call, a.director)[0]) and not (
+                agreed(call, a, rules, common, guard, tools)):
             small, note = small_fix(call, a, common, guard, tools)
             if small:
                 return remind(call, tools, a.director, note)
@@ -1572,6 +1706,8 @@ def gate(call, argv):
         if ok:  # 5.0.0 KI-018: say so when the approval took the degraded path
             return remind(call, tools, a.director, [x for x in more if x.startswith("CHAT_APPROVAL: ")])
         status, lines = "FAIL", more if any("READ_FIRST" in x for x in more) else [*more, *(x for x in lines if x not in more)]
+    if agreed(call, a, rules, common, guard, tools):
+        return remind(call, tools, a.director)
     small, note = small_fix(call, a, common, guard, tools)
     if small:
         return remind(call, tools, a.director, note)
@@ -1596,11 +1732,13 @@ BLOCK_RULES = [
              "for a user who does not want this gate the Director runs the line the block shows with the id of his answer "
              "(approval_hook.py switch off --message ID --only-session); a conversation of another matter writes down once "
              "how its work stands to the brief (approval_hook.py aside --why, 6.0.0 KI-354), when the user typed something there; "
-             "a small fix of a few lines in a file git has, and its commit, run at once",
+             "a small fix of a few lines in a file git has, and its commit, run at once; so does the one push, delete or publishing "
+             "the user's recorded yes covers (consent.py grant, 6.0.0 KI-448)",
      "negatives": [["Bash", "git status"], ["Write", "DIRECTOR/RESUME_STATE.md"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/guard_check.py"], ["Grep", "TODO"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/spec_gate.py approve --from-chat"],
                    ["Bash", "python -I -X utf8 DIRECTOR/tools/consent.py status"],
+                   ["Bash", "python -I -X utf8 DIRECTOR/tools/stop_gate.py wake --window 5h --reset 2099-01-01T00:00:00+08:00 --write"],
                    ["Write", "~/.claude/projects/p/memory/note.md"]]},
     {"id": "CLD_SPEC_APPROVE",
      "purpose": "only the user approves the brief: an approval that is not checked against his words never runs, nor one "
