@@ -74,7 +74,7 @@
     "git_options": ["-C", "--git-dir", "--work-tree", "--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--version"],
     "git_blocked_options": ["--output", "--ext-diff", "-O", "--open-files-in-pager"],
     "dw_tools": {
-      "about": "python <script> where the script lies in DIRECTOR/tools or DIRECTOR/adapters/claude; first: the allowed first word (\"\" = no word); blocked: options that write (matched like the shell's blocked options); values: an option that may only take these values (BOOTSTRAP steps 4 and 7). 6.0.0 KI-352: spec_gate.py approve is here because the hook lets only the checked form (--from-chat, main conversation) get this far; approval_hook.py is here for status, aside and switch on (switch off is always blocked). alone: runs only on a line of its own (no other command, pipe, redirect or variable), because the user's yes has to be recorded before the brief passes and nothing else may ride along; director / project: the option (with its default) that says where it writes, which must be this project's DIRECTOR/ or this project; names: an option that takes one plain name.",
+      "about": "python <script> where the script lies in DIRECTOR/tools or DIRECTOR/adapters/claude; first: the allowed first word (\"\" = no word); blocked: options that write (matched like the shell's blocked options); values: an option that may only take these values (BOOTSTRAP steps 4 and 7). 6.0.0 KI-352: spec_gate.py approve is here because the hook lets only the checked form (--from-chat, main conversation) get this far; approval_hook.py is here for status, aside and switch on (switch off is always blocked). alone: runs only on a line of its own (no other command, pipe, redirect or variable), because the user's yes has to be recorded before the brief passes and nothing else may ride along; director / project: the option (with its default) that says where it writes, which must be this project's DIRECTOR/ or this project; names: an option that takes one plain name. 6.0.0 KI-449: what DW's own messages tell Claude to run is on this list too. never: words that wait wherever they stand; result: an option that names a file to write, with the names in DIRECTOR/ it may have besides what Write may write; config: the tool acts by the project's own director_work.json, no other, and waits when one of these settings names a product file; opens: the option that sets a wake and the one that keeps it from opening anything. -h / --help alone always runs. To end a process before the brief: by PID, and only what the project's config calls its own.",
       "spec_gate.py": {"first": ["check", "approve", ""]},
       "approval_hook.py": {"first": ["switch", "status", "aside", ""]},
       "consent.py": {"alone": true, "project": {"--cwd": "."}, "names": ["--session"]},
@@ -94,7 +94,24 @@
       "resume_archive.py": {},
       "bootstrap_repo.py": {"values": {"--add": ["CLAUDE.local.md"]}},
       "setup_project_settings.py": {"blocked": ["--apply"]},
-      "guard_check.py": {"first": ["", "fixed"]}
+      "guard_check.py": {"first": ["", "fixed"]},
+      "_runtime.py": {"config": []},
+      "stop_gate.py": {"first": ["check", "wake", "leftovers", "timers", "timer-add", "timer-done"], "blocked": ["--hook"],
+                       "config": ["stop_gate.wake_file", "stop_gate.timer_registry", "stop_gate.state_dir", "stop_gate.wake_os.audit"],
+                       "opens": ["--write", "--no-os-wake"]},
+      "wake_os.py": {"first": ["wakes", "list"], "blocked": ["--record", "--audit"], "config": ["stop_gate.state_dir", "stop_gate.wake_os.audit"]},
+      "pause_ctl.py": {"first": ["status", "procs", "stop"], "blocked": ["--match", "--log", "--pid-file", "--snapshot", "--worktree"],
+                       "config": ["stop_tree.log", "stop_tree.pid_file"]},
+      "audit_log.py": {"first": ["verify", "head", "cite"]},
+      "handoff.py": {"first": ["export", "verify"], "never": ["quiz", "score", "takeover"], "blocked": ["--key", "--answers", "--hook", "--session"],
+                     "director": {"--director": "DIRECTOR"}},
+      "notices.py": {"first": ["report", "answer"], "project": {"--repo": "."}},
+      "loop_guard.py": {"first": ["scan"], "result": {"--out": ["evidence/**", "loops*.json"]}},
+      "pack_check.py": {"first": ["check"], "never": ["readme"], "blocked": ["--out"]},
+      "poll_hint.py": {"first": ["report"]},
+      "round_check.py": {"blocked": ["--hook"]},
+      "safety_gate.py": {},
+      "transcript_audit.py": {"first": ["blind"], "blocked": ["--reader"]}
     }
   },
   "director_allow": {
