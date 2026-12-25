@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:  # 6.0.0 (KI-471): a newer push ends the run of the older one; on main every commit keeps its own
+  group: claude-adapter-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   # 4.0.0+cld.3 (since 3.0.0-cld.1, review phase 2, ruling 5): the Claude adapter. selftest_claude.py tests the spec
   # gate, the hooks and their
@@ -18,12 +22,16 @@ jobs:
   # variant with the base release named in BASE_VERSION (tag v<BASE_VERSION> of the base repo): a base file changed here
   # without an override, or an override older than its base file (OVERRIDE_STALE), fails the job.
   claude-adapter:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.12"]
+        # 6.0.0 (KI-471): a release (main, candidate/, a pull request, by hand) runs every system and Python; any other push Windows 3.12.
+        # The base self-test is in try.yml and selftest.yml, not here a second time.
+        include: ${{ fromJSON((github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/candidate/'))
+          && '[{"os":"windows-latest","python":"3.9","part":"1/2"},{"os":"windows-latest","python":"3.9","part":"2/2"},{"os":"windows-latest","python":"3.12","part":"1/2"},{"os":"windows-latest","python":"3.12","part":"2/2"}]'
+          || '[{"os":"windows-latest","python":"3.12","part":"1/2"},{"os":"windows-latest","python":"3.12","part":"2/2"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -32,8 +40,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: selftest_claude
-        run: python -I -X utf8 adapters/claude/selftest_claude.py
+        run: python -I -X utf8 adapters/claude/selftest_claude.py --part ${{ matrix.part }} --jobs 4
       - name: base release named in BASE_VERSION
+        if: ${{ startsWith(matrix.part, '1/') }}
         shell: bash
         # before the base is released its tag is not there: its candidate branch is taken. base_sync_check compares the
         # commit named in BASE_SYNC.json either way, so another commit cannot pass.
@@ -41,5 +50,6 @@ jobs:
           git clone --quiet --depth 1 --branch "v$(tr -d '\r\n' < BASE_VERSION)" https://github.com/scottpuppylu/DIRECTOR-WORK.git "$RUNNER_TEMP/dw-base" \
             || git clone --quiet --depth 1 --branch "candidate/$(tr -d '\r\n' < BASE_VERSION)" https://github.com/scottpuppylu/DIRECTOR-WORK.git "$RUNNER_TEMP/dw-base"
       - name: base_sync_check
+        if: ${{ startsWith(matrix.part, '1/') }}
         shell: bash
         run: python -I -X utf8 adapters/claude/base_sync_check.py --base "$RUNNER_TEMP/dw-base"
