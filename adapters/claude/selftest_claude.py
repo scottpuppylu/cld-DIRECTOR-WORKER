@@ -614,8 +614,8 @@ def test_gate(tmp):
              "git commit another file"),
             ("cld L2: any -c setting", [("GIT_IDENTITY.fullmatch(rest[i + 1])", "True")],
              "git -c core.fsmonitor before a read"),
-            ("cld L2: option values not checked", [("                if value not in allowed:\n",
-                                                     "                if False:\n")], "bootstrap_repo --add another file"),
+            ("cld L2: option values not checked", [("            if value not in allowed:\n",
+                                                     "            if False:\n")], "bootstrap_repo --add another file"),
             ("cld: cd keeps the cwd", [("            cwd = None  # cld fix", "            pass  # cld fix")],
              "cd then a relative DW tool"),
             ("git branch name allowed", [('            if not args[j].startswith("-") and not listing:\n',
@@ -5251,7 +5251,17 @@ def only_groups(argv):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--keep", action="store_true", help="keep the temp folder")
     ap.add_argument("--only", action="append", metavar="NAME[,NAME]", help="only these test groups of main()")
+    ap.add_argument("--part", metavar="K/N", help="6.0.0 (KI-471): only the K-th of N shares; the cloud runs all of them at the same time")
     a = ap.parse_args(argv)
+    if a.part:
+        found = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", a.part)
+        if not found or int(found[1]) > int(found[2]) or a.only:
+            ap.error("--part K/N needs 1 <= K <= N, and no --only")
+        names = [test.__name__ for test in all_groups()]
+        shares = [share(names, k, int(found[2])) for k in range(1, int(found[2]) + 1)]
+        if sorted(name for one in shares for name in one) != sorted(names):
+            ap.error("the shares do not add up to every group")
+        return a.keep, shares[int(found[1]) - 1]
     if a.only is None:
         return a.keep, None
     wanted = {name.strip() for item in a.only for name in item.split(",") if name.strip()}
@@ -5261,6 +5271,35 @@ def only_groups(argv):
     if unknown:
         ap.error("no such test group: " + ", ".join(unknown) + " (main() does not run it)")
     return a.keep, wanted
+
+
+# 6.0.0 (KI-471): seconds of the groups that take 5 or more in the cloud (Windows); every other one counts as 2
+SLOW = {"test_520_small_ones": 13, "test_600_a_call_with_a_byte_order_mark_or_in_utf16": 13, "test_600_upgrade_runs_no_hook_twice": 5,
+        "test_beginner_fast_path": 5, "test_c4v_variant_json": 9, "test_chat_approval": 20, "test_cld_json": 22, "test_cld_wiring": 73,
+        "test_fix11_a_waiting_reminder_is_no_broken_hook": 7, "test_fix11_another_conversation_needs_the_users_words": 12,
+        "test_fix13_reading_does_not_wait": 6, "test_gate": 59, "test_general_walk": 9, "test_hooks": 41,
+        "test_ki_012_cld_guard_check_no_manual": 25, "test_ki_020_readonly_git_prelock": 15, "test_ki_020_stash_reflog": 11,
+        "test_ki_118_dw6_bypass_permissions": 5, "test_ki_161_cld_claude_rules_logged": 7, "test_ki_166_session_delete_cld": 6,
+        "test_ki_201_other_python": 5, "test_ki_203_new_worktree_hooks": 9, "test_ki_204_live_shell_probe": 23,
+        "test_ki_205_quoted_paths": 34, "test_ki_262_cld_pretool_reminder_once": 5, "test_ki_263_cld_guard_check_modes": 29,
+        "test_ki_273_cld_config_keys": 5, "test_ki_285_no_transcript_degrades": 7, "test_ki_286_chat_line_switches_the_gate": 15,
+        "test_ki_286_the_users_words_let_claude_switch_it_off": 10, "test_ki_309_new_worktree_copies_main": 28,
+        "test_ki_352_record_tools_run_alone": 11, "test_ki_354_whose_conversation": 9, "test_ki_405_adding_only_the_stop_check": 5,
+        "test_ki_405_broken_check_is_said": 5, "test_ki_405_stop_reminder_now": 5, "test_ki_417_name_in_text_is_no_approve": 5,
+        "test_ki_419_the_installed_guard_when_it_is_broken": 5, "test_ki_422_the_hooks_after_a_rollback": 6,
+        "test_ki_424_before_and_after_sending": 5, "test_ki_425_a_long_subagent_is_told_and_so_is_the_director": 6,
+        "test_ki_427_cld_reads_a_huge_conversation_by_line": 11, "test_ki_432_a_check_that_is_late_says_run_it_again": 14,
+        "test_ki_432_every_hook_has_a_time_limit": 20, "test_review_fixes": 17, "test_round_guard": 12}
+
+
+def share(names, k, n):
+    """The K-th of N shares, of about the same seconds; together they are every group exactly once."""
+    parts = [[0, i, []] for i in range(n)]
+    for name in sorted(names, key=lambda name: (-SLOW.get(name, 2), name)):
+        least = min(parts)
+        least[0] += SLOW.get(name, 2)
+        least[2].append(name)
+    return set(parts[k - 1][2])
 
 
 def main(argv=None):
