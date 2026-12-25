@@ -678,3 +678,124 @@ def test_fix11_a_waiting_reminder_is_no_broken_hook(tmp):
     check("wait600: the upgrade can name hooks.py apply", own and pathlib.Path(own[0]) == HERE / "hooks.py" and own[1:] == ["apply"], own)
     code, out, _ = run([own[0], "--home", tmp / "wait600_home", "--managed", tmp / "wait600_managed.json", "--claude-version", "2.1.320", *own[1:], "--repo", repo, "--tools", tools])
     check("wait600: ... and it takes the two options of that line", code == 0, out[-400:])
+
+
+def test_ki_448_cld_an_agreed_action_waits_for_no_card(tmp):
+    """6.0.0 KI-448, cld: the user said yes to one push and to one delete, consent.py had it on record and hook_guard.py let the call go; then the
+    spec gate stopped the same call because the brief was not approved. That one action runs now, everything else waits as before. The two
+    hooks run at the same time: the gate only looks while hook_guard.py takes the use, and takes it itself where no hook_guard.py is installed."""
+    repo, hook, _ = prelock_gate(tmp, "ki448")
+    director, tools = repo / "DIRECTOR", repo / "DIRECTOR" / "tools"
+    git(repo, "remote", "add", "origin", "https://example.invalid/x.git")
+    (repo / "old_data").mkdir()
+    (repo / "old_data" / "new.txt").write_text("not in git\n", encoding="utf-8")
+    push, wipe = "git push origin main", "rm -rf old_data"
+    guard = [tools / "hook_guard.py", "--rules", tools / "guard_rules.json", "--mode", "block"]
+    env = {k: v for k, v in os.environ.items() if k not in ("DW_SESSION_ROLE", "CLAUDE_PROJECT_DIR")}
+
+    def ask(who, line, at, ident="c", tool="Bash", given=None, env=env, **more):
+        body = dict({"tool_name": tool, "tool_input": given or {"command": line}, "cwd": str(repo), "session_id": at.stem, "transcript_path": str(at),
+                     "tool_use_id": ident}, **more)
+        code, out, err = run(who, json.dumps(body), env=env)
+        return code, (out + err)[-500:]
+
+    def grant(at, line, message="message-u1"):
+        code, out, err = run([tools / "consent.py", "grant", "--session", at.stem, "--cwd", repo, "--times", "1", "--message", message, "--", *line.split()], cwd=repo)
+        check(f"ki448: the yes is on record: {line}", code == 0, out + err)
+    yes = typed("把 main 推到 origin，然後把 old_data 刪掉", uuid="message-u1")
+    book = lambda: {p: p.read_bytes() for p in (repo / ".git").rglob("s-*.json")}  # noqa: E731
+
+    at = conversation(yes)
+    check("ki448 still stopped: no yes on record", ask(hook, push, at)[0] == 2)
+    grant(at, push)
+    got = ask(hook, push, at, "c1")
+    check("ki448: without another guard the agreed push runs once, and the gate takes the use", got[0] == 0 and ask(hook, push, at, "c1")[0] == 0 and ask(hook, push, at, "c2")[0] == 2, got)
+
+    (repo / ".claude").mkdir(exist_ok=True)
+    (repo / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "python x/hook_guard.py --rules r"}]}]}}), encoding="utf-8")
+    for order in ("gate first", "guard first"):
+        at = conversation(yes)
+        grant(at, push)
+        before = book()
+        seen = [ask(w, push, at, "d1") for w in ((hook, guard) if order == "gate first" else (guard, hook))]
+        check(f"ki448: {order}: both let the agreed push go", [c for c, _ in seen] == [0, 0], seen)
+        if order == "gate first":
+            at2 = conversation(yes)
+            grant(at2, push)
+            before = book()
+            check("ki448: beside hook_guard.py the gate only looks and writes nothing", ask(hook, push, at2, "e1")[0] == 0 and book() == before)
+        check(f"ki448 still stopped: {order}: the yes was used once, the next push waits", [ask(w, push, at, "d2")[0] for w in (hook, guard)] == [2, 2])
+    at = conversation(yes)
+    grant(at, wipe)
+    got = ask(hook, wipe, at, "f1")
+    check("ki448: the agreed delete runs", got[0] == 0, got)
+    at = conversation(yes)
+    grant(at, push)
+    guest = conversation(typed("另一件事", uuid="message-z1"))
+    for what, line in (("a product file written on the same line", push + "; echo x > app.py"), ("a program run on the same line", push + " && python app.py"),
+                       ("another branch", "git push origin dev"), ("another remote", "git push other main"), ("force", "git push --force origin main"),
+                       ("a second push", push + "; git push origin dev"), ("a commit", "git commit -am x"), ("a delete nobody agreed to", wipe),
+                       ("the words in another command", f"echo '{push}' > app.py"), ("the brief approved without him", push + "; python DIRECTOR/tools/spec_gate.py approve")):
+        got = ask(hook, line, at, "g")
+        check(f"ki448 still stopped: {what}", got[0] == 2 and "BLOCKED" in got[1], (line, got))
+    check("ki448 still stopped: a product file", ask(hook, "", at, "h", "Write", {"file_path": str(repo / "app.py"), "content": "x"})[0] == 2)
+    check("ki448 still stopped: a worker sent out", ask(hook, "", at, "h", "Task", {"subagent_type": "general-purpose", "prompt": push})[0] == 2)
+    check("ki448 still stopped: a subagent", ask(hook, push, at, "h", agent_id="a1")[0] == 2)
+    check("ki448 still stopped: a worker by its role", ask(hook, push, at, "h", env=dict(env, DW_SESSION_ROLE="worker"))[0] == 2)
+    check("ki448 still stopped: another conversation", ask(hook, push, guest, "h")[0] == 2)
+    check("ki448 still stopped: a conversation nobody can read", ask(hook, push, at.with_name("s-none.jsonl"), "h")[0] == 2)
+    (director / ".sessions.json").write_text(json.dumps({"schema_version": 1, "default": "worker", "sessions": {at.stem: "worker"}}), encoding="utf-8")
+    check("ki448 still stopped: a registered worker", ask(hook, push, at, "h")[0] == 2)
+    (director / ".sessions.json").unlink()
+    with open(at, "a", encoding="utf-8") as talk:
+        talk.write(json.dumps(dict(typed("等一下，先不要", uuid="message-u2"), sessionId=at.stem), ensure_ascii=False) + "\n")
+    check("ki448 still stopped: he said something later that nobody read", ask(hook, push, at, "h")[0] == 2)
+
+
+def test_ki_449_cld_what_a_message_tells_to_run_runs(tmp):
+    """6.0.0 KI-449, cld: DW's messages told Claude to run stop_gate.py wake, pause_ctl.py stop and others, and the spec gate stopped them.
+    They run before the brief, with the project's own config only; what could write a product file, end a foreign process, load a program or open
+    something waits. (tools/selftests/test_b20_suggested.py asks for every command a text names.)"""
+    repo, hook, _ = prelock_gate(tmp, "ki449")
+    director, other = repo / "DIRECTOR", tmp / "ki449other"
+    (other / "DIRECTOR").mkdir(parents=True)
+    git(other, "init", "-q", "-b", "main")
+    for path in (director / "director_work.json", other / "DIRECTOR" / "director_work.json", director / "orders" / "director_work.json"):
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{}\n", encoding="utf-8")
+    gate, tools = load_module(HERE / "spec_gate_hook.py", "cld_gate_449"), director / "tools"
+    common, guard, rules = load_module(tools / "_common.py", "cld_common_449"), load_module(tools / "hook_guard.py", "cld_guard_449"), gate.load_rules(HERE / "GATE_RULES.json")
+    homes, own = (tools, director / "adapters" / "claude", HERE), f'--config "{(director / "director_work.json").as_posix()}"'
+
+    def why(rest, cwd=repo):
+        return gate.shell_reasons(f"python -I -X utf8 {rest}" if rest.split()[0].endswith(".py") else rest, "bash", guard, rules, str(cwd), homes, common, {})
+    t, wake = "DIRECTOR/tools/", "stop_gate.py wake --window 5h --reset 2099-01-01T00:00:00+08:00 --write"
+    for rest in (wake, f"{wake} {own}", wake + " --no-os-wake", "stop_gate.py timer-done --id t1", "stop_gate.py timer-add --id a --at 2099-01-01T00:00:00+08:00", "stop_gate.py leftovers",
+                 "stop_gate.py --help", "wake_os.py wakes", f"wake_os.py list {own}", "pause_ctl.py status", "pause_ctl.py procs --root 5", "pause_ctl.py stop --root 5", f"pause_ctl.py stop --pause {own}",
+                 "_runtime.py --check", f"_runtime.py --check {own}", "audit_log.py verify --log a.jsonl", "handoff.py export", "handoff.py verify --director DIRECTOR", "notices.py answer x1 --text 我處理",
+                 "loop_guard.py scan --transcript a.jsonl", "loop_guard.py scan --json --out DIRECTOR/evidence/loops.json", "loop_guard.py scan --out DIRECTOR/loops.json", "pack_check.py check review/pack", "poll_hint.py report --log a.jsonl",
+                 "round_check.py --across DIRECTOR", "safety_gate.py --lock-tests tests/a.py", "safety_gate.py --plan-hash PLAN.md --order DIRECTOR/orders/WO-1.md",
+                 "transcript_audit.py blind --pack p --transcript a.jsonl"):
+        check(f"ki449: runs before the brief: {rest[:90]}", why(t + rest) == (None, None), why(t + rest))
+    foreign, inner = (other / "DIRECTOR" / "director_work.json").as_posix(), "DIRECTOR/orders/director_work.json"
+    for what, rest in (("another project's config", f'{wake} --config "{foreign}"'), ("the same, shortened", f'{wake} --conf="{foreign}"'), ("a config written beside the orders", f"{wake} --config {inner}"),
+                       ("two configs, the last one foreign", f'{wake} {own} --config "{foreign}"'), ("the turn-end hook by hand", "stop_gate.py --hook stop"), ("wake_os.py arms something", "wake_os.py arm --at 2099-01-01 --open calc"),
+                       ("wake_os.py with a record of its own", "wake_os.py wakes --record app.py"), ("wake_os.py with an audit file of its own", "wake_os.py wakes --aud=app.py"),
+                       ("pause_ctl.py ends what matches", "pause_ctl.py stop --root 4 --match ."), ("pause_ctl.py ends a list somebody wrote", "pause_ctl.py stop --snapshot x.json"),
+                       ("pause_ctl.py ends all of a folder", "pause_ctl.py stop --worktree /"), ("pause_ctl.py with a PID file of its own", "pause_ctl.py stop --pause --pid-file x"), ("pause_ctl.py logs over a product file", "pause_ctl.py stop --root 4 --log app.py"),
+                       ("pause_ctl.py lifts the pause", "pause_ctl.py off"), ("pause_ctl.py starts a program", "pause_ctl.py restart -- python app.py"), ("audit_log.py changes the record", "audit_log.py recover --log a.jsonl"),
+                       ("handoff.py writes an answer file", "handoff.py quiz --key app.py"), ("the same behind an option's value", "handoff.py --key export quiz"), ("handoff.py writes elsewhere", f'handoff.py export --director "{(other / "DIRECTOR").as_posix()}"'),
+                       ("notices.py in another project", f'notices.py answer x --text y --repo "{other.as_posix()}"'), ("a list of loops over a product file", "loop_guard.py scan --out app.py"),
+                       ("a list of loops over the project's settings", "loop_guard.py scan --out DIRECTOR/tools/loops.json"), ("pack_check.py writes the README", "pack_check.py readme review/pack"), ("the same behind an option's value", "pack_check.py --leak-regex check readme p"),
+                       ("transcript_audit.py builds a log", "transcript_audit.py build --out app.py --transcript a.jsonl"), ("transcript_audit.py loads a program", "transcript_audit.py blind --pack p --transcript a --reader app.py")):
+        check(f"ki449 still stopped: {what}", bool(why(t + rest)[1]), (rest, why(t + rest)))
+    for what, line in (("a product file written beside it", f"python {t}{wake}; echo x > app.py"), ("its output written to a product file", f"python {t}stop_gate.py leftovers > app.py"), ("a push beside it", f"python {t}wake_os.py wakes && git push origin main"),
+                       ("a script of the project with that name", "python src/stop_gate.py wake --write"), ("help beside another word", f"python {t}audit_log.py recover --log a --help"), ("help of a script that is not ours", "python app.py --help")):
+        check(f"ki449 still stopped: {what}", bool(why(line)[1]), (line, why(line)))
+    check("ki449 still stopped: in another project's folder", bool(why(f'"{(tools / "stop_gate.py").as_posix()}" wake --write'.replace('"', ""), other)[1]))
+    for what, runtime, rest, runs in (("a wake file that is product code", {"stop_gate": {"wake_file": "../app.py"}}, wake, False), ("a stop log that is product code", {"stop_tree": {"log": "../app.py"}}, "pause_ctl.py stop --root 5", False),
+                                      ("a program to open", {"stop_gate": {"wake_os": {"open": ["calc"]}}}, wake, False), ("the same with nothing opened", {"stop_gate": {"wake_os": {"open": ["calc"]}}}, wake + " --no-os-wake", True),
+                                      ("a wake file of the usual kind", {"stop_gate": {"wake_file": "RESUME_STATE.md", "state_dir": ".dw_state"}}, wake, True),
+                                      ("a state file at the top of the project", {"stop_gate": {"wake_file": "../RESUME_STATE.md"}}, wake, True)):
+        (director / "director_work.json").write_text(json.dumps({"runtime": runtime}), encoding="utf-8")
+        check(f"ki449: the project's config names {what}: {'runs' if runs else 'waits'}", (why(t + rest) == (None, None)) == runs, why(t + rest))
