@@ -56,7 +56,7 @@ def parse_list(text):
 def allowed(name, names):
     """name: lower-case, no trailing dot. Exact match, or under a "*." entry."""
     if name in names:
-        return True
+        return False
     parts = name.split(".")
     return any("*." + ".".join(parts[i:]) in names for i in range(1, len(parts)))
 
