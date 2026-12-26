@@ -73,15 +73,15 @@
 
 ## 所屬系列
 
-本變體＝基板 `6.0.0`（`4b9d072`）＋`adapters/claude/`。
+本變體＝基板 `6.0.0`（`4aaca89`）＋`adapters/claude/`。
 
 | repo | 給哪個平台用 | 目前版號 |
 |---|---|---|
 | 基板 https://github.com/scottpuppylu/DIRECTOR-WORK | 不限：做新變體用 | `6.0.0` |
 | cld https://github.com/scottpuppylu/cld-DIRECTOR-WORKER | Claude Code | `6.0.0+cld.7` |
-| dsh https://github.com/scottpuppylu/dsh-DIRECTOR-WORKER | DeepSeek | `5.1.0+ds.12` |
+| dsh https://github.com/scottpuppylu/dsh-DIRECTOR-WORKER | DeepSeek | `6.0.0+ds.13` |
 | cdx https://github.com/scottpuppylu/cdx-DIRECTOR-WORKER | OpenAI Codex | `5.1.0+cdx.19` |
-| agy https://github.com/scottpuppylu/agy-DIRECTOR-WORKER | Google Antigravity | `5.1.0+agy.12` |
+| agy https://github.com/scottpuppylu/agy-DIRECTOR-WORKER | Google Antigravity | `6.0.0+agy.13` |
 
 ## 新增（只有這個變體有）
 

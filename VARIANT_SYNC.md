@@ -1,6 +1,6 @@
 # 變體版本同步表（VARIANT_SYNC）
 
-本變體（`cld-DIRECTOR-WORKER` `6.0.0+cld.7`）跟隨基板 `6.0.0`（還沒發版，目前到 commit `4b9d072`）。合入新的基板凍結版時，`BASE_COMMIT` 和〈覆寫〉表一起改。
+本變體（`cld-DIRECTOR-WORKER` `6.0.0+cld.7`）跟隨基板 `6.0.0`（還沒發版，目前到 commit `4aaca89`）。合入新的基板凍結版時，`BASE_COMMIT` 和〈覆寫〉表一起改。
 
 檢查（不寫檔、不花額度）：
 
@@ -12,7 +12,7 @@ python -I -X utf8 tools/base_sync_check.py --sync --latest <最新基板版號�
 
 ```text
 BASE_VERSION = 6.0.0        # 跟的基板版本，要和 BASE_VERSION 檔一樣
-BASE_COMMIT = 4b9d072       # 合併進來的基板 commit（7～40 位 hex）
+BASE_COMMIT = 4aaca89       # 合併進來的基板 commit（7～40 位 hex）
 <!-- 6.0.0：基板還沒發版，發版時 BASE_COMMIT 換成標籤 v6.0.0 的提交。 -->
 MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超過就 WARN
 ```
