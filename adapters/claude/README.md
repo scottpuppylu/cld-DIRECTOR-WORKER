@@ -12,7 +12,7 @@
 | 退回上一版後 hook 還能用（6.0.0 KI-422） | `pairing.py`（四支 hook 叫它；見「退回上一版」） | `install.py rollback` 只管 `DIRECTOR/tools` |
 | BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放），cld 不另加一層（C4S KI-263）：`settings` 項讀 `VARIANT.json` 的 `settings_replaced`，cld 的 hooks 檢查是 `GUARDS.md` 的一列 | C4V 的 cld 包一層 `<D>/adapters/claude/guard_check.py` 已拿掉；舊安裝留下的那支 `hooks.py apply` 標 UNUSED、不刪 |
 | 和基板逐檔比對 | `BASE_SYNC.json`；`base_sync_check.py` 只是入口，檢查本身是基板的 `tools/base_sync_check.py`（3.0.0 B6） | 有變體才有得比 |
-| 轉接層自己的測試 | `selftest_claude.py`，6.0.0 新的在 `selftest_claude_600.py`（跑前者就一起跑；CI：`.github/workflows/claude-adapter.yml`） | 同上 |
+| 轉接層自己的測試 | `selftest_claude.py`，登記在 `REGRESSIONS.json`，6.0.0 新的在 `selftest_claude_600.py`（跑前者就一起跑；CI：`.github/workflows/claude-adapter.yml`） | 同上 |
 
 ## 安裝
 
@@ -37,7 +37,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 
 - Claude Code ≥2.1.295：hook 項目的 `"onFailure": "block"` 從這一版起才有作用。更舊的版本 hook 壞掉時呼叫會照常執行。
 - `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
-- 每個 hook 都寫明時限（6.0.0，KI-432）：設定裡的 `"timeout"` 單位是秒，守門（`spec_gate_hook.py`、`safe_hook_guard.py`）90，其他 60；沒寫時 Claude Code 等 600 秒（UserPromptSubmit 是 30 秒）。安裝和升級都跑的 `hooks.py apply` 會寫進去，舊設定也補，只補 DW 自己的項目（只跑 `setup_project_settings.py --apply` 時，已經有時限的設定會照樣帶著）；`hooks.py check` 把沒寫的列成 `hook timeout (KI-432)`。使用者自己的 hook、自己改過的時限都不動。
+- 每個 hook 都寫明時限（6.0.0，KI-432）：設定裡的 `"timeout"` 單位是秒，守門（`spec_gate_hook.py`、`safe_hook_guard.py`）90，其他 60（`stop_gate.py` 由 `hook_json.py` 轉一手，算 60）；沒寫時 Claude Code 等 600 秒（UserPromptSubmit 是 30 秒）。安裝和升級都跑的 `hooks.py apply` 會寫進去，舊設定也補，只補 DW 自己的項目（只跑 `setup_project_settings.py --apply` 也一樣會寫，KI-476）；`hooks.py check` 把沒寫的列成 `hook timeout (KI-432)`。使用者自己的 hook、自己改過的時限都不動。
 - 超過時限：會擋動作的項目有 `onFailure: "block"`，逾時照擋，和檢查壞掉一樣；不靠 `--guard-profile`、模式是 `block`／`ask` 或帶 `--protect` 的守門，6.0.0 起也加上這個欄位。2.1.295 以前沒有這個欄位，逾時會放行（規格閘門自己先擋，不受影響）。`adapters/claude/` 裡的 hook 早 10 秒自己收尾，說「電腦忙，再跑一次」。基板的守門（`safe_hook_guard.py`）、`lang_check.py`、`resume_inject.py` 做不到：逾時的訊息由 Claude Code 印，只有 `timed out`，看到時同一個動作再跑一次就好。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
 - 對話裡核准規格（5.0.1+cld.5）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息有 `origin.kind: "human"`，工作中途送出的訊息和選項卡的回答也認得（6.0.0，照基板 `consent.py` 的 `spoken`）。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面 R6 一節），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
@@ -74,6 +74,8 @@ R6（PLAN §6.3）擋的是「一時手滑」：規格還沒核准就動手寫�
 - PO 頁和側欄置頂（5.0.0，KI-019）：PO 頁是和使用者溝通的管道，不是產品寫入，所以 `mcp__claude-artifacts__` 的 `publish_version`、`edit_version`、`publish_files`、`pin_artifact`、`unpin_artifact`、`db_write`、`guide` 和 `mcp__ccd_sidebar__set_pinned` 照全名放行（`mcp.allow_tools`），代理自己發布、更新、置頂，不用請使用者動手。`delete_artifact`、側欄的刪除、開工人照舊等規格。內建的 `Artifact`、`ArtifactComments`、`ArtifactData`、`ArtifactCheck` 在 `free_tools`。
 - 唯讀 git（5.0.0，KI-020）：reflog 名稱 `stash@{0}`、`HEAD@{1}`、`HEAD@{2.days.ago}` 當成一個字讀（bash、PowerShell、cmd 都一樣），所以 `git show stash@{0}`、`git stash show -p stash@{1}`、`git diff stash@{0}^ stash@{0}` 直接放行；大括號裡有別的東西（`$`、空白、逗號、`..`）照舊拆開，寧可多擋。只讀的指令（`status`、`log`、`diff`、`show`、`rev-list`、`cat-file`、`ls-tree`、`grep`、`shortlog`、`for-each-ref`、`merge-base`…）直接放行；`tag`、`remote`、`config`、`stash`、`worktree`、`reflog`、`notes`、`symbolic-ref` 只放行讀的寫法（`git tag -l`、`git remote -v`、`git config --get`、`git stash list`、`git worktree list`、`git reflog`、`git notes list`、`git symbolic-ref HEAD`），寫的寫法照舊等規格（`GATE_RULES.json` 的 `shell.git_forms`，裡面寫了目的、為什麼不只提醒、放行的例子和合法出口）。`git -c`、輸出到檔案和 `--output` 照舊擋。
 - 寫：只有 `DIRECTOR/` 的狀態檔和 BOOTSTRAP 第 3 步列的檔（`director_allow`：`DIRECTOR_OPERATING_RULES.md`、`ACTIVE_WORKSTREAMS.md`、`RISK_REGISTER.md`、`director_work.json` 等；`*` 不跨資料夾、`**` 才跨，和基板 hook_guard 同一套規則（5.0.0 KI-078）；總監的審查檔 `reviews/**` 也能寫（KI-077））、checkout 最上層的 `CLAUDE.md`、`CLAUDE.local.md` 和 `.gitignore`（照全名比對），以及不屬於這個專案的檔：不在任何 git checkout 裡的檔，和別的 repo 的檔（5.0.0 P2-3）。「這個專案」是放 `DIRECTOR/` 的 checkout 和呼叫的 cwd 所在的 checkout（裡面的巢狀 repo、submodule 也算）、同一個 repo 的其他 worktree；任何 `.git` 資料夾裡的檔照舊等規格。
+- 使用者已經同意的那一個動作（6.0.0，KI-448）：推送、刪除這類動作，使用者的同意已經用 `consent.py grant` 記下、`hook_guard.py` 也會放行時，這道閘門不再擋同一個動作。兩邊用同一段程式核對，只算那一條指令：換分支、換遠端、加 `--force`、同一行多寫一個檔或多跑一支程式、同意用完、使用者後來又說了話沒讀、子代理、工作者的對話，照擋；寫產品檔和開工人照舊要有初衷卡。次數由 `hook_guard.py` 扣，閘門只看；專案沒裝會扣次數的 `hook_guard.py` 時由閘門自己扣，所以同意一次就只能用一次。
+- 訊息叫 Claude 跑的 DW 指令（6.0.0，KI-449）：檢查自己不擋。`stop_gate.py`（`check`、`wake`、`leftovers`、`timers`、`timer-add`、`timer-done`）、`wake_os.py wakes`、`pause_ctl.py status`／`procs`／`stop`、`audit_log.py verify`、`handoff.py export`／`verify`、`notices.py answer`、`loop_guard.py scan`、`pack_check.py check`、`poll_hint.py report`、`round_check.py`、`transcript_audit.py blind`、`_runtime.py --check` 在核准前也能跑，清單上的工具單獨加 `--help` 也可以（`GATE_RULES.json` 的 `shell.dw_tools`）。照設定檔做事的只認這個專案自己的 `director_work.json`；設定檔叫它寫產品檔、或時間到要開別的程式，照擋。`pause_ctl.py stop` 只能停專案自己登記的程序，自己帶比對字或資料夾（`--match`、`--worktree`、`--snapshot`）照擋。由 `test_ki_449_cld_what_a_message_tells_to_run_runs` 驗。
 - 一般模式建置要跑的（BOOTSTRAP 第 3、4、7、11 步）：`bootstrap_repo.py`（`--add` 只能是 `CLAUDE.local.md`）、`setup_project_settings.py` 的報告模式（`--apply` 等規格）、`git check-ignore`，和第 4.3 步的本機 commit：`git add -- CLAUDE.md`、`git [-c user.name=… -c user.email=…] commit -m 訊息 [-q] [--] CLAUDE.md`（`git_commit_allow`）。commit 一定要寫檔名，只能是最上層的 `CLAUDE.md`；有檔名時 git 只 commit 那個檔，暫存區裡別的改動不會被帶進去。其他 `git -c` 設定和 commit 選項一律等規格。
 
 規格通過後只剩這些照擋（5.0.0 KI-114 改清楚）：沒有對過使用者原話的核准，也就是從 shell 跑 `spec_gate.py approve` 但沒加 `--from-chat`、自己帶 `--reader`、或 `--transcript` 指到對話紀錄資料夾以外（`approve` 寫在任何位置都算，例如 `spec_gate.py --brief B approve`），以及 `gate_check.py --snapshot`（前綴 `--snap`、`--sn`、`--snaps=DIR` 也算）；`approval_hook.py switch off`，除非使用者的話對得上（見下面「使用者不要這道閘門時」）；寄給 `local_…` 對話編號又沒寫「等整輪結束再讀」的訊息（6.0.0 KI-424）；子代理或工作者跑任何核准或 `switch on`（6.0.0：使用者的話由總監讀、總監記；執行程式寫成變數，例如 `$PY spec_gate.py approve`，或包在 PowerShell `-EncodedCommand` 裡，一樣算，5.0.0）；刪 session（`delete_session` 這類 MCP 工具，或用 rm／del／Remove-Item 刪對話紀錄資料夾裡的東西，5.0.0 KI-166，`GATE_RULES.json` 的 `session_delete`；改用封存）；用 Write／Edit 寫進 `DIRECTOR/tools`、`DIRECTOR/adapters`、快照資料夾、`.claude/settings*.json`、對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects`；裡面每個專案的 `memory/` 是 Claude 自己的筆記，可以寫，6.0.0 KI-353）。規格通過後 shell 寫檔不擋，寫進上面這些地方也一樣（「已知的繞過方式」第 1 點）。由 `test_ki_114_after_lock_scope` 驗。
@@ -187,6 +189,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 
 | 旗標 | 寫進設定的東西 |
 |---|---|
+| `--resume-inject` | SessionStart：`resume_inject.py`、`handoff.py takeover --hook`；PreCompact：`resume_inject.py`（6.0.0，KI-476）。設定檔開著時，`--no-resume-inject` 這次不裝並拿掉這三筆 |
 | `--lang-hook` | Stop：`lang_check.py --hook stop`；UserPromptSubmit：`lang_check.py --hook prompt` |
 | `--stop-gate` | Stop：`hook_json.py --event Stop` 包 `stop_gate.py --hook stop`，排在 lang_check 後面 |
 | `--danger-guard` | PreToolUse（matcher `*`）：`hook_guard.py --hook pre-tool --hook-format pretool-json`（5.0.0 C4S KI-262：提醒放進 `additionalContext` 才到得了 Claude，擋下是 `permissionDecision: deny`）。舊的 hook_guard 項目（`--hooks`、`--guard-profile`）是另一筆，不動。`hooks.py apply --beginner` 自動加這個旗標 |
@@ -267,14 +270,16 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 | 開對話、派子代理、重度指令、丟到背景、引用核准、派工沒先查：H-178S、H-182、H-181、H-186、H-185、H-185S、H-344 | `rule_hints.py`（動作前） | `spec_gate_hook.py` 或 `hook_guard.py`（`--danger-guard`）的 PreToolUse `additionalContext`，兩支共用「已提醒」紀錄，只說一次 | 模擬 |
 | 子代理做太久 H-425 | 同上，看 `agent_id` 和 `<session>/subagents/agent-<id>.jsonl` | 子代理下一次呼叫工具時自己收到；總監下一次呼叫工具時收到一份（信箱） | 模擬（`test_ki_425_…`） |
 | 訊息太多、時間寫錯、派工沒查重、該自己決定的、設計改了沒查外面、規則檔讀不到東西、工作中途語言跑掉、日期沒依據：H-178M、H-179、H-180D、H-183、H-403、H-420、H-355、H-400 | `rule_hints.py`（動作後；`audit_log.py` 叫它，沒裝 `--audit` 時 `post_tool_hook.py` 自己叫） | `post_tool_hook.py` 的 PostToolUse `additionalContext` | 模擬 |
-| 到期沒查、沒寫 DISPATCH、工單沒檢查、中斷的工作、還開著的程式：H-176、H-180P、H-405、H-177、H-386 | `stop_gate.py`（停下時） | `hook_json.py` 的 Stop `additionalContext`；給不了的放信箱，下一次呼叫工具時給 | 模擬 |
-| 停下的理由（N13、N16、N17、N2）、輪數、回覆語言 | `stop_gate.py`、`round_check.py`、`lang_check.py --hook stop` | 擋：`decision: block` 的理由。提醒：前兩支同上一列；`lang_check.py` 不經過 `hook_json.py`，停下時的提醒只給使用者看，Claude 由下一則訊息的 `lang_check.py --hook prompt`（純文字）收到 | 模擬 |
+| 總監自己改了專案的檔，沒有工單、或工單改過後沒再檢查：H-455 | `rule_hints.py`（動作後和停下時） | 動作後：`post_tool_hook.py` 的 `additionalContext`；停下時同下一列。同一張工單只說一次 | 模擬 |
+| 到期沒查、沒寫 DISPATCH、工單沒檢查、中斷的工作、還開著的程式：H-176、H-180P、H-405、H-177、H-386 | `stop_gate.py`（停下時） | `hook_json.py` 的 Stop `additionalContext`；給不了的放信箱，下一次呼叫工具時給。同一件事在擋下的理由裡說過，或 `stop_gate.py` 已放進信箱的，不說第二次（KI-486） | 模擬 |
+| 停下的理由（N13、N16、N17、N2）、輪數、回覆語言 | `stop_gate.py`、`round_check.py`、`lang_check.py --hook stop` | 擋：`decision: block` 的理由。提醒：前兩支同上一列；`lang_check.py` 不經過 `hook_json.py`，停下時的提醒使用者當場看到，同時放進信箱，Claude 在下一次呼叫工具、或使用者下一則訊息時收到（KI-486） | 模擬 |
 | 使用者的話很像糾正過的事 H-343、專案清單（`heard.py`） | `lang_check.py --hook prompt`；沒裝時由動作後的信箱帶出 | UserPromptSubmit 的純文字；信箱 | 模擬 |
 | 用等的、一直看進度 | `poll_hint.py`（看 Bash、PowerShell、Read、TaskOutput） | `post_tool_hook.py` | 模擬 |
 | 外來內容裡有指令、密鑰遮住了 | `inject_scan.py`、`audit_log.py` | `post_tool_hook.py` | 模擬 |
 | 用量快到了、暫停中 | `usage_line.py`、`pause_ctl.py` | `hook_json.py` 的 PreToolUse（提醒 `additionalContext`，擋 `deny` 的理由） | 模擬 |
 | 一般守門的提醒（G 開頭） | `hook_guard.py` | PreToolUse `additionalContext` | 模擬 |
 | 接續檔、語言行；換手清單 | `resume_inject.py`；`handoff.py takeover --hook`（裝 `--resume-inject` 就有，只在 `startup`、`clear`） | SessionStart 的純文字 | 模擬 |
+| 壓縮前，摘要要留下什麼（6.0.0，KI-476） | `resume_inject.py`（裝 `--resume-inject` 就有，掛在 PreCompact） | PreCompact 的純文字，給寫摘要的模型看；永遠不擋壓縮 | 模擬 |
 | 訊息沒送達 | `sent_mail.py` | Stop 和動作後，同上 | 模擬 |
 | 守門壞了 | `safe_hook_guard.py`；其他 hook 的 `NOT_CHECKED` | 不會救不回來的動作放行並附 `NOT_CHECKED`；刪除、推送這類擋下並說怎麼修 | 模擬 |
 | 狀態列的用量 | `usage_line.py record` | **做不到**：狀態列只畫在使用者的畫面。Claude 要知道的由 `--usage-line` 的動作前提醒帶 | — |

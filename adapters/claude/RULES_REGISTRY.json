@@ -7,20 +7,29 @@
       "layer": "cld",
       "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
       "sentence": "初衷卡沒有核准（或核准後又改過）時，Claude 不能改產品檔、不能派工、不能動 git 分支",
+      "basis": "fact",
+      "basis_on": "初衷卡的狀態欄和雜湊紀錄、這次要寫的路徑、要跑的指令和參數、同意紀錄檔",
+      "other_languages": "same",
+      "field_words": "只有 DW 自己訂的欄位名、狀態值、檔名和指令名",
       "form": "block",
       "enforced_by": [
         "adapters/claude/spec_gate_hook.py:shell_reasons",
         "adapters/claude/spec_gate_hook.py:write_reasons",
+        "adapters/claude/spec_gate_hook.py:agreed",
         "test_gate"
       ],
       "added": "4.0.0",
-      "changed": "5.0.0"
+      "changed": "6.0.0"
     },
     {
       "id": "CLD_SPEC_APPROVE",
       "layer": "cld",
       "source": "adapters/claude/README.md#R6 規格閘門：是護欄，不是安全邊界",
       "sentence": "核准初衷卡要對得到使用者說過的話（spec_gate.py approve 沒加 --from-chat、自己帶讀法，或 gate_check --snapshot 都擋），而且只由主對話記；使用者用自己的話就行，不用打固定的句子",
+      "basis": "fact",
+      "basis_on": "指令名和參數（有沒有 --from-chat）、呼叫的是主對話還是子代理、對話紀錄裡那則訊息是誰送的；意思由總監讀",
+      "other_languages": "same",
+      "field_words": "只有 DW 自己訂的指令名、參數和欄位名",
       "form": "block",
       "enforced_by": [
         "adapters/claude/spec_gate_hook.py:shell_reasons",
@@ -60,6 +69,10 @@
       "layer": "cld",
       "source": "adapters/claude/README.md#寄出不等於收到（6.0.0 KI-424）",
       "sentence": "收件人是 `local_…` 編號就停，告訴你現在的名字，改用名字寄。真的可以等，就在訊息裡寫「等整輪結束再讀」",
+      "basis": "fact",
+      "basis_on": "寄訊息工具的收件人欄位是不是 local_ 開頭的對話編號（格式），不看訊息在講什麼",
+      "other_languages": "same",
+      "field_words": "「等整輪結束再讀」是 DW 自己訂的記號，擋下時會原樣印出來，哪種語言的專案都照抄；它只用來放行，不用來擋",
       "form": "block",
       "enforced_by": [
         "adapters/claude/sent_mail.py:stuck",

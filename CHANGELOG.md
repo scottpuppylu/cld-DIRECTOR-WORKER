@@ -4,14 +4,15 @@
 
 ## 6.0.0+cld.7 — 2026-12-24
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `97d83df`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `f28702a`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 6.0.0 的檔案（KI-340～437） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
-| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標，替每個 hook 補上時限（KI-432）；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
+| 基板 6.0.0 的檔案（KI-340～490） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標，每個 hook 的時限、壓縮前提醒、子代理檔改用基板的寫法（KI-476），cld 自己的程式併進同一張表；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
+| `tools/selftests/test_b20_agents_setup.py` | 改寫 | cld 的收工檢查由 `hook_json.py` 轉一手，測試要認得這種寫法；檢查項目沒有少 |
 | `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
 | `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
 
@@ -51,6 +52,14 @@
 - KI-435：初衷卡核准前，只讀不寫的指令不再被擋。這些是真實對話裡抓到的誤擋：算雜湊（`md5sum`、`sha256sum`、`git hash-object`）、`unzip -l`、`xxd`、`od`、`jq`、`sed -n '1,90p'`、`python --version`、`git branch -avv`、`git ls-remote <遠端名>`、`git -c core.quotepath=false …`、逐檔讀取的 `for` 迴圈、只列印大小和雜湊的 PowerShell `ForEach-Object`。會寫檔或會執行別的程式的寫法照擋：`git hash-object -w`、`unzip <檔>`、`xxd <檔> <檔>`、`sed` 的 `w` 和 `e`、迴圈變數當成選項或程式名。
 - KI-436：初衷卡核准前可以寫 `DIRECTOR/REQUESTS.md`。規則要總監當場記下使用者的要求，閘門以前卻擋住。
 - KI-438：初衷卡核准前可以寫 `DIRECTOR/sketch/`。規則說草圖和小樣直接做、放這裡，閘門以前卻擋住，總監只能用文字畫。擋下的訊息也會說可以放哪。
+- KI-448：使用者同意過、已經記下的那一個推送、刪除或發布，不再被初衷卡檢查擋第二次。只放行那一個、只算一次；其他動作照舊等初衷卡核准。
+- KI-449：DW 的訊息叫 Claude 跑的指令（例如 `stop_gate.py wake`、`pause_ctl.py stop`），規格閘門不再擋。會寫成品檔、停別人的程式或載入別的設定的寫法照擋。
+- KI-476：`setup_project_settings.py` 自己就會寫每個 hook 的時限，不必靠 `hooks.py apply` 再補；裝 `--resume-inject` 時多接一個壓縮前的 hook，告訴寫摘要的模型要留下什麼，它永遠不擋壓縮；專案多了 `dw-worker`、`dw-reader` 兩個只帶必要工具的子代理。`--no-resume-inject` 這次不裝，並拿掉先前裝的。使用者自己的 hook、自己改過的時限和子代理檔都不動。
+- KI-486：停下時的提醒不再說兩次。擋下的理由裡說過的、或已經放進信箱的，`hook_json.py` 不重複。回覆語言的提醒也會放進信箱，Claude 下一次呼叫工具就收到，不必等使用者的下一則訊息。
+- KI-485：cld 自己會擋的規則也寫明憑什麼擋（狀態、路徑、指令名這類事實，不靠猜字句的意思）。
+- KI-479：`doctor.py --guard-table` 會列出 Claude Code 的守門逾時或壞掉時會怎樣：守門自己 60 秒內回答，平台等 90 秒，兩種情況都會停下。
+- 自動測試直接拿 `BASE_SYNC.json` 寫的那一個基板提交來比對，不再看候選分支當時停在哪；基板發版後，標籤也要是同一個提交，不同就失敗。
+- KI-456、KI-461、KI-481、KI-488～490 直接沿用基板，cld 不用另外改。
 
 ### 規則檔改動
 
@@ -89,6 +98,8 @@
 - 規格還沒核准前，會寫檔或會跑專案程式的指令仍要等（`python -c`、`python -`、`mkdir`、`git add` 成品檔、開瀏覽器、PowerShell 的變數指定）。只讀的指令不用等。
 - 沒接規格的別的對話，寫成品檔或開工作線時會停一次；使用者在那個對話裡說過要做就放行。
 - 總監自己的小修，每次提交後重新計數。
+- 退回 5.1.0 後，壓縮前的 hook 和兩個子代理檔會留著；舊版裡它們只會多印一段接續內容，不會擋任何事。
+- 壓縮前的提醒和子代理檔只用 Claude Code 的輸入格式測過，還沒有在真的對話裡看過效果。
 - Claude Code 2.1.295 以前的版本，檢查超過時限時平台會直接放行；請用較新的版本。
 
 對齊初衷：使用者用自己的話就好，不用多做事；不誤擋；沒有查的不能說查過。
