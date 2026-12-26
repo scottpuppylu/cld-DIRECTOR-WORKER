@@ -506,6 +506,7 @@
    "name": "variant A1: four CLD_ rules, G54 refined by the session rule",
    "now": "variant A1: five CLD_ rules, G54 refined by the session rule",
    "because": "多一條 CLD_STUCK_MAIL：寄給對話編號的訊息先停（KI-424）"
-  }
+  },
+    {"kind": "check", "name": "identity: CI runs selftest_claude and base_sync_check against tag v<BASE_VERSION> (ruling 5)", "now": "identity: CI runs selftest_claude and base_sync_check against the commit of BASE_SYNC.json, which tag v<BASE_VERSION> must name (ruling 5)", "because": "比對的是 BASE_SYNC.json 登記的那一個提交，標籤已在時還要是同一個（變嚴：只比標籤，標籤被移動時看不出來）"}
  ]
 }
