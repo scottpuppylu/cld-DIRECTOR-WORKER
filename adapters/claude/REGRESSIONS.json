@@ -612,6 +612,14 @@
       "expect": "after the documented install lines (general and --beginner), and after apply over an older file, the prompt entry in the settings names a yes given in another conversation with the line that ends it, and that line stops the push there; without a config, in a new worktree; not twice beside --lang-hook",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_506_cld_shown_files_are_not_shown_again",
+      "ki": "KI-506",
+      "added": "6.0.1",
+      "expect": "the workflow's own program, run with made-up rounds, takes only a green round of all machines with the same files and else runs everything; what is not in the files is still checked; the link stays",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }
