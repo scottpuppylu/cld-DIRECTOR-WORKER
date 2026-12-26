@@ -73,7 +73,7 @@
 
 ## 所屬系列
 
-本變體＝基板 `6.0.0`（`f28702a`）＋`adapters/claude/`。
+本變體＝基板 `6.0.0`（`57f41e3`）＋`adapters/claude/`。
 
 | repo | 給哪個平台用 | 目前版號 |
 |---|---|---|
@@ -89,7 +89,7 @@
 
 ## 沿用上游（和基板逐位元組相同）
 
-覆寫 6 檔（理由見 `adapters/claude/BASE_SYNC.json`）：`README.md`、`CHANGELOG.md`、`VERSION`、`.gitleaksignore`、`tools/setup_project_settings.py`、`tools/selftests/test_b20_agents_setup.py`；其餘沿用。
+覆寫 5 檔（理由見 `adapters/claude/BASE_SYNC.json`）：`README.md`、`CHANGELOG.md`、`VERSION`、`.gitleaksignore`、`tools/setup_project_settings.py`；其餘沿用。
 
 ## 拿掉（NOT_PORTED）
 

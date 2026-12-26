@@ -4,15 +4,14 @@
 
 ## 6.0.0+cld.7 — 2026-12-24
 
-跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `f28702a`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
+跟上基板 DIRECTOR-WORK 6.0.0（合入 commit `57f41e3`）。MAJOR：和基板同一個理由，整合並修實際專案用 5.1.0 時遇到的問題，沒有新的必填欄位。5.1.0 有過、現在換了做法的東西逐項寫在 `adapters/claude/KEPT.json`。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.0 段；這裡只寫 cld 自己的部分。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 5.1.0+cld.6。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
-| 基板 6.0.0 的檔案（KI-340～490） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
+| 基板 6.0.0 的檔案（KI-340～491） | 沿用 | 逐位元組相同，`base_sync_check --strict` 是 PASS |
 | `tools/setup_project_settings.py` | 改寫 | 三方合併：基板 KI-358 的改動收進來，保留 Claude Code 自己的旗標，每個 hook 的時限、壓縮前提醒、子代理檔改用基板的寫法（KI-476），cld 自己的程式併進同一張表；經 `hook_json.py` 轉一手的項目不算「合成一個」，使用者要求拿掉的不算遺失 |
-| `tools/selftests/test_b20_agents_setup.py` | 改寫 | cld 的收工檢查由 `hook_json.py` 轉一手，測試要認得這種寫法；檢查項目沒有少 |
 | `consent.py` 的 `consent_reader` | 不做 | 基板本來就讀得懂 Claude Code 的對話紀錄；另外給讀法反而會少掉它的快速查找 |
 | `interim_5.1.0/`（KI-347、KI-348 的臨時檢查） | 拿掉 | 已內建在 `tools/request_ledger.py`、`tools/check_scope.py` |
 
@@ -59,7 +58,7 @@
 - KI-485：cld 自己會擋的規則也寫明憑什麼擋（狀態、路徑、指令名這類事實，不靠猜字句的意思）。
 - KI-479：`doctor.py --guard-table` 會列出 Claude Code 的守門逾時或壞掉時會怎樣：守門自己 60 秒內回答，平台等 90 秒，兩種情況都會停下。
 - 自動測試直接拿 `BASE_SYNC.json` 寫的那一個基板提交來比對，不再看候選分支當時停在哪；基板發版後，標籤也要是同一個提交，不同就失敗。
-- KI-456、KI-461、KI-481、KI-488～490 直接沿用基板，cld 不用另外改。
+- KI-456、KI-461、KI-481、KI-488～491 直接沿用基板，cld 不用另外改。
 
 ### 規則檔改動
 

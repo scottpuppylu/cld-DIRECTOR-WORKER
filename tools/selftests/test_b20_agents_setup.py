@@ -85,7 +85,7 @@ def b20_as_510(settings, change=lambda data: None):
 
 
 def b20_hooks(settings):
-    """{(event, program): hook}. cld: hook_json.py only gives the answer of the program after it another form."""
+    """{(event, program): hook}. hook_json.py (the Claude Code version) only gives the answer of the program after it another form."""
     return {(event, next((n for n in re.findall(r"[\w-]+\.py", h["command"]) if n != "hook_json.py"), "")): h for event, entries in json.loads(settings.read_text(encoding="utf-8"))["hooks"].items()
             for e in entries for h in e["hooks"]}
 
@@ -93,7 +93,7 @@ def b20_hooks(settings):
 def test_b20_agents_hooks_say_how_long(tmp):
     """KI-476: a guard cut off by the time limit let the call through, and without a limit it could hold a session for ten minutes. New and old
     installations get both; what somebody set by hand stays."""
-    top, home, ask = b20_project(tmp / "b20_time", {"DIRECTOR/director_work.json": '{"schema_version": 1}'})  # cld: --stop-gate needs a config
+    top, home, ask = b20_project(tmp / "b20_time", {"DIRECTOR/director_work.json": '{"schema_version": 1}'})  # --stop-gate of the Claude Code version needs a config
     settings = top / ".claude/settings.local.json"
     options = ("--guard-mode", "block", "--hooks", "--audit-log", top / "DIRECTOR/a.jsonl", "--resume-inject", "DIRECTOR/RESUME_STATE.md", "--stop-gate")
     code, out = ask(*options, "--apply")
