@@ -125,10 +125,13 @@ def test_ki_496_cld_a_default_install_hears_the_no(tmp):
                                timeout=120, cwd=repo, env=dict(env, CLAUDE_PROJECT_DIR=str(repo))) for c in commands(settings(repo), event) if only in c]
         return [d.stdout + d.stderr for d in done], max(d.returncode for d in done)
 
+    turns = iter(range(1, 100))
+
     def yes_in_a(repo, tools):
         """He says yes in A and it is on record; (A, push of A, B with something in it, what he says in B)."""
-        a, b = conversation(typed("可以，把目前的 main 推到 origin", uuid="message-a1")), conversation(typed("幫我看一下 app.py"))
-        code, out, err = run([tools / "consent.py", "grant", "--message", "message-a1", "--session", a.stem, "--transcript", a, "--cwd", repo, "--", "git", "push", "origin", "main"], env=env)
+        words = f"message-a{next(turns)}"  # KI-509: words he took back are no yes again, so each time he says it anew
+        a, b = conversation(typed("可以，把目前的 main 推到 origin", uuid=words)), conversation(typed("幫我看一下 app.py"))
+        code, out, err = run([tools / "consent.py", "grant", "--message", words, "--session", a.stem, "--transcript", a, "--cwd", repo, "--", "git", "push", "origin", "main"], env=env)
         check(f"ki496 {repo.name}: the yes is on record", code == 0 and "GRANTED G-1" in out, out + err)
 
         def push():
