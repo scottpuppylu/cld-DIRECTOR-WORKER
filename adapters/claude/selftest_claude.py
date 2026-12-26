@@ -614,8 +614,8 @@ def test_gate(tmp):
              "git commit another file"),
             ("cld L2: any -c setting", [("GIT_IDENTITY.fullmatch(rest[i + 1])", "True")],
              "git -c core.fsmonitor before a read"),
-            ("cld L2: option values not checked", [("                if value not in allowed:\n",
-                                                     "                if False:\n")], "bootstrap_repo --add another file"),
+            ("cld L2: option values not checked", [("            if value not in allowed:\n",
+                                                     "            if False:\n")], "bootstrap_repo --add another file"),
             ("cld: cd keeps the cwd", [("            cwd = None  # cld fix", "            pass  # cld fix")],
              "cd then a relative DW tool"),
             ("git branch name allowed", [('            if not args[j].startswith("-") and not listing:\n',
@@ -1446,8 +1446,8 @@ def test_cld_wiring(tmp):
          ["--usage-line"], "usage_stop=0"),
         ("N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}{tail}", fmt)\n',
                                                  "    return 0\n")], ["--stop-gate"], "stop_block=0"),
-        ("stop_hook_active reminds only", "stop_gate.py", [('if call.get("stop_hook_active") is True or again',
-                                                            "if again")], ["--stop-gate"], "stop_again=2"),
+        ("stop_hook_active reminds only", "stop_gate.py", [('(call.get("stop_hook_active") is True or again or',
+                                                            "(again or")], ["--stop-gate"], "stop_again=2"),
         ("setup: config glob not written (cld review P1-2)", "setup_project_settings.py",
          [("    have.append(DIRECTOR_MAY_WRITE)\n", "    pass\n")], ["--director-no-edit"], "director_state=2"),
         ("DW6 director_may_write ignored", "hook_guard.py",
@@ -3418,9 +3418,11 @@ def test_identity():
           and "adapters/claude/hooks.py apply" in adapter and "--beginner" in adapter)
     ci = ROOT / ".github" / "workflows" / "claude-adapter.yml"
     text = ci.read_text(encoding="utf-8") if ci.is_file() else ""
-    check("identity: CI runs selftest_claude and base_sync_check against tag v<BASE_VERSION> (ruling 5)",
+    check("identity: CI runs selftest_claude and base_sync_check against the commit of BASE_SYNC.json, which tag v<BASE_VERSION> must name (ruling 5)",
           "run: python -I -X utf8 adapters/claude/selftest_claude.py" in text
-          and "adapters/claude/base_sync_check.py --base" in text and '--branch "v$(tr -d' in text and "BASE_VERSION)" in text,
+          and "adapters/claude/base_sync_check.py --base" in text and 'tag="v$(tr -d' in text and "BASE_VERSION)" in text
+          and "adapters/claude/BASE_SYNC.json)" in text and 'fetch --quiet --depth 1 "$url" "$frozen"' in text
+          and '[ "$tagged" != "$frozen" ]' in text and re.fullmatch(r"[0-9a-f]{40}", json.loads((HERE / "BASE_SYNC.json").read_text(encoding="utf-8"))["base_commit"]),
           str(ci))
 
 
@@ -3487,7 +3489,7 @@ def test_ki_115_readme_overrides(tmp):
     check("ki115: tools/selftest.py is not an override (the base hook point runs selftest_claude.py)",
           "tools/selftest.py" not in sync["overrides"], list(sync["overrides"]))
     series = readme.split("\n## 所屬系列", 1)[-1].split("\n## ", 1)[0]
-    check("ki115: the series section names the base commit BASE_SYNC.json pins", f"`{sync['base_commit']}`" in series,
+    check("ki115: the series section names the base commit BASE_SYNC.json pins", f"`{sync['base_commit'][:7]}`" in series,
           series[:200])
     code, out, err = run([TOOLS / "readme_check.py", "--repo", root])
     check("ki115: readme_check PASS on the cld README", code == 0 and "README_CHECK: PASS" in out, out + err)
@@ -4222,7 +4224,15 @@ def test_ki_405_stop_reminder_now(tmp):
     check("ki405: the real stop_gate under stop_hook_active: the user now, the model at its next tool call, once",
           code == 0 and "STOP_GATE" in said_to_user and not model_sees("Stop", code, out)
           and first.count("already blocked once") <= 1 and "上一次停下時的提醒" in first and "上一次停下時的提醒" not in second,
-          (out[:300], first[:600], second[:300]))
+          (out, first, second))
+
+    def real(session, active):
+        call = json.dumps({"session_id": session, "cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": active, "last_assistant_message": "All done."})
+        code, out, err = run([wrap, "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", cfg], call, cwd=repo)
+        return model_sees("Stop", code, out)
+    blocked, again, later = real("s-twice", False), real("s-twice", True), next_tool_call("s-twice")
+    check("ki486: what the block said is not said a second time after the next stop", "N13:" in blocked and not again and "N13:" not in later and "N13:" in first,
+          (blocked, again, later))
 
     for label, swaps, wakes in (
             ("stop_hook_active not looked at", [('call.get("stop_hook_active") is True', "False")], True),
@@ -5242,6 +5252,33 @@ def extra_groups():
 EXTRA_GROUPS = extra_groups()
 
 
+# 6.0.0 (KI-471): seconds of the groups in the cloud (the slowest system); one that is not here counts as 2
+SECONDS = {"test_520_small_ones": 13, "test_600_a_call_with_a_byte_order_mark_or_in_utf16": 13, "test_600_upgrade_runs_no_hook_twice": 5,
+        "test_beginner_fast_path": 5, "test_c4v_variant_json": 9, "test_chat_approval": 20, "test_cld_json": 22, "test_cld_wiring": 73,
+        "test_fix11_a_waiting_reminder_is_no_broken_hook": 7, "test_fix11_another_conversation_needs_the_users_words": 12,
+        "test_fix13_reading_does_not_wait": 6, "test_gate": 59, "test_general_walk": 9, "test_hooks": 41, "test_ki_012_cld_guard_check_no_manual":
+        25, "test_ki_020_readonly_git_prelock": 15, "test_ki_020_stash_reflog": 11, "test_ki_118_dw6_bypass_permissions": 5,
+        "test_ki_161_cld_claude_rules_logged": 7, "test_ki_166_session_delete_cld": 6, "test_ki_201_other_python": 5,
+        "test_ki_203_new_worktree_hooks": 9, "test_ki_204_live_shell_probe": 23, "test_ki_205_quoted_paths": 34,
+        "test_ki_262_cld_pretool_reminder_once": 5, "test_ki_263_cld_guard_check_modes": 29, "test_ki_273_cld_config_keys": 5,
+        "test_ki_285_no_transcript_degrades": 7, "test_ki_286_chat_line_switches_the_gate": 15,
+        "test_ki_286_the_users_words_let_claude_switch_it_off": 10, "test_ki_309_new_worktree_copies_main": 28,
+        "test_ki_352_record_tools_run_alone": 11, "test_ki_354_whose_conversation": 9, "test_ki_405_adding_only_the_stop_check": 5,
+        "test_ki_405_broken_check_is_said": 5, "test_ki_405_stop_reminder_now": 5, "test_ki_417_name_in_text_is_no_approve": 5,
+        "test_ki_419_the_installed_guard_when_it_is_broken": 5, "test_ki_422_the_hooks_after_a_rollback": 6, "test_ki_424_before_and_after_sending":
+        5, "test_ki_425_a_long_subagent_is_told_and_so_is_the_director": 6, "test_ki_427_cld_reads_a_huge_conversation_by_line": 11,
+        "test_ki_432_a_check_that_is_late_says_run_it_again": 14, "test_ki_432_every_hook_has_a_time_limit": 20, "test_review_fixes": 17,
+        "test_round_guard": 12}
+
+
+def part_of(names, part, jobs):
+    """6.0.0 (KI-471): the groups of --part K/N, shared out by the base (tools/repeat_groups.py)."""
+    spec = importlib.util.spec_from_file_location("dw_repeat_groups", ROOT / "tools" / "repeat_groups.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.share(names, part, jobs, SECONDS, __file__)
+
+
 def only_groups(argv):
     """5.0.0 C4S (KI-264, as the base tools/selftest.py --only, C4B B6): (keep, the group names of --only or None).
     argparse ends the run with exit 2 on a name main() does not run or an empty list, so a typo never becomes a pass
@@ -5251,7 +5288,11 @@ def only_groups(argv):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--keep", action="store_true", help="keep the temp folder")
     ap.add_argument("--only", action="append", metavar="NAME[,NAME]", help="only these test groups of main()")
+    ap.add_argument("--part", metavar="K/N", help="6.0.0 (KI-471): only the K-th of N parts")
+    ap.add_argument("--jobs", type=int, default=1, metavar="J", help="6.0.0 (KI-471): J parts at the same time, on this computer")
     a = ap.parse_args(argv)
+    if a.only is None and (a.part or a.jobs > 1):
+        return a.keep, set(part_of([test.__name__ for test in all_groups()], a.part, a.jobs))
     if a.only is None:
         return a.keep, None
     wanted = {name.strip() for item in a.only for name in item.split(",") if name.strip()}

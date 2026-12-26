@@ -2,6 +2,11 @@
   "approval_how": "read what the user answered; when it says yes to this card, copy the words into 使用者確認原話: the spec gate checks them against the conversation at the next tool call. When it names READ_FIRST, read those messages and run the `spec_gate.py approve --from-chat --read N` line it prints (main conversation only). The user types no fixed sentence",
   "approval_verify": "run `python tools/spec_gate.py approve --brief <BRIEF.md> --from-chat` again; when the user said it in an earlier conversation, add --transcript <that conversation's .jsonl under ~/.claude/projects>",
   "_why_approval_how": "6.0.0 KI-372 (base KI-214): how a Claude Code install approves a spec, for the base tools that print it (spec_gate, gate_check, dispatch_check). The model reads the user's words, the gate checks only facts: who sent the message, when, and that nothing said after it is unread",
+  "guard_host": {"platform": "Claude Code", "answer": "tools/safe_hook_guard.py ANSWER_BY",
+                 "wait": "tools/setup_project_settings.py SECONDS:hook_guard.py", "late": "stops", "broken": "stops",
+                 "stops_with": {"key": "onFailure", "value": "block", "in": "tools/setup_project_settings.py", "since": "2.1.295", "but": "只提醒的模式不設"},
+                 "asks": true, "source": "https://code.claude.com/docs/en/hooks", "looked": "2026-12-26"},
+  "_why_guard_host": "6.0.0 KI-479: what Claude Code does when the guard is late or does not start; doctor.py --guard-table makes the table of docs/14 from it and checks it against the code",
   "hooks": [
     {"name": "spec_gate_hook", "event": "PreToolUse", "path": "adapters/claude/spec_gate_hook.py",
      "installed_as": "{director}/adapters/claude/spec_gate_hook.py",

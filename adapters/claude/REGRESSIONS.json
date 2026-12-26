@@ -588,6 +588,22 @@
       "expect": "hooks.py check passes while a reminder waits, and leaves it there; setup_command of VARIANT.json is hooks.py apply and takes --repo and --tools",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_448_cld_an_agreed_action_waits_for_no_card",
+      "ki": "KI-448",
+      "added": "6.0.0",
+      "expect": "before the card is approved the one push or delete the user agreed to and that is on record runs once; every other command, a second use and a yes for something else wait",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_449_cld_what_a_message_tells_to_run_runs",
+      "ki": "KI-449",
+      "added": "6.0.0",
+      "expect": "the commands DW's own messages tell Claude to run pass the spec gate with the project's own config; one that writes a product file, ends a foreign process or loads a program waits",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }
