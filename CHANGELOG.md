@@ -2,9 +2,9 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
-## 6.0.1+cld.8 — 2026-12-26
+## 6.0.1+cld.8 — 2026-12-27
 
-跟上基板 DIRECTOR-WORK 6.0.1（commit `b19899c`）。PATCH：雲端測試瘦身，發版會停下的事都在推送之前先問。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.1 段；cld 自己的部分是雲端測試（KI-506）。
+跟上基板 DIRECTOR-WORK 6.0.1（commit `db89769`）。PATCH：雲端測試瘦身，發版會停下的事都在推送之前先問。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.1 段；cld 自己的部分是雲端測試（KI-506）。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.0+cld.7。
 
