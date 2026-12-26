@@ -8,7 +8,7 @@
 | 單一 PostToolUse 分派（G3） | `post_tool_hook.py` | 同上 |
 | 寄出的訊息有沒有送達（6.0.0 KI-424） | `sent_mail.py`（規格閘門、`post_tool_hook.py`、`hook_json.py` 叫它） | 只有它懂 Claude Code 的對話紀錄和名單 |
 | 規格閘門 hook（R6，一般和小白模式都有） | `spec_gate_hook.py`、`GATE_RULES.json` | 同上 |
-| 對話裡核准規格、開關閘門 | `approval_hook.py`（規格閘門叫它核對；總監用它的 `switch` 記下使用者要關或開；也掛在 UserPromptSubmit，對話紀錄讀不到、或沒寫每一則是誰送的時，留下使用者打的原句） | 這道閘門只有 cld 有 |
+| 對話裡核准規格、開關閘門 | `approval_hook.py`（規格閘門叫它核對；總監用它的 `switch` 記下使用者要關或開；也掛在 UserPromptSubmit，對話紀錄讀不到、或沒寫每一則是誰送的時，留下使用者打的原句；同時帶出信箱和別的對話裡還有效的同意） | 這道閘門只有 cld 有 |
 | 退回上一版後 hook 還能用（6.0.0 KI-422） | `pairing.py`（四支 hook 叫它；見「退回上一版」） | `install.py rollback` 只管 `DIRECTOR/tools` |
 | BOOTSTRAP 第 11 步的 `guard_check.py`（5.0.0 起用基板的） | `<D>/tools/guard_check.py` 是基板的（`install.py` 放），cld 不另加一層（C4S KI-263）：`settings` 項讀 `VARIANT.json` 的 `settings_replaced`，cld 的 hooks 檢查是 `GUARDS.md` 的一列 | C4V 的 cld 包一層 `<D>/adapters/claude/guard_check.py` 已拿掉；舊安裝留下的那支 `hooks.py apply` 標 UNUSED、不刪 |
 | 和基板逐檔比對 | `BASE_SYNC.json`；`base_sync_check.py` 只是入口，檢查本身是基板的 `tools/base_sync_check.py`（3.0.0 B6） | 有變體才有得比 |
@@ -30,7 +30,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 這些都由代理自己跑，不用使用者開終端機。裝好後總監看一次專案的程式：開關（功能要不要打開）寫在哪些檔，就把樣式填進 `director_work.json` 的 `requests.switch_patterns`（基板 KI-374；沒填時 `request_ledger.py` 會說它沒查什麼）。`hooks.py apply` 另外做三件事（5.0.1+cld.5；第 3 件 5.0.0）：
 
 - BOOTSTRAP 第 11 步：`<專案>/DIRECTOR/tools/guard_check.py` 是基板的（5.0.0 起由 `install.py` 放）；`hooks.py apply` 只在它不在、或還是舊的 cld 版（帶 `# dw-cld-guard-check` 標記）時放基板的進去。沒有標記的（基板的或專案自己的）不動。5.0.0 C4S（KI-263）起 cld 不再包一層：基板的 `settings` 項讀 `VARIANT.json` 的 `settings_replaced`（cld 把 PostToolUse／PostToolUseFailure 收進 `post_tool_hook.py`，不算缺）；`hooks.py apply` 在 `<D>/GUARDS.md` 寫一列「cld hooks（hooks.py check）」（只留一列），`run:` 是 `hooks.py check --guard-row`，`guard_check.py all` 會跑它。`--beginner` 而且有 `director_work.json` 時 apply 在裡面寫 `danger_guard: true`（CONFIG），之後基板的 `settings` 項就知道要 danger guard；沒有 `director_work.json` 時印 NO_CONFIG，`settings` 會把 danger_guard 列成 (not wanted)，這是已知限制。cld 工具會讀、但基板 `setup_check.py` 不認得的 `director_work.json` key 列在 `VARIANT.json` 的 `config_keys`（KI-273），`setup` 項不會把它們當打錯。閘門照舊一律擋 Claude 用 Write／Edit 寫 `DIRECTOR/tools`；放檔的是受信任的安裝工具，和 `install.py` 一樣。
-- 在 UserPromptSubmit 裝 `approval_hook.py`（6.0.0 改法，KI-285、KI-372）：它不判斷使用者的話是什麼意思。平常什麼都不做；只有 Claude Code 指名的對話紀錄讀不到，或裡面沒有一則使用者訊息寫明是誰送的（KI-018），才把使用者打的原句、時間和卡片當時要做的事存在 `<D>/adapters/claude/typed/`（git 不收，代理不能寫）。紀錄讀得到又有寫明了，就自動拿掉。
+- 在 UserPromptSubmit 裝 `approval_hook.py`（6.0.0 改法，KI-285、KI-372）：它不判斷使用者的話是什麼意思。使用者說話時，它帶出信箱裡的提醒，和他在別的對話給過、還有效的同意（KI-496；有 `--lang-hook` 時由那一筆說，不說兩次；不要就在 `director_work.json` 寫 `"tools_not_used": {"heard": "原因"}`）。只有 Claude Code 指名的對話紀錄讀不到，或裡面沒有一則使用者訊息寫明是誰送的（KI-018），才把使用者打的原句、時間和卡片當時要做的事存在 `<D>/adapters/claude/typed/`（git 不收，代理不能寫）。紀錄讀得到又有寫明了，就自動拿掉。
 - 寫 git 的 `post-checkout` hook（`<git 共用資料夾>/hooks/post-checkout`，標記 `dw-cld-worktree-hooks`，5.0.0 P2-9）：之後才開的 worktree（`worktree.py open`、Claude Code 自己開的、直接打 `git worktree add`）一開好，git 就照同樣的 `--tools`／`--brief`／`--beginner`／`--` 選項替它跑 `hooks.py apply`，新 worktree 一樣有閘門。這個 hook 永遠不讓 checkout 失敗。專案自己的 `post-checkout`（沒有標記）不換掉，設了 `core.hooksPath` 也不寫，兩種都印 WARN：開完 worktree 要再跑一次 `hooks.py apply`。
 
 ## 需要的版本
@@ -273,7 +273,8 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 | 總監自己改了專案的檔，沒有工單、或工單改過後沒再檢查：H-455 | `rule_hints.py`（動作後和停下時） | 動作後：`post_tool_hook.py` 的 `additionalContext`；停下時同下一列。同一張工單只說一次 | 模擬 |
 | 到期沒查、沒寫 DISPATCH、工單沒檢查、中斷的工作、還開著的程式：H-176、H-180P、H-405、H-177、H-386 | `stop_gate.py`（停下時） | `hook_json.py` 的 Stop `additionalContext`；給不了的放信箱，下一次呼叫工具時給。同一件事在擋下的理由裡說過，或 `stop_gate.py` 已放進信箱的，不說第二次（KI-486） | 模擬 |
 | 停下的理由（N13、N16、N17、N2）、輪數、回覆語言 | `stop_gate.py`、`round_check.py`、`lang_check.py --hook stop` | 擋：`decision: block` 的理由。提醒：前兩支同上一列；`lang_check.py` 不經過 `hook_json.py`，停下時的提醒使用者當場看到，同時放進信箱，Claude 在下一次呼叫工具、或使用者下一則訊息時收到（KI-486） | 模擬 |
-| 使用者的話很像糾正過的事 H-343、專案清單（`heard.py`） | `lang_check.py --hook prompt`；沒裝時由動作後的信箱帶出 | UserPromptSubmit 的純文字；信箱 | 模擬 |
+| 使用者的話很像糾正過的事 H-343、專案清單（`heard.py`） | `lang_check.py --hook prompt`；沒裝時由 `approval_hook.py` 帶出（KI-496，預設安裝就有） | UserPromptSubmit 的純文字；信箱 | 模擬 |
+| 他在別的對話給過、還有效的同意（KI-496） | 同上 | UserPromptSubmit 的純文字，每筆每個對話一次 | 模擬 |
 | 用等的、一直看進度 | `poll_hint.py`（看 Bash、PowerShell、Read、TaskOutput） | `post_tool_hook.py` | 模擬 |
 | 外來內容裡有指令、密鑰遮住了 | `inject_scan.py`、`audit_log.py` | `post_tool_hook.py` | 模擬 |
 | 用量快到了、暫停中 | `usage_line.py`、`pause_ctl.py` | `hook_json.py` 的 PreToolUse（提醒 `additionalContext`，擋 `deny` 的理由） | 模擬 |

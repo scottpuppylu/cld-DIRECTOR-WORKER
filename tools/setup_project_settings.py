@@ -321,7 +321,7 @@ def wrapped(data, event, script):
     for hook in [h for e in entries if isinstance(e, dict) for h in e.get("hooks") or [] if isinstance(h, dict)]:
         for name in re.findall(r"[^\"']+?\.py(?=[\"'\s]|$)", str(hook.get("command", ""))):
             path = pathlib.Path(name.strip().split(" ")[-1] if not pathlib.Path(name.strip()).is_file() else name.strip())
-            if (GUARD.parent / path.name).is_file() or path.name == HOOK_JSON.name:  # cld: hook_json.py runs what its command names, no more
+            if (GUARD.parent / path.name).is_file() or path.name in (HOOK_JSON.name, "approval_hook.py"):  # cld: hook_json.py runs what its command names, no more; approval_hook.py only the reminders (KI-496)
                 continue
             try:
                 tree = ast.parse(path.read_text(encoding="utf-8-sig"))

@@ -37,7 +37,7 @@
        who said he does not want it (SPEC_GATE_SWITCH.json beside the hooks, kept by approval_hook.py switch) keeps
        that choice: the entry stays but nothing waits for the brief, and every run here says R6_OFF;
      - cld.4: adds the UserPromptSubmit entry that runs approval_hook.py with the same --tools / --brief / --director. 6.0.0
-       (KI-372, KI-285): it reads no meaning; it keeps what the user typed only while Claude Code names a transcript that
+       (KI-372, KI-285): it reads no meaning; it hands over the base's reminders (KI-496) and keeps what the user typed only while Claude Code names a transcript that
        cannot be read, so the gate still has his own words to check. Else the gate looks them up in the transcript itself;
   4. 5.0.0 (cld review P2-9): writes git's post-checkout hook (<git common dir>/hooks/post-checkout, marked
      `dw-cld-worktree-hooks`). git runs it after `git worktree add` (worktree.py open, Claude Code's own worktrees,

@@ -42,7 +42,9 @@ newest one that covers a conversation counts. Then nothing waits for the brief t
 A subagent or a worker can do neither, nor approve (the gate stops it). Records of 5.0.0 - 5.1.0 stay valid.
 
 As a UserPromptSubmit hook (hooks.py apply writes the entry; the one of 5.0.0 - 5.1.0 is the same) this file looks at no
-sentence: while Claude Code names a transcript that cannot be read or that marks no user line, it keeps what the user typed, when, and what the card
+sentence. It hands Claude what the base kept for this moment (lang_check.prompt_lines: the reminders in the box, and the yeses he gave in
+other conversations that still let something through, KI-496): every install has this entry, the one of --lang-hook only some. Where that one
+runs with the same tools it says it, and this one is silent; a project that wants neither writes tools_not_used {"heard": "why"}. And while Claude Code names a transcript that cannot be read or that marks no user line, it keeps what the user typed, when, and what the card
 asked for, in <D>/adapters/claude/typed/<session>.jsonl (the gate lets no tool write there). Once the transcript says who sent what
 that file is taken away. It never blocks a prompt; what it cannot keep it says. Limits: a Director who misreads the user is not caught here; the whole message is on record.
 Standard library only.
@@ -255,6 +257,44 @@ def keep_typed(call, a):
     with open(path, "a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(row, ensure_ascii=False) + "\n")
     return None
+
+
+def lang_hook_says_it(lang, tools, call):
+    """Does the entry of --lang-hook (project or user settings) run these same tools, with a config it can use? Then it says prompt_lines."""
+    at = pathlib.Path(call["cwd"]) if isinstance(call.get("cwd"), str) else pathlib.Path.cwd()
+    tops = [pathlib.Path(p) for p in (os.environ.get("CLAUDE_PROJECT_DIR"),) if p] + [at, *at.parents]
+    files = [top / ".claude" / name for top in tops for name in ("settings.local.json", "settings.json")] + [config_dir() / "settings.json"]
+    for path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            commands = [str(h.get("command")) for e in data["hooks"]["UserPromptSubmit"] for h in e["hooks"] if "lang_check.py" in str(h.get("command"))]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue  # no such file, or no such entry in it
+        reader = load(HERE / "hooks.py", "dw_cld_hooks") if commands else None
+        for argv in filter(None, map(reader.words, commands) if commands else ()):
+            own, config = reader.script(argv, "lang_check.py"), reader.option(argv, "--config")
+            if own and reader.option(argv, "--hook") == "prompt" and os.path.realpath(own) == os.path.realpath(tools / "lang_check.py") \
+                    and (config is None or lang.load_config(config)[0] and not lang.load_config(config)[1]):
+                return True
+    return False
+
+
+def for_this_moment(call, a):
+    """KI-496: what the base has to say when the user sends a message; [] where it is not wanted, or the entry of --lang-hook says it."""
+    if not isinstance(call, dict) or call.get("hook_event_name") != "UserPromptSubmit" or os.environ.get("DW_HOOK_SAMPLE") \
+            or "heard" in load(a.tools / "tool_use.py", "dw_cld_tool_use").decided(a.director / "director_work.json"):
+        return []
+    lang, notices = load(a.tools / "lang_check.py", "dw_cld_lang"), load(a.tools / "notices.py", "dw_cld_notices")
+    if not isinstance(call.get("cwd"), str) or call.get("agent_id"):
+        return []
+    if notices.home(call["cwd"]) is not None:
+        return [] if lang_hook_says_it(lang, a.tools, call) else lang.prompt_lines(call)
+    # no director_work.json yet (a fresh install), or a worktree without a DIRECTOR of its own: the base finds no project from there, this entry names it
+    state, session = load(a.tools / "_runtime.py", "dw_cld_runtime").state_home(a.director), str(call.get("session_id") or "-")
+    load(a.tools / "heard.py", "dw_cld_heard").hear(a.director, call, skip=call.get("prompt"))
+    rows = [row for row in notices.waiting(state, session) if row[0].startswith("heard:")]
+    notices.given(state, session, [source for source, _ in rows])
+    return [text for _, text in rows]
 
 
 def kept(director, session):
@@ -631,7 +671,13 @@ def main(argv=None):
             say = load(HERE / "hook_json.py", "dw_cld_hook_json") if (HERE / "hook_json.py").is_file() else None
             timer = say and say.in_time(say.LIMIT - say.GIVE_UP, lambda: ("CLD_SPEC_APPROVAL: NOT_CHECKED " + say.busy(
                 "approval_hook.py", say.LIMIT - say.GIVE_UP, "使用者這句話可能沒有存下來；他要是在核准規格而閘門對不到，請他再說一次。"), "", 0))  # KI-432
-            keep_typed(json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else None, a)
+            call = json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else None
+            keep_typed(call, a)
+            try:
+                said = for_this_moment(call, a)
+            except Exception as error:  # noqa: BLE001 - what he typed is kept all the same
+                said = [f"NOT_CHECKED 這次沒查使用者在別的對話給過、還有效的同意（{type(error).__name__}）：他要收回同意時，先跑 consent.py status"]
+            print("\n".join(said), end="\n" if said else "", flush=True)
             if timer:
                 timer.cancel()
         except (Exception, SystemExit) as error:  # noqa: BLE001 - never costs the user his prompt

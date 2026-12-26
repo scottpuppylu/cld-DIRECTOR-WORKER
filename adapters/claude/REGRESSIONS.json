@@ -604,6 +604,14 @@
       "expect": "the commands DW's own messages tell Claude to run pass the spec gate with the project's own config; one that writes a product file, ends a foreign process or loads a program waits",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_496_cld_a_default_install_hears_the_no",
+      "ki": "KI-496",
+      "added": "6.0.0",
+      "expect": "after the documented install lines (general and --beginner), and after apply over an older file, the prompt entry in the settings names a yes given in another conversation with the line that ends it, and that line stops the push there; without a config, in a new worktree; not twice beside --lang-hook",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

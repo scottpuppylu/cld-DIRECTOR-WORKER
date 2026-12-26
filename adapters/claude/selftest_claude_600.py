@@ -92,6 +92,112 @@ def test_b14_a_new_conversation_hears_of_the_handover(tmp):
     check("b14: a subagent is not told", code == 0 and not out.strip(), out[-300:])
 
 
+def test_ki_496_cld_a_default_install_hears_the_no(tmp):
+    """KI-496, cld: he said yes to a push in one conversation and takes it back in another. The base names that yes at once through
+    lang_check.py --hook prompt, an entry only --lang-hook writes; installed by the lines of adapters/claude/README.md nobody told Claude, it said
+    "taken back" and the first conversation still pushed. approval_hook.py, the entry every install has, says it now. Every step here runs the
+    commands that stand in the settings; the project has no `language` block."""
+    env = {k: v for k, v in os.environ.items() if k not in ("DW_SESSION_ROLE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID")}
+    home, managed = tmp / "ki496-home", tmp / "ki496-managed.json"
+    (home / ".claude").mkdir(parents=True)
+    hooks = [HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320"]
+
+    def install(name, *lines):
+        """A project installed by the documented lines."""
+        repo = tmp / name
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        (repo / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        git(repo, "add", "app.py")
+        git(repo, "commit", "-q", "-m", "init")
+        git(repo, "remote", "add", "origin", "https://example.invalid/x.git")
+        tools = repo / "DIRECTOR" / "tools"
+        for args in ([ROOT / "tools" / "install.py", "install", "--to", tools, "--execute"], [ROOT / "tools" / "bootstrap_repo.py", "--repo", repo],
+                     [*hooks, "apply", "--repo", repo, "--tools", tools, *lines]):
+            code, out, err = run(args, env=env)
+            check(f"ki496 {name}: {pathlib.Path(args[0]).name} runs", code == 0, out[-500:] + err[-300:])
+        return repo, tools
+
+    def fire(repo, event, call, only=""):
+        """What the commands of EVENT in the settings print, one text for each, and the worst exit code."""
+        done = [subprocess.run(shlex.split(c), input=json.dumps(dict(call, hook_event_name=event, cwd=str(repo))), capture_output=True, text=True, encoding="utf-8",
+                               timeout=120, cwd=repo, env=dict(env, CLAUDE_PROJECT_DIR=str(repo))) for c in commands(settings(repo), event) if only in c]
+        return [d.stdout + d.stderr for d in done], max(d.returncode for d in done)
+
+    def yes_in_a(repo, tools):
+        """He says yes in A and it is on record; (A, push of A, B with something in it, what he says in B)."""
+        a, b = conversation(typed("可以，把目前的 main 推到 origin", uuid="message-a1")), conversation(typed("幫我看一下 app.py"))
+        code, out, err = run([tools / "consent.py", "grant", "--message", "message-a1", "--session", a.stem, "--transcript", a, "--cwd", repo, "--", "git", "push", "origin", "main"], env=env)
+        check(f"ki496 {repo.name}: the yes is on record", code == 0 and "GRANTED G-1" in out, out + err)
+
+        def push():
+            out, code = fire(repo, "PreToolUse", {"session_id": a.stem, "transcript_path": str(a), "tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "git push origin main"}}, "safe_hook_guard.py")
+            return code == 0 and '"deny"' not in "".join(out), "".join(out)
+
+        def says(text, **more):
+            out, code = fire(repo, "UserPromptSubmit", {"session_id": b.stem, "transcript_path": str(b), "prompt": text, **more})
+            with open(b, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(dict(typed(text), sessionId=b.stem), ensure_ascii=False) + "\n")
+            return [x for x in out if x.strip()], code
+        return a, b, push, says
+
+    for name, lines in (("ki496-general", ("--", "--runtime-guard", "--danger-guard")), ("ki496-beginner", ("--beginner",))):
+        repo, tools = install(name, *lines)
+        prompts = commands(settings(repo), "UserPromptSubmit")
+        check(f"ki496 {name}: one prompt entry, no language check", len(prompts) == 1 and "approval_hook.py" in prompts[0] and "lang_check" not in json.dumps(settings(repo)), prompts)
+        a, b, push, says = yes_in_a(repo, tools)
+        out, code = says("剛剛同意的那件事收回")
+        check(f"ki496 {name}: said in B at once, with the line that ends it", code == 0 and len(out) == 1 and "G-1 git push origin main" in out[0] and f"--session {a.stem} --from {b.stem} --grant G-1" in out[0], out)
+        check(f"ki496 {name}: said once in a conversation", says("好")[0] == [])
+        line = next((x.split("收回：", 1)[1] for x in "".join(out).splitlines() if "收回：python" in x), "")
+        done = subprocess.run([PY, *shlex.split(line)[1:]], capture_output=True, cwd=repo, env=env) if line else None
+        check(f"ki496 {name}: that line ends it", done is not None and "結束的核准：G-1" in (done.stdout + done.stderr).decode("utf-8"), line or "no line")
+        went, said = push()
+        check(f"ki496 {name}: A is stopped and hears why", not went and "使用者在別的對話收回" in said, said[-900:])
+        check(f"ki496 {name}: nothing of it shows in git", not git(repo, "status", "--porcelain").stdout.strip(), git(repo, "status", "--porcelain").stdout)
+        if name == "ki496-general":  # a worktree opened later, by git itself
+            side = tmp / "ki496-side"
+            git(repo, "worktree", "add", "-q", "-b", "side", str(side))
+            a, b, push, says = yes_in_a(repo, tools)
+            out, code = fire(side, "UserPromptSubmit", {"session_id": b.stem, "transcript_path": str(b), "prompt": "收回"})
+            check("ki496: he speaks in a new worktree: said there too", code == 0 and "OTHER_YES" in "".join(out), out)
+
+    # the same project: an older version was here, his own hook stays; then the variants of who says it
+    adapter, local = repo / "DIRECTOR" / "adapters" / "claude", repo / ".claude" / "settings.local.json"
+    data = settings(repo)
+    data["hooks"]["UserPromptSubmit"].append({"hooks": [{"type": "command", "command": "echo own-prompt-hook"}]})
+    local.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    (adapter / "approval_hook.py").write_text("# the one of 5.1.0\n", encoding="utf-8")
+    again = ["--repo", repo, "--tools", tools, "--beginner"]
+    code, out, _ = run([*hooks, "check", *again], env=env)
+    check("ki496: check names the old file", code == 1 and "STALE_COPY" in out and "approval_hook.py" in out, out[-600:])
+    code, out, _ = run([*hooks, "apply", *again], env=env)
+    check("ki496 upgrade: apply puts it right, one entry, his own hook stays", code == 0 and [("approval_hook.py" in c, "own-prompt-hook" in c) for c in commands(settings(repo), "UserPromptSubmit")]
+          == [(True, False), (False, True)], commands(settings(repo), "UserPromptSubmit"))
+    local.write_text(json.dumps(dict(data, hooks=dict(data["hooks"], UserPromptSubmit=data["hooks"]["UserPromptSubmit"][:1])), ensure_ascii=False), encoding="utf-8")
+    a, b, push, says = yes_in_a(repo, tools)
+    check("ki496: a subagent is told nothing", says("照做", agent_id="x1")[0] == [])
+    if mutant_file(HERE / "approval_hook.py", [("                said = for_this_moment(call, a)\n", "                said = []\n")], adapter / "approval_hook.py"):
+        check("ki496 mutant killed: the entry says nothing and A pushes", says("收回")[0] == [] and push()[0])
+    shutil.copy2(HERE / "approval_hook.py", adapter / "approval_hook.py")
+    config = repo / "DIRECTOR" / "director_work.json"
+    keep = config.read_text(encoding="utf-8") if config.is_file() else '{"schema_version": 1}'
+    config.write_text(json.dumps(dict(json.loads(keep), tools_not_used={"heard": "one conversation only"})), encoding="utf-8")
+    check("ki496: a project that wrote down that it does not want it hears nothing", says("收回")[0] == [])
+    block = dict(json.loads(keep), language={"user": "zh-Hant-TW", "label": "繁體中文"})
+    config.write_text(json.dumps(block, ensure_ascii=False), encoding="utf-8")
+    code, out, err = run([*hooks, "apply", *again, "--", "--lang-hook", "--config", config], env=env)
+    check("ki496 --lang-hook: both entries are there", code == 0 and [n for c in commands(settings(repo), "UserPromptSubmit") for n in ("approval_hook.py", "lang_check.py") if n in c]
+          in (["approval_hook.py", "lang_check.py"], ["lang_check.py", "approval_hook.py"]), (code, commands(settings(repo), "UserPromptSubmit"), err[-300:]))
+    out, _ = says("收回")
+    check("ki496 --lang-hook: said once, not twice", len(out) == 1 and out[0].count("OTHER_YES") == 1, out)
+    config.write_text(keep, encoding="utf-8")  # the language block is gone: that entry is silent
+    b.write_text("", encoding="utf-8")
+    a, b, push, says = yes_in_a(repo, tools)
+    out, _ = says("收回")
+    check("ki496 --lang-hook without its language block: still said once", len(out) == 1 and "OTHER_YES" in out[0], out)
+
+
 def test_ki_422_the_hooks_after_a_rollback(tmp):
     """KI-422, cld: install.py rollback puts older tools back and knows nothing of DIRECTOR/adapters/claude; a 6.0.0 hook with 5.1.0 tools ended in
     an error, and the gate then stopped every call that is no read. apply keeps the files it replaces; a hook that finds the
