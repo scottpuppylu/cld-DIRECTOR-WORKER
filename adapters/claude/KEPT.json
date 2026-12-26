@@ -6,7 +6,7 @@
   {
    "kind": "check",
    "name": "identity: VERSION is 6.0.0+cld.7",
-   "now": "identity: VERSION is 6.0.1+cld.8",
+   "now": "identity: VERSION is 6.1.0+cld.9",
    "because": "版號換了，每次發版都會換"
   }
  ]

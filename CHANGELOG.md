@@ -2,6 +2,20 @@
 
 這是變體自己的紀錄。版號在 `VERSION`（變體版號＝上游版號＋`+cld.N`；4.0.0 以前發過的版本用舊寫法 `-cld.N`，照舊），帶著的基板版號在 `BASE_VERSION`，基板的完整 CHANGELOG 逐位元組放在 `CHANGELOG-upstream.md`。升級時兩份都讀：基板的「遷移」照做，再照這份做變體自己的步驟。版號規則（MAJOR／MINOR／PATCH）和基板相同。
 
+## 6.1.0+cld.9 — 2026-12-27
+
+還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `c17d9e3e1256d1d61bad8581d9d896f9dd218335`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
+
+| 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
+|---|---|---|
+| 基板 6.1.0 到這個提交為止的檔案 | 沿用 | 逐位元組相同，由 `base_sync_check --strict` 核對 |
+| KI-527（README 重做、`START.md`） | 改寫 | 版面和圖用基板那一套；Claude Code 的名稱、安裝、實際攔得到什麼寫在 `README_REPO.json` |
+
+- KI-527：`README.md`（中文）、`README.en.md`（英文）改成給人看的介紹頁，「它做不到的事」有一張表，寫明每一項在 Claude Code 上會不會停、試到哪裡、哪些沒測過。
+- KI-527：給 AI 讀的內容（選版本、這個平台的安裝和讀法、檔案地圖）搬到 `START.md`；維護用的段落搬到 `VARIANT_SYNC.md`。
+
+對齊初衷：使用者不用多做事（貼一段話就開始，AI 自己選版本）；初衷 5（成品要真的對：沒測過的寫沒測）。
+
 ## 6.0.1+cld.8 — 2026-12-27
 
 跟上基板 DIRECTOR-WORK 6.0.1（commit `78ba126da4161363771bdaf3563fa0b8add3dfe7`）。PATCH：雲端測試瘦身，發版會停下的事都在推送之前先問。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.1 段；cld 自己的部分是雲端測試（KI-506）。

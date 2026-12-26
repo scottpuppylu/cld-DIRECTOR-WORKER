@@ -1,0 +1,26 @@
+{
+ "_about": "what the Claude Code pages say in their own words; everything else comes from templates/readme/ (tools/readme_build.py)",
+ "address": "https://github.com/scottpuppylu/cld-DIRECTOR-WORKER",
+ "title": ["DIRECTOR-WORK · Claude Code 版",
+   "DIRECTOR-WORK · Claude Code"],
+ "lede": ["DIRECTOR-WORK 的 Claude Code 版。讓一個 AI 當總監，替你派工、檢查、交付。你只要說想做什麼，最後看成品。",
+   "DIRECTOR-WORK for Claude Code. One AI acts as your director: it hands out the work, checks it and delivers it. You say what you want and look at the result."],
+ "tool": [" Claude Code ",
+   "Claude Code"],
+ "real_note": ["這段用五版共用的工具錄的，AI 的對話是模擬的，不是在 Claude Code 裡錄下來的。",
+   " It was recorded with the tools all five versions share and a simulated chat, not inside Claude Code."],
+ "guide": ["這一版的安裝細節、已知限制和還沒測過的清單在[平台說明](adapters/claude/README.md)，通用的防護表在[使用說明](docs/14_user_guide.md)。",
+   "Setup details, known limits and what is still untested are in the [platform guide](adapters/claude/README.md); the general table of guards is in the [user guide](docs/14_user_guide.md) (both in Traditional Chinese)."],
+ "install": ["安裝由總監自己做：工具放進 `DIRECTOR/`，hook 寫進專案的 `.claude/settings.local.json`，看到 `CLAUDE_HOOKS: PASS` 才算裝好。",
+   "The director does the setup: the tools go into `DIRECTOR/`, the hooks into the project's `.claude/settings.local.json`, and it counts as done only when `CLAUDE_HOOKS: PASS` is printed."],
+ "limits": ["| 情況 | 這一版會怎樣 | 試到哪裡 |\n|---|---|---|\n| 沒有你的同意就推送、丟掉沒提交的檔 | 停下來 | 真的 Claude Code 對話擋過 `git push` 和 `git clean`（2026-11-04，當時的版本，開著「略過詢問」）。6.0 起只用它的輸入格式測過 |\n| 公開、付費、刪除、讀密碼檔；規格沒談好就寫程式；改完沒驗證就說做好 | 停下來 | 用 Claude Code 的輸入格式測過；6.0 起的版本沒在真的對話裡測 |\n| 其他有風險的指令、一直重試、可疑的網頁文字 | 提醒一行，照跑 | 同上 |\n| 把指令藏進腳本或拼字、hook 被整個關掉、Claude Code 舊於 2.1.295 時 hook 壞掉 | 擋不到 | 已知限制 |\n",
+   "| When | What this version does | How far it was tried |\n|---|---|---|\n| A push, or throwing away uncommitted files, without your yes | Stops | A real Claude Code chat was stopped at `git push` and `git clean` (2026-11-04, the version of that day, with permission prompts skipped). Since 6.0 only tried with its input format |\n| Publishing, paying, deleting, reading password files; coding before the brief is agreed; saying done with no check | Stops | Tried with Claude Code's input format; not yet in a real chat since 6.0 |\n| Other risky commands, endless retries, suspicious text in a page | One line, goes on | Same |\n| Commands hidden in a script or put together from pieces, hooks switched off, a broken hook on Claude Code older than 2.1.295 | Not caught | Known limit |\n"],
+ "files": ["它會在專案裡建一個 `DIRECTOR/` 資料夾，在 `CLAUDE.md` 最上面加一段（原內容不動），並在 `.claude/settings.local.json` 加上 hook。小白模式開工前只建 `DIRECTOR/` 和 hook。",
+   "It makes a `DIRECTOR/` folder in the project, adds a section at the top of `CLAUDE.md` (the rest stays as it is) and adds its hooks to `.claude/settings.local.json`. In beginner mode it only makes `DIRECTOR/` and the hooks until work starts."],
+ "words": {
+  "hero": {
+   "tag": ["一張工單走完全程 · Claude Code 版",
+   "ONE ORDER, START TO FINISH · CLAUDE CODE"]
+  }
+ }
+}

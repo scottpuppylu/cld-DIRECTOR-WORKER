@@ -1,6 +1,6 @@
 # 變體版本同步表（VARIANT_SYNC）
 
-本變體（`cld-DIRECTOR-WORKER` `6.0.1+cld.8`）跟隨基板 `6.0.1`（commit `78ba126`；發版標籤 `v6.0.1` 由基板發版時打）。合入新的基板凍結版時，`BASE_COMMIT` 和〈覆寫〉表一起改。
+本變體（`cld-DIRECTOR-WORKER` `6.1.0+cld.9`）跟隨基板 `6.1.0`（commit `c17d9e3`，還沒發版）。合入新的基板凍結版時，`BASE_COMMIT` 和〈覆寫〉表一起改。
 
 檢查（不寫檔、不花額度）：
 
@@ -11,9 +11,9 @@ python -I -X utf8 tools/base_sync_check.py --sync --latest <最新基板版號�
 下面三行由工具讀，格式照抄，只改值：
 
 ```text
-BASE_VERSION = 6.0.1        # 跟的基板版本，要和 BASE_VERSION 檔一樣
-BASE_COMMIT = 78ba126       # 合併進來的基板 commit（7～40 位 hex）
-<!-- 6.0.1：BASE_COMMIT 是合併時的基板 6.0.1 提交；基板發版前再有提交時，合進來後一起改。 -->
+BASE_VERSION = 6.1.0        # 跟的基板版本，要和 BASE_VERSION 檔一樣
+BASE_COMMIT = c17d9e3       # 合併進來的基板 commit（7～40 位 hex）
+<!-- 6.1.0：BASE_COMMIT 是合併時的基板 6.1.0 提交；基板發版前再有提交時，合進來後一起改。 -->
 MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超過就 WARN
 ```
 
@@ -27,12 +27,33 @@ MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超�
 
 | 基板檔 | 為什麼要改 |
 |---|---|
-| `README.md` | Claude Code 變體說明頁（`6.0.1+cld.8`、系列表、新增／沿用／拿掉／跨變體借用／安裝，配合 24 KB 必讀鏈上限） |
+| `START.md` | 給 AI 讀的入口：第 1 節選版本和基板一字不差，第 2 節是 Claude Code 的讀法和安裝，檔案地圖多一列平台說明 |
 | `CHANGELOG.md` | 變體自己的版本歷史（基板原檔完整保存於 `CHANGELOG-upstream.md`） |
-| `VERSION` | 變體版號 `6.0.1+cld.8`（接續 `3.0.0-cld.1` 不歸 1；基板版號在 `BASE_VERSION`） |
+| `VERSION` | 變體版號 `6.1.0+cld.9`（接續 `3.0.0-cld.1` 不歸 1；基板版號在 `BASE_VERSION`） |
 | `.gitleaksignore` | 多兩行：cld 提交 e77952c 裡測試用的假密碼（基板同一份測試資料，提交編號不同） |
 | `tools/setup_project_settings.py` | 把基板的 `--hook` 模式接到 Claude Code 事件的 cld 旗標（`--stop-gate`、`--danger-guard`、`--usage-line`、`--round-guard`、`--pause-hook`、`--rules-load-log`、`--director-no-edit`、`--user-snippet`）；基板原有旗標照舊；基板 KI-476 的時限、壓縮前提醒和子代理檔已併入 |
 
-## 從別的變體借的做法
+## 所屬系列
 
-寫在 `README.md` 的〈跨變體借用〉（目前無），這裡不重寫。
+本變體＝基板 `6.1.0`（`c17d9e3`）＋`adapters/claude/`。五個版本的網址和適合誰用見 `README.md`「選哪一個版本」，版號看各自的發行頁。
+
+## 新增（只有這個變體有）
+
+`adapters/claude/`：hook 接線。
+`README_REPO.json` 寫這個平台自己的字，兩頁和圖由基板的樣板產生（`tools/readme_build.py --write`），不手改。
+
+## 沿用上游（和基板逐位元組相同）
+
+覆寫 5 檔（`CHANGELOG.md`、`VERSION`、`.gitleaksignore`、`tools/setup_project_settings.py`、`START.md`）；其餘全部沿用，理由見 `adapters/claude/BASE_SYNC.json`。
+
+## 拿掉（NOT_PORTED）
+
+無。
+
+## 跨變體借用
+
+無：已併進基板（`CHANGELOG-upstream.md` 3.0.0）。
+
+## 版號規則
+
+基板 `X.Y.Z`；變體 `X.Y.Z+cld.N`，序號接續前一版，不歸 1；舊 `-` 版號仍有效。

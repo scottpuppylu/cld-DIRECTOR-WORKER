@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test of the Claude Code adapter (6.0.1+cld.8). Run from anywhere:
+"""Self-test of the Claude Code adapter (6.1.0+cld.9). Run from anywhere:
 
   python -I -X utf8 adapters/claude/selftest_claude.py [--keep] [--only NAME[,NAME]]
 
@@ -909,15 +909,15 @@ def test_hooks(tmp):
 
 
 def test_beginner_fast_path(tmp):
-    """P1-7: the beginner fast path as README orders it (minimal state, then install lines 1, 2 and 4, then the talk):
+    """P1-7: the beginner fast path as START.md orders it (README.md until 6.1.0, KI-527) (minimal state, then install lines 1, 2 and 4, then the talk):
     the gate is there before the first requirement question, so a product write before the brief passes is blocked.
-    Since the base 3.0.0 merge (B7 README sections, B19 chain budget) README 安裝 gives the order and the commands are
+    Since the base 3.0.0 merge (B19 chain budget) that page gives the order and the commands are
     in adapters/claude/README.md 安裝 (read once, at install time)."""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = (ROOT / "START.md").read_text(encoding="utf-8")
     adapter = (HERE / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     order = "小白模式在快速路徑第 2、3 點之間跑第 1、2、4 行"
-    check("fast path: README runs lines 1, 2, 4 between fast-path points 2 and 3 (before the first question)",
-          order in readme and "`adapters/claude/README.md`「安裝」" in readme)
+    check("fast path: START.md runs lines 1, 2, 4 between fast-path points 2 and 3 (before the first question)",
+          order in start and "`adapters/claude/README.md`「安裝」" in start)
     check("fast path: adapters/claude/README.md 安裝 has the same order and the four lines, line 4 --beginner",
           order in adapter and "## 安裝\n" in adapter and "--tools <專案>/DIRECTOR/tools --beginner\n" in adapter
           and adapter.count("python -I -X utf8 <R>/") == 4)
@@ -3391,7 +3391,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 6.0.1+cld.8", version == "6.0.1+cld.8", version)
+    check("identity: VERSION is 6.1.0+cld.9", version == "6.1.0+cld.9", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -3409,12 +3409,13 @@ def test_identity():
           "draft above it is allowed)",
           released in heads and released.startswith(f"## {base} ")
           and all(coming(l) for l in heads[:heads.index(released)]), heads[:2])
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    check("identity: README has the D8 sections", all(h in readme for h in (
+    sync_page = (ROOT / "VARIANT_SYNC.md").read_text(encoding="utf-8")  # 6.1.0 KI-527: moved here from README.md
+    check("identity: VARIANT_SYNC.md has the D8 sections", all(h in sync_page for h in (
         "## 新增（只有這個變體有）", "## 沿用上游（和基板逐位元組相同）", "## 拿掉（NOT_PORTED）")))
     adapter = (HERE / "README.md").read_text(encoding="utf-8")
-    check("identity: README 安裝 points to the hooks.py install lines in adapters/claude/README.md",
-          "## 安裝" in readme and "`adapters/claude/README.md`「安裝」" in readme
+    start = (ROOT / "START.md").read_text(encoding="utf-8")
+    check("identity: START.md points to the hooks.py install lines in adapters/claude/README.md",
+          "### 在 Claude Code 上" in start and "`adapters/claude/README.md`「安裝」" in start
           and "adapters/claude/hooks.py apply" in adapter and "--beginner" in adapter)
     ci = ROOT / ".github" / "workflows" / "claude-adapter.yml"
     text = ci.read_text(encoding="utf-8") if ci.is_file() else ""
@@ -3475,20 +3476,20 @@ def test_ki_114_after_lock_scope(tmp):
 
 
 def test_ki_115_readme_overrides(tmp):
-    """5.0.0 KI-115 (OMISSIONS B29, cld part): the root README must name every override BASE_SYNC.json registers and
+    """5.0.0 KI-115 (OMISSIONS B29, cld part): the sync page must name every override BASE_SYNC.json registers and
     where the reasons are, and its series section must name the base commit BASE_SYNC.json pins (it named 6ed4b2d while
     BASE_SYNC said 6d4730d). cld uses the base selftest hook point, so tools/selftest.py is not an override."""
     root = HERE.parent.parent
     sync = json.loads((HERE / "BASE_SYNC.json").read_text(encoding="utf-8"))
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    up = readme.split("\n## 沿用上游", 1)[-1].split("\n## ", 1)[0]
+    page = (root / "VARIANT_SYNC.md").read_text(encoding="utf-8")  # 6.1.0 KI-527: moved here from README.md
+    up = page.split("\n## 沿用上游", 1)[-1].split("\n## ", 1)[0]
     missing = [name for name in sync["overrides"] if f"`{name}`" not in up]
     check("ki115: 沿用上游 names every override of BASE_SYNC.json", not missing, missing)
     check("ki115: ... with the count and BASE_SYNC.json as the place of the reasons",
           f"覆寫 {len(sync['overrides'])} 檔" in up and "`adapters/claude/BASE_SYNC.json`" in up, up[:300])
     check("ki115: tools/selftest.py is not an override (the base hook point runs selftest_claude.py)",
           "tools/selftest.py" not in sync["overrides"], list(sync["overrides"]))
-    series = readme.split("\n## 所屬系列", 1)[-1].split("\n## ", 1)[0]
+    series = page.split("\n## 所屬系列", 1)[-1].split("\n## ", 1)[0]
     check("ki115: the series section names the base commit BASE_SYNC.json pins", f"`{sync['base_commit'][:7]}`" in series,
           series[:200])
     code, out, err = run([TOOLS / "readme_check.py", "--repo", root])
@@ -3611,7 +3612,7 @@ def test_ki_118_dw6_bypass_permissions(tmp):
         deployed.write_bytes(saved)
 
 
-BEGINNER_CHAIN = ("README.md", "BOOTSTRAP.md", "docs/01_roles_authority.md", "docs/03_communication.md",
+BEGINNER_CHAIN = ("START.md", "BOOTSTRAP.md", "docs/01_roles_authority.md", "docs/03_communication.md",
                   "docs/06_resume_lossless.md", "docs/08_safety_rules.md", "docs/12a_before_brief.md")
 
 
@@ -3619,15 +3620,15 @@ def test_ki_066_must_read_margin_crlf_2k(tmp):
     """5.0.0 KI-066 (OMISSIONS C15, WO-410-34 cld part): the beginner must-read chain had 1,032 B free when measured
     with CRLF line ends (a Windows checkout with core.autocrlf), below the Director's 2 KB ruling. Expected values:
     the ruling (free >= 2,048 B under memory_size_check.py's default 24,576 B limit, every file converted to CRLF);
-    the chain is the one the start prompt point 1 names (README, BOOTSTRAP, docs/01, 03, 06, 08, 12a in beginner
-    mode) plus the DW section of templates/CLAUDE_PROJECT_SECTION.md and what it imports."""
+    the chain is the one START.md section 2 point 1 names (itself, BOOTSTRAP, the 每輪必讀 docs of its map, 12a in
+    beginner mode; the README prompt named them until 6.1.0, KI-527) plus the DW section of templates/CLAUDE_PROJECT_SECTION.md and what it imports."""
     root = HERE.parent.parent
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    prompt = readme.split("1. 依序讀", 1)[-1].split("\n2.", 1)[0]
-    named = [rel for rel in BEGINNER_CHAIN if pathlib.PurePosixPath(rel).stem.split("_")[0] in prompt
-             or pathlib.PurePosixPath(rel).name in prompt]
-    check("ki066: the measured files are the ones start prompt point 1 names", len(named) == len(BEGINNER_CHAIN),
-          sorted(set(BEGINNER_CHAIN) - set(named)))
+    start = (root / "START.md").read_text(encoding="utf-8")
+    point1 = start.split("1. 總監只讀這條鏈", 1)[-1].split("\n2.", 1)[0]
+    resident = re.findall(r"^\| `(docs/[^`]+)` \|.*\*\*每輪必讀\*\*", start, re.M)
+    check("ki066: the measured files are the ones START.md names",
+          all(word in point1 for word in ("本檔", "`BOOTSTRAP.md`", "每輪必讀", "`docs/12a`"))
+          and BEGINNER_CHAIN == ("START.md", "BOOTSTRAP.md", *resident, "docs/12a_before_brief.md"), [point1[:200], resident])
     crlf = tmp / "ki066-crlf"
     rules = ["templates/CLAUDE_PROJECT_SECTION.md", "templates/AGENTS.md"]
     for rel in (*BEGINNER_CHAIN, *rules):
