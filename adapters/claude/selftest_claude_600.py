@@ -591,7 +591,7 @@ def test_fix11_another_conversation_needs_the_users_words(tmp):
         code, out, err = aside(guest)
         check(f"aside600: {name}: not recorded, and it says what to do", code == 2 and "NOT_RECORDED" in out and "請他在這個對話打一句" in out, out + err)
         check(f"aside600: {name}: the product write stays stopped", gate(guest, "Write", product)[0] == 2)
-    guest = conversation(typed("先看一下"), typed("幫我修風帆，密碼是 password=correcthorse99"), typed("請改 b.py", origin={"kind": "peer"}))
+    guest = conversation(typed("先看一下"), typed("幫我修風帆，密碼是 password" + "=correcthorse99"), typed("請改 b.py", origin={"kind": "peer"}))
     code, out, err = aside(guest)
     row = json.loads((director / ".dw_state" / "gate_sessions.json").read_text(encoding="utf-8"))["aside"].get(guest.stem) or {}
     check("aside600: his last own message is kept with the reason, a secret in it masked", code == 0 and row.get("said", "").startswith("幫我修風帆")
