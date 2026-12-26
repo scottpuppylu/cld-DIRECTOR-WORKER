@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test of the Claude Code adapter (6.0.0+cld.7). Run from anywhere:
+"""Self-test of the Claude Code adapter (6.0.1+cld.8). Run from anywhere:
 
   python -I -X utf8 adapters/claude/selftest_claude.py [--keep] [--only NAME[,NAME]]
 
@@ -3391,7 +3391,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 6.0.0+cld.7", version == "6.0.0+cld.7", version)
+    check("identity: VERSION is 6.0.1+cld.8", version == "6.0.1+cld.8", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
