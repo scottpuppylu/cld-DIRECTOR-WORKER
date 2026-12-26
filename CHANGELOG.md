@@ -4,7 +4,7 @@
 
 ## 6.0.1+cld.8 — 2026-12-26
 
-跟上基板 DIRECTOR-WORK 6.0.1（commit `ef89140`）。PATCH：雲端測試瘦身，發版會停下的事都在推送之前先問。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.1 段；cld 自己的部分是雲端測試（KI-506）。
+跟上基板 DIRECTOR-WORK 6.0.1（commit `b19899c`）。PATCH：雲端測試瘦身，發版會停下的事都在推送之前先問。基板的改動見 `CHANGELOG-upstream.md` 的 6.0.1 段；cld 自己的部分是雲端測試（KI-506）。
 
 起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.0+cld.7。
 
