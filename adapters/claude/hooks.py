@@ -77,9 +77,10 @@ check, once (P1-6), because a hook that answers right in a test may still never 
     so that line is a NOTE, not a WARN (5.0.0 C4S); every other check is the same;
   - the post-checkout hook of step 4: missing or pointing at other tools is a FAIL (NO_WT_HOOK / STALE_WT_HOOK); the
     project's own hook or core.hooksPath is a WARN.
-Time limits (6.0.0, KI-432): every hook of this pack has "timeout" (setup_project_settings.shell_settings: 90 seconds for the
+Time limits (6.0.0, KI-432): every hook of this pack has "timeout" (setup_project_settings.SECONDS: 90 seconds for the
 guards, 60 for the others; Claude Code's own default is 600, and a stuck guard held every call that long). check reads one
-without it as MISSING, apply adds it; the project's own hooks stay as they are.
+without it as MISSING, apply adds it; the project's own hooks stay as they are. The PreCompact entry that comes with
+--resume-inject (KI-476) is an entry like any other: apply, check and a new worktree take it along.
 Quoting (5.0.0, KI-205): a word of a hook command that holds $, ` or a backslash is written in single quotes
 ('\\'' for an apostrophe), every other word in double quotes as before (setup_project_settings.shell_command): the
 hook shell (sh; Git Bash on Windows) expands $ and ` inside double quotes, so a project under a folder named `a$b` ran

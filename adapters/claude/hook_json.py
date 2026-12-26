@@ -239,6 +239,16 @@ def rank(line):
     return 0 if line.startswith("NOT_CHECKED") else 2 if line.startswith("~ ") else 1
 
 
+def parts(line):
+    """6.0.0 (KI-486): what of a stop_gate.py line is for the model, one thing each, as stop_gate.py puts it in the box itself: without the reason
+    why the turn may end, which is for the user only. Another line is one thing."""
+    found = re.match(r"STOP_GATE: (?:BLOCK|REMIND) (\(already blocked once\) )?(.+)", line)
+    if not found:
+        return [line]
+    rows = [row.strip() for row in found[2].split(" | ") if row.strip()]
+    return rows if found[1] or line.startswith("STOP_GATE: BLOCK") or len(rows) < 2 else rows[1:]
+
+
 def stop_answer(call, tool, lines):
     """The answer of a Stop with reminder LINES (see the top of this file); with none, the box forgets the old ones."""
     session, (box, state) = str(call.get("session_id") or "-"), mailbox(call, tool)
@@ -247,12 +257,12 @@ def stop_answer(call, tool, lines):
     entries = box.read_box(state) if box else {}
     handed = "\n".join(e.get("text", "") for e in (entries.get(mine) or {}, entries.get(base) or {})
                        if session in (e.get("given") or []))
-    tell(box, state, session, [line for line in lines if line in handed])
+    tell(box, state, session, [line for line in lines if line in handed or all(row in handed for row in parts(line))])
     known = told(state, session) if state is not None else []
     fresh = [line for line in lines if keys(line)[1] not in known]
     now = [] if call.get("stop_hook_active") is True else fresh[:MOST_LINES]
     wait = [line for line in lines if line not in now and keys(line)[0] not in known]
-    kept = keep(box, state, session, mine, base, wait, bool(now))
+    kept = keep(box, state, session, mine, base, wait, bool(now), known)
     if wait and not kept and call.get("stop_hook_active") is not True:
         now, wait = fresh, []
     tell(box, state, session, now)
@@ -266,8 +276,9 @@ def stop_answer(call, tool, lines):
     return value
 
 
-def keep(box, state, session, mine, base, wait, now_given):
-    """Put WAIT in the box for the next tool call. True when it is there (or there is nothing to put)."""
+def keep(box, state, session, mine, base, wait, now_given, known=()):
+    """Put WAIT in the box for the next tool call, without what is there already or was in the reason of a block (KNOWN). True when it is
+    there (or there is nothing to put)."""
     if box is None:
         return not wait
     try:
@@ -275,7 +286,7 @@ def keep(box, state, session, mine, base, wait, now_given):
         if now_given and base:
             box.given(state, session, [base])  # told now, or in WAIT below
             there = ""
-        left = "\n".join(line for line in wait if line.split(" ", 2)[-1].strip() not in there)
+        left = "\n".join(line for line in wait if any(row not in there and keys(row)[0] not in known for row in parts(line)))
         box.post(state, mine, BOX_HEAD + left if left else "", session=session)
         return not left or left[:200] in (box.read_box(state).get(mine) or {}).get("text", "")
     except Exception:  # noqa: BLE001 - the caller says that it is not kept
@@ -316,6 +327,8 @@ def answer(event, code, out, err, call, argv):
     if code == 2:
         reason = "\n".join(part for part in (err.strip(), "\n".join(notes)) if part) or "blocked (the tool gave no reason)"
         if event == "Stop":
+            session, (box, state) = str(call.get("session_id") or "-"), mailbox(call, argv[0])
+            tell(box, state, session, [row for line in reason.splitlines() for row in parts(line)])  # the model reads this now
             return {"decision": "block", "reason": reason}
         return pre_answer(permissionDecision="deny", permissionDecisionReason=reason)
     if event == "Stop":
