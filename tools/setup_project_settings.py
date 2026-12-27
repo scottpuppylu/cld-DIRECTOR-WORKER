@@ -329,8 +329,8 @@ def runs_more(hook, script):
     the poll hint): it names a second .py file. Such an entry is in place for each of them and is never taken out."""
     command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
     # cld: script may be a mark (a file name and its options); hook_json.py only changes the form of an answer, safe_hook_guard.py and fast_start.py only start a program
-    own = {HOOK_JSON.name, SAFE.name, FAST.name, *re.findall(r"[\w.-]+\.py(?![\w.])", script)}
-    return script in command and not is_both(command) and bool(set(re.findall(r"[\w.-]+\.py(?![\w.])", command)) - own)
+    own = {HOOK_JSON.name, SAFE.name, *re.findall(r"[\w.-]+\.py(?![\w.])", script)}
+    return script in command and not is_both(command) and bool(set(re.findall(r"[\w.-]+\.py(?![\w.])", command)) - own - {script, FAST.name})
 
 
 def together(data, event, script):

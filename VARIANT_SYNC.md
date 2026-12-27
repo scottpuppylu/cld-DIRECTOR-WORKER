@@ -33,6 +33,8 @@ MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超�
 | `.gitleaksignore` | 多兩行：cld 提交 e77952c 裡測試用的假密碼（基板同一份測試資料，提交編號不同） |
 | `tools/setup_project_settings.py` | 把基板的 `--hook` 模式接到 Claude Code 事件的 cld 旗標（`--stop-gate`、`--danger-guard`、`--usage-line`、`--round-guard`、`--pause-hook`、`--rules-load-log`、`--director-no-edit`、`--user-snippet`）；基板原有旗標照舊；基板 KI-476 的時限、壓縮前提醒和子代理檔已併入 |
 | `tools/selftests/test_b20_doctor.py` | KI-560：這一組核對的是基板自己的說法，`doctor.py` 要不看這個平台的 `VARIANT.json` 來問（其他組早就這樣做）；只改一行，等基板收進去就拿掉 |
+| `tools/selftests/test_b20_suggested.py` | `dw.py done`、`dw.py pretest` 會跑專案自己的檢查，初衷卡核准前照舊等；等基板收進去就拿掉 |
+| `tools/selftests/test_f610_hooks.py` | KI-517：收工前那一筆經過 `hook_json.py`，由它用 `fast_start.py` 啟動，測試照這個寫法讀；等基板收進去就拿掉 |
 
 ## 所屬系列
 
@@ -45,7 +47,7 @@ MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超�
 
 ## 沿用上游（和基板逐位元組相同）
 
-覆寫 5 檔（`CHANGELOG.md`、`VERSION`、`.gitleaksignore`、`tools/setup_project_settings.py`、`START.md`）；其餘全部沿用，理由見 `adapters/claude/BASE_SYNC.json`。
+覆寫 8 檔（`CHANGELOG.md`、`VERSION`、`.gitleaksignore`、`tools/setup_project_settings.py`、`START.md`，和等基板收進去就拿掉的三個測試檔 `tools/selftests/test_b20_doctor.py`、`tools/selftests/test_b20_suggested.py`、`tools/selftests/test_f610_hooks.py`）；其餘全部沿用，理由見 `adapters/claude/BASE_SYNC.json`。
 
 ## 拿掉（NOT_PORTED）
 

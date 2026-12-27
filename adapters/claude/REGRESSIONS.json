@@ -630,6 +630,14 @@
       "suite": "adapters/claude/selftest_claude_600.py"
     },
     {
+      "name": "test_ki_517_cld_the_tool_behind_the_wrapper_starts_the_short_way",
+      "ki": "KI-517",
+      "added": "6.1.0",
+      "expect": "hook_json.py starts its tool with the fast_start.py beside it, with the same options and the same answer; without that file the tool is started directly",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
       "name": "test_ki_535_cld_the_whole_call_is_told",
       "ki": "KI-535",
       "added": "6.1.0",

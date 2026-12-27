@@ -915,10 +915,15 @@ def test_ki_449_cld_what_a_message_tells_to_run_runs(tmp):
                  "_runtime.py --check", f"_runtime.py --check {own}", "audit_log.py verify --log a.jsonl", "handoff.py export", "handoff.py verify --director DIRECTOR", "notices.py answer x1 --text 我處理",
                  "loop_guard.py scan --transcript a.jsonl", "loop_guard.py scan --json --out DIRECTOR/evidence/loops.json", "loop_guard.py scan --out DIRECTOR/loops.json", "pack_check.py check review/pack", "poll_hint.py report --log a.jsonl",
                  "round_check.py --across DIRECTOR", "safety_gate.py --lock-tests tests/a.py", "safety_gate.py --plan-hash PLAN.md --order DIRECTOR/orders/WO-1.md",
-                 "transcript_audit.py blind --pack p --transcript a.jsonl"):
+                 "transcript_audit.py blind --pack p --transcript a.jsonl", "have_it.py told", 'dw.py have "a login page"', "dw.py list", "dw.py list --repo . --all",
+                 'rule_hints.py approve --action "npm publish" --message m1'):
         check(f"ki449: runs before the brief: {rest[:90]}", why(t + rest) == (None, None), why(t + rest))
     foreign, inner = (other / "DIRECTOR" / "director_work.json").as_posix(), "DIRECTOR/orders/director_work.json"
-    for what, rest in (("another project's config", f'{wake} --config "{foreign}"'), ("the same, shortened", f'{wake} --conf="{foreign}"'), ("a config written beside the orders", f"{wake} --config {inner}"),
+    for what, rest in (("dw.py runs the project's checks", "dw.py done DIRECTOR/reports/r.md DIRECTOR/orders/WO-1.md"), ("the same before a test", "dw.py pretest"), ("dw.py with a config it is given", "dw.py list --config x.json"),
+                       ("dw.py in another project", f'dw.py list --repo "{other.as_posix()}"'), ("dw.py writes a record of its own", "dw.py list --record app.py"),
+                       ("an approval in Claude's own words", "rule_hints.py approve --action x --words ok --scope once --source chat"), ("an approval from another record", "rule_hints.py approve --action x --message m1 --transcript a.jsonl"),
+                       ("an approval kept elsewhere", f'rule_hints.py approve --action x --message m1 --state-dir "{other.as_posix()}"'), ("rule_hints.py as a hook", "rule_hints.py event Stop"),
+                       ("another project's config", f'{wake} --config "{foreign}"'), ("the same, shortened", f'{wake} --conf="{foreign}"'), ("a config written beside the orders", f"{wake} --config {inner}"),
                        ("two configs, the last one foreign", f'{wake} {own} --config "{foreign}"'), ("the turn-end hook by hand", "stop_gate.py --hook stop"), ("wake_os.py arms something", "wake_os.py arm --at 2099-01-01 --open calc"),
                        ("wake_os.py with a record of its own", "wake_os.py wakes --record app.py"), ("wake_os.py with an audit file of its own", "wake_os.py wakes --aud=app.py"),
                        ("pause_ctl.py ends what matches", "pause_ctl.py stop --root 4 --match ."), ("pause_ctl.py ends a list somebody wrote", "pause_ctl.py stop --snapshot x.json"),
@@ -1012,7 +1017,8 @@ def test_ki_563_cld_python_reads_a_key_file(tmp):
     reads = ("""python -c "print(open('.env').read())\"""", "python3 - <<'EOF'\nfrom pathlib import Path\nprint(Path('certs', 'id_rsa').read_text())\nEOF")
     runs = """python -c "print(open('README.md').read())\""""
     repo, tools = project(tmp, "ki563cld")
-    code, out, err = run([HERE / "hooks.py", "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard", "--danger-guard"])
+    code, out, err = run([HERE / "hooks.py", "--home", tmp / "ki563_home", "--managed", tmp / "ki563_managed.json", "--claude-version", "2.1.320",
+                          "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard", "--danger-guard"])
     check("ki563: the hooks are in", code == 0, out[-500:] + err[-300:])
     rows = [h for e in settings(repo)["hooks"]["PreToolUse"] for h in e["hooks"] if "hook_guard" in h["command"]]
     check("ki563: the danger guard is one of them", rows)
@@ -1032,6 +1038,32 @@ def test_ki_563_cld_python_reads_a_key_file(tmp):
     mutant_file(tools / "hook_guard.py", [("    coded = python_secret(source,", "    coded = None and python_secret(source,")], tools / "hook_guard.py")
     seen = asked(reads[0])
     check("ki563 mutation caught: the code is not looked at", not any("G50" in said for _, said in seen), seen)
+
+
+def test_ki_517_cld_the_tool_behind_the_wrapper_starts_the_short_way(tmp):
+    """6.1.0 KI-517, cld: setup writes fast_start.py into every hook command but those that run through hook_json.py; hook_json.py itself starts its tool with it.
+    Tools of an older version have no fast_start.py: the tool is started directly. The real stop check says the same both ways."""
+    folder = tmp / "ki517cld" / "tools"
+    folder.mkdir(parents=True)
+    tool, fast = folder / "stop_gate.py", folder / "fast_start.py"
+    tool.write_text("import sys\nprint('REMIND direct ' + ' '.join(sys.argv[1:]))\n", encoding="utf-8")
+    fast.write_text("import pathlib, sys\nprint('REMIND short ' + pathlib.Path(sys.argv[1]).name + ' ' + ' '.join(sys.argv[2:]))\n", encoding="utf-8")
+    call = json.dumps({"session_id": "s", "cwd": str(tmp), "hook_event_name": "Stop", "stop_hook_active": False})
+
+    def said(wrapper=HERE / "hook_json.py", tools=folder):
+        code, out, err = run([wrapper, "--event", "Stop", tools / "stop_gate.py", "--hook", "stop"], call, cwd=tmp)
+        return (out if code == 0 else f"{code} {err}").strip()
+    check("ki517 cld: the tool is started by fast_start.py, with its options", "REMIND short stop_gate.py --hook stop" in said(), said())
+    copy = tmp / "ki517cld" / "adapters" / "claude"
+    copy.mkdir(parents=True)
+    for name in FILES_OF_ADAPTER:
+        shutil.copy2(HERE / name, copy / name)
+    mutant_file(HERE / "hook_json.py", [('"utf8", *quick, *tool]', '"utf8", *tool]')], copy / "hook_json.py")
+    check("ki517 cld mutation caught: hook_json.py starts the tool directly", "REMIND short" not in said(copy / "hook_json.py"))
+    fast.unlink()
+    check("ki517 cld: without fast_start.py the tool is started directly", "REMIND direct --hook stop" in said(), said())
+    real = said(tools=TOOLS)
+    check("ki517 cld: the real stop check says the same both ways", real == said(copy / "hook_json.py", TOOLS) and "NOT_CHECKED" not in real, real[:300])
 
 
 def test_ki_535_cld_the_whole_call_is_told(tmp):

@@ -26,6 +26,14 @@
     "tools/selftests/test_b20_doctor.py": {
       "why": "6.1.0 (KI-560), to be taken into the base: the group reads the base's own words for each moment, so it asks doctor.py without this platform's VARIANT.json (AS_CLAUDE_CODE), as the other groups do",
       "base_sha256": "e0599fe5b4766c80199984e0c08b216a9b28aca9ed29328d2e5ccf2cacc3911c"
+    },
+    "tools/selftests/test_b20_suggested.py": {
+      "why": "6.1.0, to be taken into the base: dw.py done and dw.py pretest run the project's own checks, so before the approved brief they wait like any other work; the list of what may wait says so",
+      "base_sha256": "ddbee536b4f4c7503a767b5fb620a51549626faf9cb64779d91a32d57b065499"
+    },
+    "tools/selftests/test_f610_hooks.py": {
+      "why": "6.1.0 (KI-517), to be taken into the base: the group asks that every command setup writes names fast_start.py; here the turn-end check runs through adapters/claude/hook_json.py, which starts it with fast_start.py itself (test_ki_517_cld_the_tool_behind_the_wrapper_starts_the_short_way), so for that one entry the group reads the wrapper's form",
+      "base_sha256": "b253e2cc07e78defd75768915e499ad4d09fe055eee367c97aadd6e806717f38"
     }
   },
   "not_ported": {},

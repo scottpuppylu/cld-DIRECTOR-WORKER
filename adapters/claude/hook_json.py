@@ -364,7 +364,8 @@ def main(argv):
         value = broken(event, call, tool, "找不到檔案")
     else:
         try:
-            child = subprocess.Popen([sys.executable, "-I", "-X", "utf8", *tool], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            quick = [str(p) for p in [pathlib.Path(tool[0]).with_name("fast_start.py")] if p.is_file()]  # 6.1.0 KI-517: the same tool, sooner
+            child = subprocess.Popen([sys.executable, "-I", "-X", "utf8", *quick, *tool], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as error:
             value = broken(event, call, tool, f"啟動不了：{type(error).__name__}")
         else:
