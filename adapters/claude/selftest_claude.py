@@ -4552,7 +4552,11 @@ def test_ki_178_cld_reminders_reach_claude(tmp):
           (code, context, err[-200:]))
     brief.write_text(SPEC_OK, encoding="utf-8")
     code, out, err, _ = chat_approve(brief, tools)
-    code, context, err = call("Write", {"file_path": str(repo / "src" / "a.py")})
+    # 6.1.0 (KI-559, H-559): the first new script of a conversation brings the list of what is there. The path is the long one: under the 8.3 name of a
+    # temporary folder the base takes the file for one that is thrown away again
+    code, context, err = call("Write", {"file_path": str(repo.resolve() / "src" / "count.py"), "content": "print(1)\n"})
+    check("ki559 cld: the first new script brings the list of what is there to Claude, and is not stopped", code == 0 and context.startswith("現成的") and "dw.py have" in context, (code, context[:300], err[-300:]))
+    code, context, err = call("Write", {"file_path": str(repo.resolve() / "src" / "a.py")})
     check("ki178 cld: the brief approved in the chat, a write goes ahead with no reminder", code == 0 and not context,
           (code, context, err[-300:]))
     code, context, err = call(*start, transcript="c3l5_round_event.jsonl")

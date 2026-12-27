@@ -271,6 +271,7 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 | 子代理做太久 H-425 | 同上，看 `agent_id` 和 `<session>/subagents/agent-<id>.jsonl` | 子代理下一次呼叫工具時自己收到；總監下一次呼叫工具時收到一份（信箱） | 模擬（`test_ki_425_…`） |
 | 他說過的話和這次要做的是同一件事 H-542、已經有很像的規則或工具 H-540、一樣的工作交辦過 H-543、有沒有更好的做法 H-545（6.1.0，KI-540、KI-545） | `rule_hints.py` 的 `before_work()`，由守門 `hook_guard.py` 叫（一般和小白模式都會） | PreToolUse：第一次停下，理由 Claude 看得到；同一個動作再做一次就過 | 基板的測試；這裡沒有另外測 |
 | 他以前怎麼說過這件事、專案裡已經有什麼 H-544 | 使用者說話時 `lang_check.py --hook prompt`；動作前 `hook_guard.py` | UserPromptSubmit 的純文字；PreToolUse `additionalContext` | 基板的測試；這裡沒有另外測 |
+| 開始做新東西前先看「現成的」清單 H-559（6.1.0，KI-559）：新的程式或表格、計畫、交給別人的工作 | `rule_hints.py`（動作前） | `spec_gate_hook.py` 或 `hook_guard.py`（`--danger-guard`）的 PreToolUse `additionalContext`，先跑到的那支送：一個對話給一次整份清單，之後每輪最多提醒一句；不擋 | 模擬（`test_ki_178_cld_reminders_reach_claude`） |
 | 剛寫好的回報檢查出什麼 H-522 | `rule_hints.py`（寫完在背景查，停下時說） | 同「到期沒查」那一列的 Stop | 基板的測試；這裡沒有另外測 |
 | 訊息太多、時間寫錯、派工沒查重、該自己決定的、設計改了沒查外面、規則檔讀不到東西、工作中途語言跑掉、日期沒依據：H-178M、H-179、H-180D、H-183、H-403、H-420、H-355、H-400 | `rule_hints.py`（動作後；`audit_log.py` 叫它，沒裝 `--audit` 時 `post_tool_hook.py` 自己叫） | `post_tool_hook.py` 的 PostToolUse `additionalContext` | 模擬 |
 | 總監自己改了專案的檔，沒有工單、或工單改過後沒再檢查：H-455 | `rule_hints.py`（動作後和停下時） | 動作後：`post_tool_hook.py` 的 `additionalContext`；停下時同下一列。同一張工單只說一次 | 模擬 |
