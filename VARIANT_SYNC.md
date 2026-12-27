@@ -30,7 +30,7 @@ MAX_BEHIND_MINOR = 1        # 最新基板多出幾個 MINOR 還算可以；超�
 | `START.md` | 給 AI 讀的入口：第 1 節選版本和基板一字不差，第 2 節是 Claude Code 的讀法和安裝，檔案地圖多一列平台說明 |
 | `CHANGELOG.md` | 變體自己的版本歷史（基板原檔完整保存於 `CHANGELOG-upstream.md`） |
 | `VERSION` | 變體版號 `6.1.0+cld.9`（接續 `3.0.0-cld.1` 不歸 1；基板版號在 `BASE_VERSION`） |
-| `.gitleaksignore` | 多兩行：cld 提交 e77952c 裡測試用的假密碼（基板同一份測試資料，提交編號不同） |
+| `.gitleaksignore` | 多兩行：cld 提交 e77952c 裡測試用的假密碼（基板同一份測試資料，提交編號不同）；再多六行：e183add、69f41c9 的測試用假值，掃整段歷史才看得到 |
 | `tools/setup_project_settings.py` | 把基板的 `--hook` 模式接到 Claude Code 事件的 cld 旗標（`--stop-gate`、`--danger-guard`、`--usage-line`、`--round-guard`、`--pause-hook`、`--rules-load-log`、`--director-no-edit`、`--user-snippet`）；基板原有旗標照舊；基板 KI-476 的時限、壓縮前提醒和子代理檔已併入 |
 
 ## 所屬系列

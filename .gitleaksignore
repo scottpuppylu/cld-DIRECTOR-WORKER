@@ -22,3 +22,15 @@ e77952c53e617c921e3184ef1a629989ec37ffb8:tools/selftest.py:generic-api-key:42797
 e77952c53e617c921e3184ef1a629989ec37ffb8:tools/selftest.py:generic-api-key:42798
 # curl-auth-header: selftest transcript fixture (synthetic value, host x.test), commit 02e3946
 02e394671f95747aa7129ef4b8f3efeab1bfb052:tools/selftest.py:curl-auth-header:28144
+# curl-auth-header: selftest transcript fixture (synthetic value, host x.test), commit e183add (cld)
+e183add343e36fd79727617a3b94f57a763f54c2:tools/selftest.py:curl-auth-header:28175
+# curl-auth-user: selftest masking fixture (synthetic value SYNTHUSERTAIL), commit 69f41c9 (cld)
+69f41c986152fb7fd5b39f6179620369e32fa0dc:tools/selftest.py:curl-auth-user:8443
+# curl-auth-user: selftest masking fixture (synthetic value SYNTHCURLUTAIL), commit 69f41c9 (cld)
+69f41c986152fb7fd5b39f6179620369e32fa0dc:tools/selftest.py:curl-auth-user:8444
+# generic-api-key: selftest masking fixture: the first bytes every OpenSSH key file has, no key, commit 69f41c9 (cld)
+69f41c986152fb7fd5b39f6179620369e32fa0dc:tools/selftest.py:generic-api-key:1866
+# generic-api-key: no secret: a made-up record name in a database query of the selftest, commit 69f41c9 (cld)
+69f41c986152fb7fd5b39f6179620369e32fa0dc:tools/selftest.py:generic-api-key:7497
+# curl-auth-header: selftest masking fixture (synthetic value SYNTHETIC_BEARER_TAIL), commit 69f41c9 (cld)
+69f41c986152fb7fd5b39f6179620369e32fa0dc:tools/selftest.py:curl-auth-header:8368
