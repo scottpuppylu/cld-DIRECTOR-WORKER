@@ -154,6 +154,32 @@ def test_ki_586_cld_a_changed_record_is_no_yes(tmp):
     check("ki586: recorded again, it goes", went, said[-600:])
 
 
+def test_ki_588_cld_both_entries_know_the_cleaner(tmp):
+    """KI-588, cld: installed with --session-map and --danger-guard, the conversation that cleans up was let through by one entry and stopped by the other,
+    which had no --sessions. Both get the same file now. Another conversation is stopped, and what is on the protected list nobody deletes."""
+    listed = tmp / "ki588-sessions.json"
+    listed.write_text(json.dumps({"schema_version": 1, "default": "worker", "sessions": {"s-clean": {"profile": "cleaner", "name": "cleaner"}}, "protected": [f"{(tmp / 'ki588' / 'keep').resolve().as_posix()}/**"]}), encoding="utf-8")
+    repo, _, _ = cld_hooks_project(tmp, "ki588", "--runtime-guard", "--danger-guard", "--guard-mode", "block", "--session-map", str(listed))
+    for name in ("old_data", "keep"):
+        (repo / name).mkdir()
+        (repo / name / "a.txt").write_text("x\n", encoding="utf-8")
+    guards = [c for c in commands(settings(repo), "PreToolUse") if "hook_guard.py" in c]
+    with_file = [c for c in guards if f'--sessions "{listed.resolve().as_posix()}"' in c or f"--sessions {listed.resolve().as_posix()}" in c]
+    check("ki588: both guard entries are there and get the same file", len(guards) == 2 and with_file == guards, guards)
+    env = {k: v for k, v in os.environ.items() if k not in ("DW_SESSION_ROLE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID")}
+
+    def stopped(session, line, entries):
+        """What the entries say that stop LINE in SESSION."""
+        call = {"hook_event_name": "PreToolUse", "session_id": session, "cwd": str(repo), "tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": line}}
+        done = [subprocess.run(shlex.split(c), input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=repo, env=env) for c in entries]
+        return [d.stdout + d.stderr for d in done if d.returncode or '"deny"' in d.stdout or '"ask"' in d.stdout]
+    check("ki588: the cleaner deletes, neither entry stops it", stopped("s-clean", "rm -rf old_data", guards) == [], stopped("s-clean", "rm -rf old_data", guards))
+    check("ki588: any other conversation is stopped", len(stopped("s-other", "rm -rf old_data", guards)) >= 1)
+    check("ki588: the protected folder: both stop the cleaner too", len(stopped("s-clean", "rm -rf keep", guards)) == 2, stopped("s-clean", "rm -rf keep", guards))
+    danger = [re.sub(r' --sessions (?:"[^"]*"|\S+)', "", c) for c in guards if "--hook pre-tool" in c]
+    check("ki588 mutant killed: without the file the second entry stops the cleaner", len(danger) == 1 and len(stopped("s-clean", "rm -rf old_data", danger)) == 1, danger)
+
+
 def test_ki_496_cld_a_default_install_hears_the_no(tmp):
     """KI-496, cld: he said yes to a push in one conversation and takes it back in another. The base names that yes at once through
     lang_check.py --hook prompt, an entry only --lang-hook writes; installed by the lines of adapters/claude/README.md nobody told Claude, it said

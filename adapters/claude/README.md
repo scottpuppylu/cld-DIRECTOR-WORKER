@@ -192,7 +192,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 | `--resume-inject` | SessionStart：`resume_inject.py`、`handoff.py takeover --hook`；PreCompact：`resume_inject.py`（6.0.0，KI-476）。設定檔開著時，`--no-resume-inject` 這次不裝並拿掉這三筆 |
 | `--lang-hook` | Stop：`lang_check.py --hook stop`；UserPromptSubmit：`lang_check.py --hook prompt` |
 | `--stop-gate` | Stop：`hook_json.py --event Stop` 包 `stop_gate.py --hook stop`，排在 lang_check 後面 |
-| `--danger-guard` | PreToolUse（matcher `*`）：`hook_guard.py --hook pre-tool --hook-format pretool-json`（5.0.0 C4S KI-262：提醒放進 `additionalContext` 才到得了 Claude，擋下是 `permissionDecision: deny`）。舊的 hook_guard 項目（`--hooks`、`--guard-profile`）是另一筆，不動。`hooks.py apply --beginner` 自動加這個旗標 |
+| `--danger-guard` | PreToolUse（matcher `*`）：`hook_guard.py --hook pre-tool --hook-format pretool-json`（5.0.0 C4S KI-262：提醒放進 `additionalContext` 才到得了 Claude，擋下是 `permissionDecision: deny`）。舊的 hook_guard 項目（`--hooks`、`--guard-profile`）是另一筆，不動。`hooks.py apply --beginner` 自動加這個旗標。有給 `--session-map` 時，這一筆帶同一份 `--sessions`，兩個守門項目認得同一個清理對話（6.1.0，KI-588） |
 | `--usage-line` | PreToolUse（matcher `*`）：`hook_json.py --event PreToolUse` 包 `usage_line.py --hook pre-tool`；statusLine：`usage_line.py record`。已經有別的 statusLine 就不換掉，印 `STATUSLINE` |
 | `--pause-hook FLAG` | PreToolUse（matcher `*`）：`pause_ctl.py hook pre-tool --flag FLAG`，總監的 worktree 不裝 |
 | `--rules-load-log [FILE]` | InstructionsLoaded：`doctor.py --rules-load-record FILE`；有 `runtime.rules_load.sessions_log` 時，SessionStart 也記一筆 |
@@ -255,7 +255,7 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 
   被擋下的呼叫只回擋下的理由，不附提醒。它要問的 `rule_hints.py` 壞掉時說 `NOT_CHECKED`，不擋（6.0.0）。KI-018 降級核對的說明也改走這條路；以前印成純文字，Claude 看不到。
 - PostToolUse：`post_tool_hook.py` 把基板 audit_log 印的 HINT 行（例如跨 session 訊息超過上限的 H-178M）轉成 `additionalContext`。沒有 `--audit` 時，它自己問 `rule_hints`。紀錄、外來指令掃描、輪詢提醒任何一部分壞掉，也在同一段說 `NOT_CHECKED`（6.0.0；以前只有 stderr 或完全沒說）。
-- Stop：`hook_json.py` 把提醒放進 `additionalContext`（6.0.0；Claude Code 2.1.163 起支援，https://code.claude.com/docs/en/hooks ），Claude 當下就收到；`systemMessage` 照舊把全部給使用者看，但那不算送達 Claude。不能當場給的放信箱（`notices.py`，KI-359），由下一次呼叫工具前的 hook 交給 Claude。信箱寫不進去時當場全部給；連當場給都不行（`stop_hook_active`）就在畫面寫 `NOT_KEPT`。由 `test_ki_405_stop_reminder_now`、`test_ki_359_stop_reminder_reaches_claude` 驗。
+- Stop：`hook_json.py` 把提醒放進 `additionalContext`（6.0.0；Claude Code 2.1.163 起支援，https://code.claude.com/docs/en/hooks ），Claude 當下就收到；`systemMessage` 照舊把全部給使用者看，但那不算送達 Claude。不能當場給的放信箱（`notices.py`，KI-359），由下一次呼叫工具前的 hook 交給 Claude。信箱寫不進去時當場全部給；連當場給都不行（`stop_hook_active`）就在畫面寫 `NOT_KEPT`，一個對話只說一次。由 `test_ki_405_stop_reminder_now`、`test_ki_359_stop_reminder_reaches_claude` 驗。
 - 檢查壞掉：三支 hook 都用 `NOT_CHECKED` 告訴 Claude（`test_ki_405_broken_check_is_said`）。用量檢查（`usage_line.py`）壞掉時，`runtime.usage.heavy_patterns` 登記的重工作先停，讀檔、存檔、`git add`／`commit` 和其他工作照常。例外：整個專案搬走或 Python 換了位置時，設定裡的指令連 `hook_json.py` 都找不到，Claude Code 會擋下每一次工具呼叫；要重跑 `hooks.py apply`。
 - 裝了 `--danger-guard` 時，基板的 `hook_guard.py` 也會問 `rule_hints`。5.0.0 C4S（KI-262）起它用 `--hook-format pretool-json`，提醒和 `spec_gate_hook.py` 一樣放進 `additionalContext`；`spec_gate_hook.py` 也改用和 hook_guard 同一個「已提醒」紀錄資料夾（基板 `_runtime.at` 算出來的那一個：一個專案只有一個狀態資料夾），而且印出去之後才記「已提醒」。所以兩支誰先跑，同一個提醒都只到 Claude 一次。（C4V 時這裡是已知限制：hook_guard 印純文字 Claude 看不到，卻先把紀錄用掉。）
 

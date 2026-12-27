@@ -4,7 +4,7 @@
 
 ## 6.1.0+cld.9 — 2026-12-27
 
-還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `9b09c29a10285efaa76714fe800b3540f13484e8`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
+還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `711f1ac55a3ce7b6ab877212f5e41a476a9f9091`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
@@ -22,6 +22,8 @@
 - KI-449：初衷卡核准前，6.1.0 的訊息叫 Claude 跑的 `dw.py have`、`dw.py list`、`rule_hints.py approve --action … --message …` 放行；`dw.py done`、`dw.py pretest` 會跑專案自己的檢查，照舊等核准。同意的內容只認使用者那則訊息，不收 Claude 自己寫的字。
 - KI-570：沒有東西會弄丟時 `git reset --hard` 照做，所以安裝時的試跑和 `check --live` 改用 `git reset --hard HEAD~1` 當「一定要擋」的例子；不然沒有未提交修改的專案，照說明安裝會印 `SETUP_FAIL`。
 - KI-586：同意要對得上對話裡登記它的那一次執行才算；用基板的讀法，cld 沒有另外寫。紀錄被改過就停下，總監用同一則訊息重新記一次，不用再問使用者。
+- KI-588：同時裝 `--session-map` 和 `--danger-guard` 時，兩個守門項目帶同一份 `--sessions`，負責清理的對話不會一個放行、一個擋；受保護清單上的東西照擋。已經裝好的專案重跑一次 `hooks.py apply`。
+- 提醒的信箱寫不進去時，`NOT_KEPT` 在一個對話只說一次，不再每次回覆都印；提醒本身照樣顯示。
 - KI-405：`adapters/claude/README.md` 的提醒表補上 6.1.0 新的六種提醒（H-522、H-540、H-542～H-545）。
 - `adapters/claude/KEPT.json` 改從 6.0.1+cld.8 起算，寫明 README 每一節搬到哪裡。
 

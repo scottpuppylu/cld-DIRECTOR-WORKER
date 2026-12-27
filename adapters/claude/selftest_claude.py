@@ -4213,6 +4213,10 @@ def test_ki_405_stop_reminder_now(tmp):
     code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True)
     check("ki405: no box and already going on: not woken, and it says that only the user sees it", code == 0
           and not model_sees("Stop", code, out) and "NOT_KEPT" in (json_answer(out) or {}).get("systemMessage", ""), out)
+    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True)
+    check("ki405: ... it says so once in a conversation, the reminder itself is still shown", "REMIND 一" in (json_answer(out) or {}).get("systemMessage", "") and "NOT_KEPT" not in out, out)
+    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True, session="s-405d")
+    check("ki405: ... and another conversation hears it for itself", "NOT_KEPT" in out, out)
 
     # the real stop_gate.py: its own text is in the box too; told once, not twice
     cfg = repo / "DIRECTOR" / "director_work.json"

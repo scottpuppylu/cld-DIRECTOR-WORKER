@@ -606,6 +606,14 @@
       "suite": "adapters/claude/selftest_claude_600.py"
     },
     {
+      "name": "test_ki_588_cld_both_entries_know_the_cleaner",
+      "ki": "KI-588",
+      "added": "6.1.0",
+      "expect": "installed with --session-map and --danger-guard, both guard entries get the same sessions file: the cleaner may delete, another conversation is stopped, the protected list stops the cleaner too",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
       "name": "test_ki_586_cld_a_changed_record_is_no_yes",
       "ki": "KI-586",
       "added": "6.1.0",

@@ -30,7 +30,8 @@ additionalContext reaches the model at once and the turn goes on (Claude Code >=
   - at most MOST_LINES lines, what is broken first, `~ ` notes last.
 What is not given that way, when its text is new, waits in the project's box
 (tools/notices.py) for the next tool call. A box that cannot be written: every new line is given at once; when
-stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT).
+stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT), once
+in a conversation: with an open item it stood under every answer (6.1.0).
 
 What was sent and did not arrive (6.0.0 KI-424, sent_mail.py) is added when stop_gate.py ran: the user sees the list now, and it
 waits in the box for the model's next tool call. It only lists: it neither blocks nor wakes the model.
@@ -55,6 +56,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -253,6 +255,18 @@ def parts(line):
     return rows if found[1] or line.startswith("STOP_GATE: BLOCK") or len(rows) < 2 else rows[1:]
 
 
+def first_time(call):
+    """True once for each conversation and folder. The box cannot be written here, so the mark is a file in the temporary folder; no mark can be left: True."""
+    name = hashlib.sha256(f"{call.get('session_id') or '-'}|{call.get('cwd') or '.'}".encode("utf-8")).hexdigest()[:20]
+    try:
+        with open(pathlib.Path(tempfile.gettempdir()) / f"dw-not-kept-{name}", "x", encoding="utf-8"):
+            return True
+    except FileExistsError:
+        return False
+    except OSError:
+        return True
+
+
 def stop_answer(call, tool, lines):
     """The answer of a Stop with reminder LINES (see the top of this file); with none, the box forgets the old ones."""
     session, (box, state) = str(call.get("session_id") or "-"), mailbox(call, tool)
@@ -276,7 +290,7 @@ def stop_answer(call, tool, lines):
         value["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": STOP_HEAD + "\n".join(now) + more}
     if lines:  # the user sees all of it, whatever the model gets (5.1.0)
         value["systemMessage"] = "\n".join(lines) + (
-            "\nNOT_KEPT 這段只有使用者看得到：信箱寫不進去，沒辦法轉給 Claude" if wait and not kept else "")
+            "\nNOT_KEPT 這段只有使用者看得到：信箱寫不進去，沒辦法轉給 Claude（這個對話只說這一次）" if wait and not kept and first_time(call) else "")
     return value
 
 

@@ -129,7 +129,8 @@ set yet (5.0.0 KI-034: paths over 260 characters on Windows), one LONGPATHS line
         Stop: stop_gate.py --hook stop --config CFG (N2, N13, N16, N17; blocks once, then reminds), placed after the
         lang_check.py Stop entry; run through adapters/claude/hook_json.py (below)
   --danger-guard (config danger_guard: true)
-        PreToolUse matcher *: hook_guard.py --hook pre-tool --hook-format pretool-json [--config CFG] (N7 D01-D06 and
+        PreToolUse matcher *: hook_guard.py --hook pre-tool --hook-format pretool-json [--config CFG]
+        [--sessions FILE, that of --session-map: both guard entries know the same cleaner, KI-588] (N7 D01-D06 and
         DW6 runtime.roles; 5.0.0 C4S KI-262: reminders reach Claude as additionalContext, a block is a deny); the
         classic hook_guard entry (--hooks, --guard-profile) is a separate entry and is not touched. adapters/claude/
         hooks.py apply --beginner adds this flag itself (cld review P1-1: force push, reset --hard, rm -rf blocked)
@@ -550,7 +551,7 @@ def cld_wants(opts, director):
         want["round_guard"] = cld_entry(ROUND, "--hook stop" + cfg + (" --across" + across if across else ""),
                                         event="Stop")
     if opts.get("danger_guard") or (director and opts.get("director_no_edit")):
-        want["danger_guard"] = cld_entry(SAFE, B7_HOOK + PRETOOL_JSON + cfg, "*")
+        want["danger_guard"] = cld_entry(SAFE, B7_HOOK + PRETOOL_JSON + cfg + (f' --sessions "{opts["sessions"].as_posix()}"' if opts.get("sessions") else ""), "*")  # KI-588
     if opts.get("usage_line"):
         want["usage_line"] = cld_entry(USAGE, "--hook pre-tool" + cfg, "*", event="PreToolUse")
     if opts.get("pause_hook") and not director:
@@ -1717,6 +1718,8 @@ def cld_options(a, cfg, cfg_path, repo, director_wt):
             "usage_line": a.usage_line or cfg.get("usage_line_hook") is True,
             "director_no_edit": a.director_no_edit or cfg.get("director_no_edit") is True,
             "config": pathlib.Path(cfg_path).resolve() if cfg_path else None}
+    smap = a.session_map or cfg.get("session_map")
+    opts["sessions"] = pathlib.Path(smap).resolve() if smap else None  # KI-588: the file the rules hook reads
     pause = a.pause_hook or cfg.get("pause_hook")
     opts["pause_hook"] = pathlib.Path(pause).resolve() if pause else None
     rules = a.rules_load_log if a.rules_load_log is not None else ("" if cfg.get("rules_load_hook") is True else None)
