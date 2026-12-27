@@ -620,6 +620,22 @@
       "expect": "the workflow's own program, run with made-up rounds, takes only a green round of all machines with the same files and else runs everything; what is not in the files is still checked; the link stays",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_563_cld_python_reads_a_key_file",
+      "ki": "KI-563",
+      "added": "6.1.0",
+      "expect": "the hooks hooks.py apply puts into the settings stop Python code on the line that reads a credential file, in general mode; the same code on another file runs",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_ki_535_cld_the_whole_call_is_told",
+      "ki": "KI-535",
+      "added": "6.1.0",
+      "expect": "approval_hook.py and spec_gate_hook.py hand the tool, the whole line, the folder, the conversation and the subagent mark to consent.check, without which a yes for several repositories never counts",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude_600.py"
     }
   ]
 }

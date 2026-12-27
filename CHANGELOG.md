@@ -4,7 +4,7 @@
 
 ## 6.1.0+cld.9 — 2026-12-27
 
-還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `e328861cf284f171ea98eb0175b2888311830edd`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
+還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `807fa6d4142bc103e8d6be4fbb0f00e81c1406cb`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
@@ -13,6 +13,20 @@
 
 - KI-527：`README.md`（中文）、`README.en.md`（英文）改成給人看的介紹頁，先貼提示詞、後看圖，前半給第一次用的人，後半給專業使用者；Claude Code 上誰把關、哪些由程式停下，寫在後半第 4、5 節，每一句都對得到測試。
 - KI-527：給 AI 讀的內容（選版本、這個平台的安裝和讀法、檔案地圖）搬到 `START.md`；維護用的段落搬到 `VARIANT_SYNC.md`。
+- KI-556：守門的 hook 項目在每一種模式都寫 `"onFailure": "block"`；`tools/setup_project_settings.py` 和基板手動合併，cld 的接線（`hook_json.py`、`--danger-guard`、狀態列）保留。`VARIANT.json` 的 `guard_host` 跟著改，`doctor.py --guard-table` 印得出時限和逾時會停下。
+- KI-563：用 Python 讀密碼或金鑰檔，和 `cat .env` 一樣被擋；測試跑的是 `hooks.py apply` 真的寫進設定的那幾筆 hook。小白模式只裝危險指令那幾條，兩種寫法都不查，和以前一樣。
+- KI-535、KI-541：`approval_hook.py` 和 `spec_gate_hook.py` 把整個呼叫（工具、整行指令、資料夾、對話、是不是子代理）交給 `consent.py`，「一次同意好幾個版本庫」才對得到；程式原本就這樣做，這一版補上測試。
+- KI-560：`VARIANT.json` 的 `hooks` 補上收工前、開場、壓縮前三個時機；以前沒列，`doctor.py` 就不會說它們沒接。測試檔 `tools/selftests/test_b20_doctor.py` 改一行（列在 `overrides`），等基板收進去就拿掉。
+- KI-405：`adapters/claude/README.md` 的提醒表補上 6.1.0 新的六種提醒（H-522、H-540、H-542～H-545）。
+- `adapters/claude/KEPT.json` 改從 6.0.1+cld.8 起算，寫明 README 每一節搬到哪裡。
+
+### 規則檔改動
+
+- `adapters/claude/README.md`〈需要的版本〉：時限和逾時那兩段照 KI-556 改寫。
+
+### 延後
+
+- `adapters/claude/` 裡的 hook 還沒有像基板守門那樣從程式被啟動那一刻算時間：電腦很忙時照擋，但訊息只有 `timed out`。
 
 對齊初衷：使用者不用多做事（貼一段話就開始，AI 自己選版本）；初衷 5（成品要真的對：沒測過的寫沒測）。
 

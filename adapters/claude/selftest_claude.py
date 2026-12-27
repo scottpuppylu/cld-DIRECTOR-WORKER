@@ -1444,7 +1444,7 @@ def test_cld_wiring(tmp):
          ["--pause-hook", "PAUSE_FLAG"], "pause_on=0"),
         ("N3 usage stop", "usage_line.py", [('if result["state"] in ("STOP", "OVER_EXEMPT") and heavy(', 'if False and heavy(')],
          ["--usage-line"], "usage_stop=0"),
-        ("N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}{tail}", fmt)\n',
+        ("N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}\\n{LAST_WORD}{tail}", fmt)\n',
                                                  "    return 0\n")], ["--stop-gate"], "stop_block=0"),
         ("stop_hook_active reminds only", "stop_gate.py", [('(call.get("stop_hook_active") is True or again or',
                                                             "(again or")], ["--stop-gate"], "stop_again=2"),
@@ -3880,8 +3880,8 @@ def test_c4v_variant_json(tmp):
     data = json.loads(variant.read_text(encoding="utf-8")) if variant.is_file() else {}
     check("variant: adapters/claude/VARIANT.json is there", variant.is_file())
     events = sorted(h.get("event") for h in data.get("hooks") or [])
-    check("variant: hooks lists the three cld hooks with path, event and repair",
-          events == ["PostToolUse", "PreToolUse", "UserPromptSubmit"]
+    check("variant: hooks lists every moment DW has here, with path, event and repair",
+          events == ["PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]
           and all(h.get("path") and h.get("repair") and h.get("installed_as") for h in data["hooks"]), data.get("hooks"))
     check("variant: block_rule_modules / history_writers / rule_files are there",
           data.get("block_rule_modules") == ["adapters/claude/spec_gate_hook.py"]
@@ -3912,8 +3912,8 @@ def test_c4v_variant_json(tmp):
     gaps = [g for g in doctor.install_gaps(repo, variant=TOOLS, director=director, home=tmp / "variant-home")
             if g[0] == "NOT_ENFORCED"]
     check("variant A2: before apply doctor says NOT_ENFORCED for each cld hook, with the hooks.py apply repair",
-          len(gaps) == 3 and all(f'hooks.py" apply --repo "{repo.as_posix()}" --tools "' in (g[2] or "") for g in gaps)
-          and {g[1].split(" hook ")[0] for g in gaps} == {"PreToolUse", "PostToolUse", "UserPromptSubmit"}, gaps)
+          len(gaps) == 4 and all(f'hooks.py" apply --repo "{repo.as_posix()}" --tools "' in (g[2] or "") for g in gaps)
+          and {g[1].split(" hook ")[0] for g in gaps} == {"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"}, gaps)  # the other two are files of the base, there from the start
     home, managed = tmp / "variant-home", tmp / "variant-managed.json"
     (home / ".claude").mkdir(parents=True, exist_ok=True)
     code, out, err = run([HERE / "hooks.py", "--home", home, "--managed", managed, "--claude-version", "2.1.320",

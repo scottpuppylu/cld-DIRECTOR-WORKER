@@ -38,7 +38,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 - Claude Code ≥2.1.295：hook 項目的 `"onFailure": "block"` 從這一版起才有作用。更舊的版本 hook 壞掉時呼叫會照常執行。
 - `hooks.py apply` 寫的每個 PreToolUse 項目（規格閘門、舊的 hook_guard、`--danger-guard`、`--usage-line`、`--pause-hook`）都有 `"onFailure": "block"`，`hooks.py check` 會查。Stop、UserPromptSubmit 這些事件不加：官方說 `onFailure` 只對 PreToolUse 這類能擋的事件有作用（https://code.claude.com/docs/en/hooks ）。
 - 每個 hook 都寫明時限（6.0.0，KI-432）：設定裡的 `"timeout"` 單位是秒，守門（`spec_gate_hook.py`、`safe_hook_guard.py`）90，其他 60（`stop_gate.py` 由 `hook_json.py` 轉一手，算 60）；沒寫時 Claude Code 等 600 秒（UserPromptSubmit 是 30 秒）。安裝和升級都跑的 `hooks.py apply` 會寫進去，舊設定也補，只補 DW 自己的項目（只跑 `setup_project_settings.py --apply` 也一樣會寫，KI-476）；`hooks.py check` 把沒寫的列成 `hook timeout (KI-432)`。使用者自己的 hook、自己改過的時限都不動。
-- 超過時限：會擋動作的項目有 `onFailure: "block"`，逾時照擋，和檢查壞掉一樣；不靠 `--guard-profile`、模式是 `block`／`ask` 或帶 `--protect` 的守門，6.0.0 起也加上這個欄位。2.1.295 以前沒有這個欄位，逾時會放行（規格閘門自己先擋，不受影響）。`adapters/claude/` 裡的 hook 早 10 秒自己收尾，說「電腦忙，再跑一次」。基板的守門（`safe_hook_guard.py`）、`lang_check.py`、`resume_inject.py` 做不到：逾時的訊息由 Claude Code 印，只有 `timed out`，看到時同一個動作再跑一次就好。
+- 超過時限：會擋動作的項目有 `onFailure: "block"`，逾時照擋，和檢查壞掉一樣；守門在每一種模式都有這個欄位（6.1.0，KI-556；以前「只提醒」的模式沒有，但它照樣要停下六件事）。2.1.295 以前沒有這個欄位，逾時會放行（規格閘門自己先擋，不受影響）。`adapters/claude/` 裡的 hook 早 10 秒自己收尾，說「電腦忙，再跑一次」。基板的守門（`safe_hook_guard.py`）40 秒就自己收尾，從程式被啟動那一刻算起（6.1.0，KI-556）；`adapters/claude/` 裡的 hook 從讀到第一行程式算起，電腦很忙、啟動就花掉十秒以上時，還是由 Claude Code 切斷：照擋，只是看不到「再跑一次」那句。`lang_check.py`、`resume_inject.py` 做不到自己收尾：逾時的訊息由 Claude Code 印，只有 `timed out`，看到時同一個動作再跑一次就好。
 - Windows 上 2.1.310 以前要有 Git Bash，否則有些 hook 指令會被跳過；2.1.314 以前 Monitor 的指令不經過閘門。
 - 對話裡核准規格（5.0.1+cld.5）：對話紀錄（`<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/…/<session>.jsonl`）裡使用者自己打的訊息有 `origin.kind: "human"`，工作中途送出的訊息和選項卡的回答也認得（6.0.0，照基板 `consent.py` 的 `spoken`）。在 claude-desktop 2.1.309～2.1.334 的紀錄裡看到過；CLI 只從 2.1.317 執行檔的字串確認有寫這個欄位。5.0.0 起（KI-018），整份對話紀錄裡沒有任何一則使用者訊息帶 `origin` 的版本改走降級核對（見下面 R6 一節），不再一律拒絕；只要紀錄裡有任何一則帶 `origin`，就照嚴格規則。
 - 使用者怎麼說都行（5.1.0 KI-310，6.0.0 KI-372）：不用打固定的句子，也沒有字數限制。意思由總監讀，程式只核對那句話是不是使用者本人說的、什麼時候說的、之後他還說了什麼。
@@ -269,6 +269,9 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 |---|---|---|---|
 | 開對話、派子代理、重度指令、丟到背景、引用核准、派工沒先查：H-178S、H-182、H-181、H-186、H-185、H-185S、H-344 | `rule_hints.py`（動作前） | `spec_gate_hook.py` 或 `hook_guard.py`（`--danger-guard`）的 PreToolUse `additionalContext`，兩支共用「已提醒」紀錄，只說一次 | 模擬 |
 | 子代理做太久 H-425 | 同上，看 `agent_id` 和 `<session>/subagents/agent-<id>.jsonl` | 子代理下一次呼叫工具時自己收到；總監下一次呼叫工具時收到一份（信箱） | 模擬（`test_ki_425_…`） |
+| 他說過的話和這次要做的是同一件事 H-542、已經有很像的規則或工具 H-540、一樣的工作交辦過 H-543、有沒有更好的做法 H-545（6.1.0，KI-540、KI-545） | `rule_hints.py` 的 `before_work()`，由守門 `hook_guard.py` 叫（一般和小白模式都會） | PreToolUse：第一次停下，理由 Claude 看得到；同一個動作再做一次就過 | 基板的測試；這裡沒有另外測 |
+| 他以前怎麼說過這件事、專案裡已經有什麼 H-544 | 使用者說話時 `lang_check.py --hook prompt`；動作前 `hook_guard.py` | UserPromptSubmit 的純文字；PreToolUse `additionalContext` | 基板的測試；這裡沒有另外測 |
+| 剛寫好的回報檢查出什麼 H-522 | `rule_hints.py`（寫完在背景查，停下時說） | 同「到期沒查」那一列的 Stop | 基板的測試；這裡沒有另外測 |
 | 訊息太多、時間寫錯、派工沒查重、該自己決定的、設計改了沒查外面、規則檔讀不到東西、工作中途語言跑掉、日期沒依據：H-178M、H-179、H-180D、H-183、H-403、H-420、H-355、H-400 | `rule_hints.py`（動作後；`audit_log.py` 叫它，沒裝 `--audit` 時 `post_tool_hook.py` 自己叫） | `post_tool_hook.py` 的 PostToolUse `additionalContext` | 模擬 |
 | 總監自己改了專案的檔，沒有工單、或工單改過後沒再檢查：H-455 | `rule_hints.py`（動作後和停下時） | 動作後：`post_tool_hook.py` 的 `additionalContext`；停下時同下一列。同一張工單只說一次 | 模擬 |
 | 到期沒查、沒寫 DISPATCH、工單沒檢查、中斷的工作、還開著的程式：H-176、H-180P、H-405、H-177、H-386 | `stop_gate.py`（停下時） | `hook_json.py` 的 Stop `additionalContext`；給不了的放信箱，下一次呼叫工具時給。同一件事在擋下的理由裡說過，或 `stop_gate.py` 已放進信箱的，不說第二次（KI-486） | 模擬 |

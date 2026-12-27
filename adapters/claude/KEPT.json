@@ -1,13 +1,85 @@
 {
  "schema": "dw-kept/1",
- "about": "6.0.1+cld.8: where each thing 6.0.0+cld.7 offered went, when it is not simply still there. Check: python -I -X utf8 tools/regress_all.py --kept v6.0.0+cld.7",
- "from": "6.0.0+cld.7",
+ "about": "6.1.0+cld.9: where each thing 6.0.1+cld.8 offered went, when it is not simply still there. Check: python -I -X utf8 tools/regress_all.py --kept v6.0.1+cld.8",
+ "from": "6.0.1+cld.8",
  "rows": [
   {
    "kind": "check",
-   "name": "identity: VERSION is 6.0.0+cld.7",
+   "name": "identity: VERSION is 6.0.1+cld.8",
    "now": "identity: VERSION is 6.1.0+cld.9",
    "because": "版號換了，每次發版都會換"
+  },
+  {
+   "kind": "check",
+   "name": "identity: README has the D8 sections",
+   "now": "identity: VARIANT_SYNC.md has the D8 sections",
+   "because": "KI-527：這幾節搬到 VARIANT_SYNC.md，檢查跟著搬"
+  },
+  {
+   "kind": "check",
+   "name": "identity: README 安裝 points to the hooks.py install lines in adapters/claude/README.md",
+   "now": "identity: START.md points to the hooks.py install lines in adapters/claude/README.md",
+   "because": "KI-527：安裝那一節搬到 START.md，檢查跟著搬"
+  },
+  {
+   "kind": "check",
+   "name": "ki066: the measured files are the ones start prompt point 1 names",
+   "now": "ki066: the measured files are the ones START.md names",
+   "because": "KI-527：開場要讀的檔案改寫在 START.md，檢查跟著搬"
+  },
+  {
+   "kind": "check",
+   "name": "fast path: README runs lines 1, 2, 4 between fast-path points 2 and 3 (before the first question)",
+   "now": "fast path: START.md runs lines 1, 2, 4 between fast-path points 2 and 3 (before the first question)",
+   "because": "KI-527：這一段搬到 START.md，檢查跟著搬"
+  },
+  {
+   "kind": "check",
+   "name": "ki432: cut off, a guard that may stop a call stops it (mode {}, protect {})",
+   "now": "ki432: cut off, the guard stops the call (mode {}, protect {})",
+   "because": "KI-556：每一種模式逾時都停下，比以前嚴；以前「只提醒」的模式不停"
+  },
+  {
+   "kind": "check",
+   "name": "variant: hooks lists the three cld hooks with path, event and repair",
+   "now": "variant: hooks lists every moment DW has here, with path, event and repair",
+   "because": "KI-560：三個時機增加到六個"
+  },
+  {
+   "kind": "section",
+   "name": "README.md#DIRECTOR-WORK（Claude Code 版）",
+   "now": "README.md#選哪一個版本",
+   "because": "KI-527：README 改成給人看的頁面，標題換成產品名稱；這是哪一版寫在選版本的表"
+  },
+  {
+   "kind": "section",
+   "name": "README.md#安裝",
+   "now": "START.md#在 Claude Code 上",
+   "because": "KI-527：README 改成給人看的頁面，給 AI 讀的和維護用的節搬走；內容還在"
+  },
+  {
+   "kind": "section",
+   "name": "README.md#拿掉（NOT_PORTED）",
+   "now": "VARIANT_SYNC.md#拿掉（NOT_PORTED）",
+   "because": "KI-527：README 改成給人看的頁面，給 AI 讀的和維護用的節搬走；內容還在"
+  },
+  {
+   "kind": "section",
+   "name": "README.md#新增（只有這個變體有）",
+   "now": "VARIANT_SYNC.md#新增（只有這個變體有）",
+   "because": "KI-527：README 改成給人看的頁面，給 AI 讀的和維護用的節搬走；內容還在"
+  },
+  {
+   "kind": "section",
+   "name": "README.md#沿用上游（和基板逐位元組相同）",
+   "now": "VARIANT_SYNC.md#沿用上游（和基板逐位元組相同）",
+   "because": "KI-527：README 改成給人看的頁面，給 AI 讀的和維護用的節搬走；內容還在"
+  },
+  {
+   "kind": "section",
+   "name": "VARIANT_SYNC.md#從別的變體借的做法",
+   "now": "VARIANT_SYNC.md#跨變體借用",
+   "because": "KI-527：原本只寫一句「看 README」，現在直接寫在這一節"
   }
  ]
 }

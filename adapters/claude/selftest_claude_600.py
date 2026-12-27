@@ -1,5 +1,6 @@
 """6.0.0: groups of the Claude adapter's self-test. selftest_claude.py runs every `def test_*` here with its own helpers; this file run or
 loaded by itself (tools/regress_all.py) takes them, and main(), from there."""
+import argparse
 import ast
 import datetime
 import json
@@ -419,7 +420,8 @@ def test_ki_405_adding_only_the_stop_check(tmp):
     repo, tools, hooks = cld_hooks_project(tmp, "only600")
     before = settings(repo)
     config = repo / "DIRECTOR" / "director_work.json"
-    config.write_text(json.dumps({"schema": "dw-config/1", "language": {"user": "zh-TW"}}), encoding="utf-8")
+    config.write_text(json.dumps({"schema": "dw-config/1", "language": {"user": "zh-TW"}, "runtime": {"stop_gate": {"todo_file": "RESUME_STATE.md"}}}), encoding="utf-8")
+    (repo / "DIRECTOR" / "RESUME_STATE.md").write_text("# R\n\n## TODO\n- [ ] merge the base owner=director due=2026-12-27\n", encoding="utf-8")  # 6.1.0 (KI-555): only given work is a reason to speak
     line = [tools / "setup_project_settings.py", "--repo", repo, "--config", config, "--stop-gate-only"]
     code, out, _ = run(line)
     check("ki405 only: without --apply it only reports", code == 0 and "REPORT" in out and settings(repo) == before, out[-300:])
@@ -610,9 +612,9 @@ def test_ki_432_every_hook_has_a_time_limit(tmp):
     run(hooks + ["apply", *line])
     check("ki432: a limit the user gave the gate stays", [h["timeout"] for h in each(settings(repo)) if "spec_gate_hook.py" in h["command"]] == [300])
     setup = load_module(tools / "setup_project_settings.py", "cld_st_limit")
-    for mode, protect, stops in (("remind", None, False), ("ask", None, True), ("block", None, True), ("remind", repo / "DIRECTOR", True)):
-        check(f"ki432: cut off, a guard that may stop a call stops it (mode {mode}, protect {bool(protect)})",
-              ("onFailure" in setup.hook_entry(protect, mode=mode)["hooks"][0]) == stops)
+    for mode, protect in (("remind", None), ("ask", None), ("block", None), ("remind", repo / "DIRECTOR")):  # 6.1.0 (KI-556): in every mode; one that only reminds still stops six things
+        check(f"ki432: cut off, the guard stops the call (mode {mode}, protect {bool(protect)})",
+              setup.hook_entry(protect, mode=mode)["hooks"][0].get("onFailure") == "block")
 
 
 def test_ki_432_a_check_that_is_late_says_run_it_again(tmp):
@@ -989,6 +991,83 @@ SHOWN_MUTANTS = (("a round that ran a part of the matrix counts", ' if str(run.g
                  ("the round of another workflow counts", 'path.replace("/selftest.yml/", "/FLOW/")', "path"), ("tags start it", "    branches-ignore: [gh-pages]", "    branches-ignore_: [gh-pages]"),
                  ("no answer means nothing runs", "if: ${{ !cancelled() ", "if: ${{ success() "), ("the self-test runs again", "        if: ${{ needs.plan.outputs.shown == '' }}\n", ""),
                  ("the tags are not looked at", "if: ${{ !cancelled() }}", "if: ${{ !cancelled() && needs.plan.outputs.shown == '' }}"), ("no link", ' | tee -a "$GITHUB_STEP_SUMMARY"', ""), ("every machine again", "needs.plan.outputs.shown != '' && '[", "needs.plan.outputs.none != '' && '["))
+
+
+def test_ki_563_cld_python_reads_a_key_file(tmp):
+    """6.1.0 KI-563, cld: `python -c "print(open('.env').read())"` showed a key where `cat .env` was stopped. The hooks hooks.py apply really puts into the
+    settings of a project in general mode stop it; the same code on another file runs. The beginner mode has only the danger rules: there neither line is stopped.
+    Mutation: hook_guard.py does not look at the code."""
+    reads = ("""python -c "print(open('.env').read())\"""", "python3 - <<'EOF'\nfrom pathlib import Path\nprint(Path('certs', 'id_rsa').read_text())\nEOF")
+    runs = """python -c "print(open('README.md').read())\""""
+    repo, tools = project(tmp, "ki563cld")
+    code, out, err = run([HERE / "hooks.py", "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard", "--danger-guard"])
+    check("ki563: the hooks are in", code == 0, out[-500:] + err[-300:])
+    rows = [h for e in settings(repo)["hooks"]["PreToolUse"] for h in e["hooks"] if "hook_guard" in h["command"]]
+    check("ki563: the danger guard is one of them", rows)
+
+    def asked(line):
+        seen = []
+        for hook in rows:
+            done = subprocess.run(shlex.split(hook["command"]), input=json.dumps(pre_call(repo, "Bash", {"command": line})), capture_output=True,
+                                  encoding="utf-8", errors="replace", timeout=90, cwd=repo)
+            seen.append((done.returncode, done.stdout + done.stderr))
+        return seen
+    for line in reads:
+        seen = asked(line)
+        check(f"ki563: stopped: {line[:40]!r}", any((code == 2 or '"deny"' in said) and "G50" in said for code, said in seen), seen)
+    seen = asked(runs)
+    check("ki563: another file is read", all(code == 0 and '"deny"' not in said for code, said in seen), seen)
+    mutant_file(tools / "hook_guard.py", [("    coded = python_secret(source,", "    coded = None and python_secret(source,")], tools / "hook_guard.py")
+    seen = asked(reads[0])
+    check("ki563 mutation caught: the code is not looked at", not any("G50" in said for _, said in seen), seen)
+
+
+def test_ki_535_cld_the_whole_call_is_told(tmp):
+    """6.1.0 KI-535, KI-541, cld: a yes for several repositories holds only when consent.check gets the tool, the line as Claude Code sent it, the folder, the
+    conversation and whether a subagent asks. approval_hook.py and spec_gate_hook.py hand on the hook's own call. Mutations: each hands on less."""
+    repo, tools = project(tmp, "ki535cld")
+    git(repo, "remote", "add", "origin", "https://example.invalid/x.git")
+    director = repo / "DIRECTOR"
+    at = conversation(typed("都可以推", uuid="message-u1"))
+    whole = {"tool_name": "Bash", "tool_input": {"command": "git status && git push origin main"}, "cwd": str(repo), "session_id": at.stem, "transcript_path": str(at)}
+    fields, told = ("tool_name", "tool_input", "cwd", "session_id", "transcript_path", "agent_id"), []
+
+    def record():
+        """consent.py of the project, whose check() only keeps what it was given."""
+        module = load_module(tools / "consent.py", "cld_st_535")
+        module.check = lambda action, call, now=None: told.append(call) or (None, "asked")
+        return module
+    whole_call = lambda call: bool(told) and all(got.get(f) == call.get(f) for got in told for f in fields)  # noqa: E731
+
+    def off(path, call):
+        hook = load_module(path, "cld_st_535_off")
+        real, consent = hook.load, record()
+        hook.load, hook.decisions = (lambda path, name: consent if str(path).endswith("consent.py") else real(path, name)), (lambda *a: [])
+        hook.off_grants = lambda *a: (None, [{"message": {"id": "message-u1"}, "state": "open"}])
+        told.clear()
+        hook.consented_off(call, director, tools, "message-u1")
+        return whole_call(call)
+
+    def let(path, call):
+        hook, guard = load_module(path, "cld_st_535_gate"), load_module(tools / "hook_guard.py", "cld_st_535_guard")
+        consent = record()
+        guard.load_consent = lambda: consent
+        told.clear()
+        hook.agreed(call, argparse.Namespace(director=str(director)), None, None, guard, tools)
+        return whole_call(call)
+    approval, gate = HERE / "approval_hook.py", HERE / "spec_gate_hook.py"
+    check("ki535: approval_hook.py hands on the whole call", off(approval, whole), told)
+    check("ki535: approval_hook.py hands on that a subagent asks", off(approval, dict(whole, agent_id="a1")), told)
+    check("ki535: spec_gate_hook.py hands on the whole call", let(gate, whole), told)
+    adapter = tmp / "ki535cld-mutant"
+    adapter.mkdir()
+    for name in FILES_OF_ADAPTER:
+        shutil.copy2(HERE / name, adapter / name)
+    mutant_file(approval, [("return consent.check(action, call)[1] or None", 'return consent.check(action, {"session_id": session, "transcript_path": source, "cwd": cwd})[1] or None')],
+                adapter / "approval_hook.py")
+    check("ki535 mutation caught: approval_hook.py without the tool and the line", not off(adapter / "approval_hook.py", whole), told)
+    mutant_file(gate, [("(dict(call, look=True), given", '({"session_id": call["session_id"], "cwd": call["cwd"], "look": True}, given')], adapter / "spec_gate_hook.py")
+    check("ki535 mutation caught: spec_gate_hook.py without the transcript", not let(adapter / "spec_gate_hook.py", whole), told)
 
 
 def test_ki_506_cld_shown_files_are_not_shown_again(tmp):
