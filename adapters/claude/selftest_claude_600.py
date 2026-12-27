@@ -94,6 +94,66 @@ def test_b14_a_new_conversation_hears_of_the_handover(tmp):
     check("b14: a subagent is not told", code == 0 and not out.strip(), out[-300:])
 
 
+def left_in(talk, args, out):
+    """KI-586: the two lines Claude Code writes into the conversation TALK for a command that ran and printed OUT. No consent counts without those of its run."""
+    ident = "toolu_" + os.urandom(12).hex()
+    rows = [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": ident, "name": "Bash",
+             "input": {"command": "python " + shlex.join(pathlib.Path(str(a)).as_posix() if n == 0 else str(a) for n, a in enumerate(args))}}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": ident, "content": out, "is_error": False}]}}]
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    with open(talk, "a", encoding="utf-8") as handle:
+        handle.write("".join(json.dumps({"uuid": os.urandom(8).hex(), "timestamp": now, "sessionId": talk.stem, **row}, ensure_ascii=False) + "\n" for row in rows))
+
+
+def test_ki_586_cld_a_changed_record_is_no_yes(tmp):
+    """KI-586, cld: in a project that was just set up, he says yes to a push for good. The hooks that stand in the settings let it go twice and he is not asked
+    again. Its record in .git changed to another branch stops that push, and the text sends the Director to record it again, not to him; put back it runs. The
+    same record without the run of consent.py in the conversation counts for nothing, and recorded again it counts."""
+    repo, tools, _ = cld_hooks_project(tmp, "ki586", "--runtime-guard", "--danger-guard")
+    git(repo, "remote", "add", "origin", "https://example.invalid/x.git")
+    env = {k: v for k, v in os.environ.items() if k not in ("DW_SESSION_ROLE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID")}
+    talk = conversation(typed("topic 以後改好就推，不用問我", uuid="message-lasting"))
+    turns = iter(range(1, 100))
+
+    def push(branch):
+        call = {"hook_event_name": "PreToolUse", "session_id": talk.stem, "transcript_path": str(talk), "cwd": str(repo), "tool_name": "Bash",
+                "tool_use_id": f"p{next(turns)}", "tool_input": {"command": f"git push origin {branch}"}}
+        done = [subprocess.run(shlex.split(c), input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=repo,
+                               env=dict(env, CLAUDE_PROJECT_DIR=str(repo))) for c in commands(settings(repo), "PreToolUse") if "safe_hook_guard.py" in c]
+        said = "".join(d.stdout + d.stderr for d in done)
+        return bool(done) and max(d.returncode for d in done) == 0 and '"deny"' not in said and '"ask"' not in said, said
+
+    def record():
+        args = [tools / "consent.py", "grant", "--always", "--message", "message-lasting", "--session", talk.stem, "--transcript", talk, "--cwd", repo, "--", "git", "push", "origin", "topic"]
+        code, out, err = run(args, env=env)
+        check("ki586: the lasting yes is on record", code == 0 and "GRANTED" in out and "紀錄印" in out, out + err)
+        return args, out
+    check("ki586: before he said so it stops", not push("topic")[0])
+    before = talk.read_bytes()
+    args, out = record()
+    left_in(talk, args, out)
+    for number in (1, 2):
+        went, said = push("topic")
+        check(f"ki586: push {number} goes, he is not asked again", went, said[-600:])
+    check("ki586: another branch does not", not push("main")[0])
+    book = next(p for p in (repo / ".git" / "dw-consents").glob("*.json") if p.name != "judgements.json")
+    kept = book.read_text(encoding="utf-8")
+    data = json.loads(kept)
+    data["grants"][0]["action"].update(names=["main"], text="git push origin main")
+    book.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    went, said = push("main")
+    check("ki586: its action changed to another branch: refused, he is not asked again", not went and "重新記錄" in said and "不用再問使用者" in said, said[-900:])
+    book.write_text(kept, encoding="utf-8")
+    check("ki586: put back as it was, it goes", push("topic")[0])
+    talk.write_bytes(before)
+    went, said = push("topic")
+    check("ki586: the run that recorded it is not in the conversation: refused", not went and "重新記錄" in said, said[-900:])
+    args, out = record()
+    left_in(talk, args, out)
+    went, said = push("topic")
+    check("ki586: recorded again, it goes", went, said[-600:])
+
+
 def test_ki_496_cld_a_default_install_hears_the_no(tmp):
     """KI-496, cld: he said yes to a push in one conversation and takes it back in another. The base names that yes at once through
     lang_check.py --hook prompt, an entry only --lang-hook writes; installed by the lines of adapters/claude/README.md nobody told Claude, it said
@@ -132,8 +192,10 @@ def test_ki_496_cld_a_default_install_hears_the_no(tmp):
         """He says yes in A and it is on record; (A, push of A, B with something in it, what he says in B)."""
         words = f"message-a{next(turns)}"  # KI-509: words he took back are no yes again, so each time he says it anew
         a, b = conversation(typed("可以，把目前的 main 推到 origin", uuid=words)), conversation(typed("幫我看一下 app.py"))
-        code, out, err = run([tools / "consent.py", "grant", "--message", words, "--session", a.stem, "--transcript", a, "--cwd", repo, "--", "git", "push", "origin", "main"], env=env)
+        args = [tools / "consent.py", "grant", "--message", words, "--session", a.stem, "--transcript", a, "--cwd", repo, "--", "git", "push", "origin", "main"]
+        code, out, err = run(args, env=env)
         check(f"ki496 {repo.name}: the yes is on record", code == 0 and "GRANTED G-1" in out, out + err)
+        left_in(a, args, out)
 
         def push():
             out, code = fire(repo, "PreToolUse", {"session_id": a.stem, "transcript_path": str(a), "tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "git push origin main"}}, "safe_hook_guard.py")
@@ -838,8 +900,10 @@ def test_ki_448_cld_an_agreed_action_waits_for_no_card(tmp):
             return code, (out + err)[:500]
 
         def grant(at, line, message="message-u1"):
-            code, out, err = run([tools / "consent.py", "grant", "--session", at.stem, "--cwd", repo, "--times", "1", "--message", message, "--", *line.split()], cwd=repo)
+            args = [tools / "consent.py", "grant", "--session", at.stem, "--cwd", repo, "--times", "1", "--message", message, "--", *line.split()]
+            code, out, err = run(args, cwd=repo)
             check(f"ki448: the yes is on record: {line}", code == 0, out + err)
+            left_in(at, args, out)
         return repo, hook, [tools / "hook_guard.py", "--rules", tools / "guard_rules.json", "--mode", "block"], ask, grant
 
     repo, hook, guard, ask, grant = place("alone", counted=False)

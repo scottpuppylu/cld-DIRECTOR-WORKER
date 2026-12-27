@@ -606,6 +606,14 @@
       "suite": "adapters/claude/selftest_claude_600.py"
     },
     {
+      "name": "test_ki_586_cld_a_changed_record_is_no_yes",
+      "ki": "KI-586",
+      "added": "6.1.0",
+      "expect": "the hooks of a project that was just set up let a push he agreed to for good go twice; its record changed to another branch, or without the run that made it in the conversation, is refused, and the text sends the Director to record it again, not to the user",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py"
+    },
+    {
       "name": "test_ki_496_cld_a_default_install_hears_the_no",
       "ki": "KI-496",
       "added": "6.0.0",

@@ -4,7 +4,7 @@
 
 ## 6.1.0+cld.9 — 2026-12-27
 
-還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `807fa6d4142bc103e8d6be4fbb0f00e81c1406cb`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
+還沒發版；日期是開始合併的那天。跟到基板 DIRECTOR-WORK 6.1.0 的工作分支（commit `9b09c29a10285efaa76714fe800b3540f13484e8`），基板發版前還會再跟一次。MINOR：和基板 6.1.0 同一個理由，內容見 `CHANGELOG-upstream.md` 的 6.1.0 段；這裡只寫 Claude Code 版自己的部分。起點＝DW 2.6.0 原封（見下面 3.0.0-cld.1）。這一版接著 6.0.1+cld.8。
 
 | 上游項目 | 怎麼處理（沿用／改寫／不做） | 理由 |
 |---|---|---|
@@ -17,11 +17,11 @@
 - KI-556：`adapters/claude/` 裡的 hook 也從程式被啟動那一刻算時間（用基板 `safe_hook_guard.py` 那一支），電腦很忙、啟動慢的時候，還來得及說「電腦忙，再跑一次」。
 - KI-563：用 Python 讀密碼或金鑰檔，和 `cat .env` 一樣被擋；測試跑的是 `hooks.py apply` 真的寫進設定的那幾筆 hook。小白模式只裝危險指令那幾條，兩種寫法都不查，和以前一樣。
 - KI-535、KI-541：`approval_hook.py` 和 `spec_gate_hook.py` 把整個呼叫（工具、整行指令、資料夾、對話、是不是子代理）交給 `consent.py`，「一次同意好幾個版本庫」才對得到；程式原本就這樣做，這一版補上測試。
-- KI-560：`VARIANT.json` 的 `hooks` 補上收工前、開場、壓縮前三個時機；以前沒列，`doctor.py` 就不會說它們沒接。測試檔 `tools/selftests/test_b20_doctor.py` 改一行（列在 `overrides`），等基板收進去就拿掉。
+- KI-560：`VARIANT.json` 的 `hooks` 補上收工前、開場、壓縮前三個時機；以前沒列，`doctor.py` 就不會說它們沒接。
 - KI-517：經過 `hook_json.py` 的檢查（收工前、額度）也用 `fast_start.py` 啟動，答案一樣，每次少等一點；舊版沒有那個檔就照舊直接啟動。
 - KI-449：初衷卡核准前，6.1.0 的訊息叫 Claude 跑的 `dw.py have`、`dw.py list`、`rule_hints.py approve --action … --message …` 放行；`dw.py done`、`dw.py pretest` 會跑專案自己的檢查，照舊等核准。同意的內容只認使用者那則訊息，不收 Claude 自己寫的字。
-- `tools/selftests/test_b20_suggested.py`、`test_f610_hooks.py` 各改幾行，讓測試認得 Claude 版的寫法（列在 `overrides`），等基板收進去就拿掉。
 - KI-570：沒有東西會弄丟時 `git reset --hard` 照做，所以安裝時的試跑和 `check --live` 改用 `git reset --hard HEAD~1` 當「一定要擋」的例子；不然沒有未提交修改的專案，照說明安裝會印 `SETUP_FAIL`。
+- KI-586：同意要對得上對話裡登記它的那一次執行才算；用基板的讀法，cld 沒有另外寫。紀錄被改過就停下，總監用同一則訊息重新記一次，不用再問使用者。
 - KI-405：`adapters/claude/README.md` 的提醒表補上 6.1.0 新的六種提醒（H-522、H-540、H-542～H-545）。
 - `adapters/claude/KEPT.json` 改從 6.0.1+cld.8 起算，寫明 README 每一節搬到哪裡。
 
