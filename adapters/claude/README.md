@@ -25,7 +25,7 @@ python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <�
 python -I -X utf8 <R>/adapters/claude/hooks.py apply --repo <專案> --tools <專案>/DIRECTOR/tools --beginner
 ```
 
-第 4 行（`--beginner`）自己會加 `--danger-guard`：核准規格後，`git push --force`、`git reset --hard`、`rm -rf` 這類 D01～D06 危險指令照樣擋。
+第 4 行（`--beginner`）自己會加 `--danger-guard`：核准規格後，`git push --force`、會丟東西的 `git reset --hard`、`rm -rf` 這類 D01～D06 危險指令照樣擋。
 
 這些都由代理自己跑，不用使用者開終端機。裝好後總監看一次專案的程式：開關（功能要不要打開）寫在哪些檔，就把樣式填進 `director_work.json` 的 `requests.switch_patterns`（基板 KI-374；沒填時 `request_ledger.py` 會說它沒查什麼）。`hooks.py apply` 另外做三件事（5.0.1+cld.5；第 3 件 5.0.0）：
 
@@ -152,7 +152,7 @@ hook 輸入不是 JSON 物件、規格讀不到、`GATE_RULES.json` 壞了，或
 - FAIL：確定沒裝好或不會跑。例如缺 hook 項目（含 UserPromptSubmit 的 `approval_hook.py`）、沒有 `onFailure: block`、部署的副本和來源不同（`STALE_COPY`／`NO_COPY`）、`DIRECTOR/tools/guard_check.py` 不在或還是舊的 cld 版（`NO_GUARD_CHECK`／`STALE_GUARD_CHECK`；基板的、專案自己的都算有）、`disableAllHooks`、Claude Code 太舊（`OLD_CLAUDE`）。
 - WARN：看不出來，所以不給 PASS。例如查不到 Claude Code 版本、沒裝 `DIRECTOR/tools/doctor.py`、從部署的那份 `hooks.py` 跑（沒有來源可比）、2.1.314 以前的 Monitor。
 - `hooks.py check` 測 hook 時把命令拆成字直接跑，規格換成一份不存在的（才看得出擋不擋）。
-- `hooks.py check --live`（5.0.0）：再把每個 worktree **裝好的** PreToolUse、UserPromptSubmit 命令原封不動，照 Claude Code 跑 hook 的方式交給 shell（POSIX 用 sh，Windows 用 Git Bash），在 worktree 裡跑、設好 `CLAUDE_PROJECT_DIR`、stdin 給 Claude Code 自己的 JSON。送四筆：Write `.claude/settings.local.json`（規格通過後也擋）、Read（放行）、一句普通的話（有 UserPromptSubmit hook 時，不能壞也不能擋）、有 `--danger-guard` 時 `git reset --hard`（擋）。拆字跑沒事、交給 shell 就壞的命令（引號、`%VAR%`、路徑裡的 `$` 或反斜線）報 `LIVE_FAIL`；找不到那個 shell 報 WARN。它不是 Claude Code session（不登入、不叫模型、不用 `claude -p`）：Claude Code 真的會叫這些 hook，靠上面的版本和 `disableAllHooks` 檢查，加上真實 session 的測試。
+- `hooks.py check --live`（5.0.0）：再把每個 worktree **裝好的** PreToolUse、UserPromptSubmit 命令原封不動，照 Claude Code 跑 hook 的方式交給 shell（POSIX 用 sh，Windows 用 Git Bash），在 worktree 裡跑、設好 `CLAUDE_PROJECT_DIR`、stdin 給 Claude Code 自己的 JSON。送四筆：Write `.claude/settings.local.json`（規格通過後也擋）、Read（放行）、一句普通的話（有 UserPromptSubmit hook 時，不能壞也不能擋）、有 `--danger-guard` 時 `git reset --hard HEAD~1`（擋）。拆字跑沒事、交給 shell 就壞的命令（引號、`%VAR%`、路徑裡的 `$` 或反斜線）報 `LIVE_FAIL`；找不到那個 shell 報 WARN。它不是 Claude Code session（不登入、不叫模型、不用 `claude -p`）：Claude Code 真的會叫這些 hook，靠上面的版本和 `disableAllHooks` 檢查，加上真實 session 的測試。
 - `NO_WT_HOOK`／`STALE_WT_HOOK`（5.0.0 P2-9）：`post-checkout` 不在，或指向別的 tools、已經不在的 `hooks.py`，是 FAIL；專案自己的 `post-checkout` 或設了 `core.hooksPath` 是 WARN。
 - 新 worktree 的 hook（5.1.0，KI-309）：照抄主資料夾「現在」的 DW hook，專案拿掉的不會被裝回來；寫進去的只有那個 worktree 的 `settings.local.json`，失敗也不會擋開 worktree。不要這個功能：`hooks.py apply --no-worktree-hook`（檢查印 `WT_HOOK_OFF`，不算問題），要再打開用 `--worktree-hook`。
 - 換了 Python 跑 check（`py -3.9`、venv）：裝好的命令只差 Python、而那支 Python 還在，算同一個（5.0.0 P2-7，和基板 KI-105 同一套比對）；那支 Python 不在了才報 MISSING。

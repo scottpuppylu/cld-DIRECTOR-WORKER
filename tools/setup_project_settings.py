@@ -856,7 +856,7 @@ def cld_works(want, status, director):
         if "danger_guard" in want:
             # KI-262: pretool-json: a block is exit 0 + permissionDecision deny, a reminder exit 0 + additionalContext
             checks.append(("danger_allow", want["danger_guard"], allow, {}, (0, "0(json)")))
-            checks.append(("danger_block", want["danger_guard"], dict(allow, tool_input={"command": "git reset --hard"}),
+            checks.append(("danger_block", want["danger_guard"], dict(allow, tool_input={"command": "git reset --hard HEAD~1"}),  # KI-570: without a commit it runs where nothing can be lost
                            {}, "2(json)"))
             if director:
                 checks.append(("director_write", want["danger_guard"], {"hook_event_name": "PreToolUse",

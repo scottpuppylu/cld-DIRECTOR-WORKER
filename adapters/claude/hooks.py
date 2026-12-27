@@ -92,7 +92,7 @@ spec gate a missing brief. --live also runs every INSTALLED PreToolUse / UserPro
 the way Claude Code does: as one string through the shell Claude Code uses for hooks (sh on POSIX, Git Bash on
 Windows), from the worktree, with CLAUDE_PROJECT_DIR set and Claude Code's own JSON on stdin; nothing is swapped. It
 sends a Write to .claude/settings.local.json (blocked even after the brief passes), a Read (runs) and a plain prompt
-(no hook may fail on it or block it); with the danger guard there, `git reset --hard` (blocked). A
+(no hook may fail on it or block it); with the danger guard there, `git reset --hard HEAD~1` (blocked). A
 command that works by words but not through the shell (quoting, a %VAR%, a backslash path bash eats) is LIVE_FAIL.
 No shell to run it with is a WARN. It is not a Claude Code session (no login, no model call, no `claude -p`): that
 a running Claude Code calls these hooks is shown by the version / disableAllHooks checks above and by a real session.
@@ -754,7 +754,8 @@ def matches(matcher, tool):
 
 def live(wt, data, shell, danger_mark=None):
     """(ok, detail): every installed PreToolUse / UserPromptSubmit command through the hook shell (--live); with the
-    danger guard there (danger_mark in its command) `git reset --hard` must be blocked too."""
+    danger guard there (danger_mark in its command) `git reset --hard HEAD~1` must be blocked too (KI-570: without a commit it runs where nothing
+    can be lost)."""
     base = {"session_id": "dw-live-probe", "transcript_path": str(pathlib.Path(tempfile.gettempdir()) /
             "dw-live-probe.jsonl"), "cwd": str(wt), "permission_mode": "default"}
     pre = {"hook_event_name": "PreToolUse", "tool_use_id": "toolu_dw_live_probe", **base}
@@ -762,7 +763,7 @@ def live(wt, data, shell, danger_mark=None):
                  "file_path": str(pathlib.Path(wt) / REL), "content": "{}"}), True, None),
              ("read", "PreToolUse", dict(pre, tool_name="Read", tool_input={
                  "file_path": str(pathlib.Path(wt) / "README.md")}), False, None),
-             ("reset-hard", "PreToolUse", dict(pre, tool_name="Bash", tool_input={"command": "git reset --hard"}),
+             ("reset-hard", "PreToolUse", dict(pre, tool_name="Bash", tool_input={"command": "git reset --hard HEAD~1"}),
               True, danger_mark or "\x00"),
              ("prompt", "UserPromptSubmit", dict(base, hook_event_name="UserPromptSubmit", prompt="hello"), False, "")]
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(wt), DW_HOOK_SAMPLE="1")  # a sample run is no use (KI-319)

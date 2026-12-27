@@ -4582,7 +4582,7 @@ def test_ki_262_cld_pretool_reminder_once(tmp):
     same once-a-round state as that entry (runtime.stop_gate.state_dir of the config it was given) and marks a reminder
     only after printing it. Installed with hooks.py apply, an Agent prompt with no language line gives H-182 to Claude
     exactly once a round whichever hook runs first; a new round gives it again. Counterexamples: the guard still
-    denies `git reset --hard` (as JSON), and a read-only Agent stays a quiet read in spec_gate_hook. Mutation:
+    denies `git reset --hard HEAD~1` (as JSON), and a read-only Agent stays a quiet read in spec_gate_hook. Mutation:
     spec_gate_hook with its own state folder (<repo>/.dw_state, the C4V way) hands H-182 out a second time."""
     repo, tools = project(tmp, "k262")
     director = repo / "DIRECTOR"
@@ -4622,7 +4622,7 @@ def test_ki_262_cld_pretool_reminder_once(tmp):
             got = [fire(c, session) for c in order]
             check(f"ki262 {label}: H-182 reaches Claude once this round, exit 0",
                   [g[0] for g in got] == [0, 0] and sum(g[1] for g in got) == 1 and got[0][1] == 1, got)
-        code, seen, inner = fire(danger[0], "s-262-deny", {"command": "git reset --hard"}, "Bash")
+        code, seen, inner = fire(danger[0], "s-262-deny", {"command": "git reset --hard HEAD~1"}, "Bash")
         check("ki262 counterexample: the guard still blocks git reset --hard (permissionDecision deny, exit 0)",
               code == 0 and inner.get("permissionDecision") == "deny", (code, inner))
         code, seen, inner = fire(spec[0], "s-262-read", {"subagent_type": "Explore", "prompt": "Review the pack."})

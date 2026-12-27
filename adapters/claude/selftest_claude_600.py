@@ -1066,6 +1066,21 @@ def test_ki_517_cld_the_tool_behind_the_wrapper_starts_the_short_way(tmp):
     check("ki517 cld: the real stop check says the same both ways", real == said(copy / "hook_json.py", TOOLS) and "NOT_CHECKED" not in real, real[:300])
 
 
+def test_ki_570_cld_a_clean_project_can_be_set_up(tmp):
+    """6.1.0 KI-570, cld: `git reset --hard` runs where nothing can be lost, and the test run of the install took it for a line that is always stopped: in a
+    project with nothing uncommitted the install of the README ended with SETUP_FAIL. The test runs ask for a line that is stopped everywhere."""
+    repo, tools = project(tmp, "ki570cld")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "all of it")
+    left = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, encoding="utf-8").stdout
+    check("ki570 cld: nothing is uncommitted", not left.strip(), left)
+    hooks = [HERE / "hooks.py", "--home", tmp / "ki570_home", "--managed", tmp / "ki570_managed.json", "--claude-version", "2.1.320"]
+    code, out, err = run([*hooks, "apply", "--repo", repo, "--tools", tools, "--", "--runtime-guard", "--danger-guard"], cwd=repo)  # from the project, as the README says: the test runs look at that folder
+    check("ki570 cld: the install of the README goes through", code == 0 and "RESULT OK" in out and "HOOK_FAIL" not in out + err, (out + err)[-900:])
+    code, out, err = run([*hooks, "check", "--repo", repo, "--tools", tools, "--live"], cwd=repo)
+    check("ki570 cld: the live test of what is installed too", code == 0 and "reset-hard" in out and "LIVE_FAIL" not in out, (out + err)[-900:])
+
+
 def test_ki_535_cld_the_whole_call_is_told(tmp):
     """6.1.0 KI-535, KI-541, cld: a yes for several repositories holds only when consent.check gets the tool, the line as Claude Code sent it, the folder, the
     conversation and whether a subagent asks. approval_hook.py and spec_gate_hook.py hand on the hook's own call. Mutations: each hands on less."""
