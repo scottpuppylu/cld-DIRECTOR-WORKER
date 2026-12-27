@@ -657,6 +657,18 @@ def test_ki_432_a_check_that_is_late_says_run_it_again(tmp):
                            tool_name="Bash", tool_response={"stdout": "ok"})
     check("ki432 late: after an action it says what was not looked at", code == 0 and "電腦忙" in str((said.get("hookSpecificOutput") or {}).get("additionalContext")), said)
     limits = load_module(HERE / "hook_json.py", "cld_st_limits")
+    waits, real = [], limits.threading.Timer  # 6.1.0 (KI-556): a process that came to its first line after 20 seconds has 30 left, not 50
+    late = lambda module, seconds: (setattr(module, "load", lambda *a: argparse.Namespace(under_way=lambda: seconds)), module.in_time(50, None).cancel(), waits.pop())[-1]  # noqa: E731
+    try:
+        limits.threading.Timer = lambda seconds, end: waits.append(seconds) or real(seconds, end)
+        got = [late(limits, n) for n in (0, 20, 200)]
+        check("ki556: the time counts from the start of the process", got == [50, 30, 1], got)
+        plain = mutant_file(HERE / "hook_json.py", [(".under_way())", ".under_way() * 0)")], tmp / "late600-mutant" / "hook_json.py")
+        check("ki556 mutation caught: counted from the first line of Python", plain and late(load_module(plain, "cld_st_limits_mutant"), 20) == 50)
+    finally:
+        limits.threading.Timer = real
+    limits = load_module(HERE / "hook_json.py", "cld_st_limits")
+    check("ki556: the base's own clock is found where the hooks are", callable(getattr(limits.load(HERE.parent.parent / "tools" / "safe_hook_guard.py", "cld_st_clock"), "under_way", None)))
     setup = load_module(TOOLS / "setup_project_settings.py", "cld_st_limits_setup")
     gate = load_module(HERE / "spec_gate_hook.py", "cld_st_limits_gate")
     check("ki432 late: these limits are the ones of the settings", (limits.LIMIT, gate.LIMIT) == (setup.HOOK_SECONDS, setup.GATE_SECONDS) and 0 < limits.GIVE_UP < limits.LIMIT)

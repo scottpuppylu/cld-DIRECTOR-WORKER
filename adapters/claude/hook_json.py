@@ -46,6 +46,7 @@ Claude Code ends the hook and says only "timed out", so the programs of this fol
 what to do: the computer is busy, run it again (in_time). As at the platform's limit the call does not go through (reading does); a Stop
 that was not checked is sent back once, and goes the next time.
 """
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -200,7 +201,10 @@ def broken(event, call, argv, why):
 
 
 def in_time(seconds, answer):
-    """6.0.0 KI-432: after SECONDS this process says ANSWER() -> (stdout, stderr, exit code) and ends. The timer: cancel() it when the work is done."""
+    """6.0.0 KI-432: after SECONDS this process says ANSWER() -> (stdout, stderr, exit code) and ends. The timer: cancel() it when the work is done.
+    6.1.0 (KI-556): the seconds count from the start of the process, as in the base's guard: on a busy PC the first line of Python comes late."""
+    with contextlib.suppress(Exception):  # the tools of an older version have no under_way(): counted from now, as before
+        seconds = max(1, seconds - load(HERE.parent.parent / "tools" / "safe_hook_guard.py", "dw_cld_under_way").under_way())
     def end():
         out, err, code = answer()
         for stream, text in ((1, out), (2, err)):
