@@ -4204,19 +4204,49 @@ def test_ki_405_stop_reminder_now(tmp):
     later = next_tool_call("s-405c")
     check("ki405: the rest comes with the next tool call", "四" in later and "note" in later and "REMIND 一" not in later, later)
 
+    mine = tmp.name  # the mark that it was said once is kept by conversation, outside TMP: each run has conversations of its own
     alone = tmp / "ki405-nobox"  # the box cannot be written: .dw_state is a file
     (alone / "DIRECTOR").mkdir(parents=True)
     (alone / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
     (alone / "DIRECTOR" / ".dw_state").write_text("a file, not a folder\n", encoding="utf-8")
     code, out, err = stop("A: REMIND 一\nB: REMIND 二\nC: REMIND 三\nD: REMIND 四", folder=alone)
     check("ki405: no box: the model gets every line now", all(w in model_sees("Stop", code, out) for w in "一二三四"), out)
-    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True)
+    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True, session=f"s-405e-{mine}")
     check("ki405: no box and already going on: not woken, and it says that only the user sees it", code == 0
           and not model_sees("Stop", code, out) and "NOT_KEPT" in (json_answer(out) or {}).get("systemMessage", ""), out)
-    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True)
+    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True, session=f"s-405e-{mine}")
     check("ki405: ... it says so once in a conversation, the reminder itself is still shown", "REMIND 一" in (json_answer(out) or {}).get("systemMessage", "") and "NOT_KEPT" not in out, out)
-    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True, session="s-405d")
+    code, out, err = stop("A: REMIND 一", folder=alone, stop_hook_active=True, session=f"s-405d-{mine}")
     check("ki405: ... and another conversation hears it for itself", "NOT_KEPT" in out, out)
+
+    # KI-637: the conversation stands in a folder of no project; the box is that of the project whose settings started the hook
+    away, own = tmp / "ki637-away", repo / "DIRECTOR" / "director_work.json"
+    away.mkdir()
+    had = own.read_bytes() if own.is_file() else None
+    own.write_bytes(had or b"{}")
+
+    def far(say, hook=wrap, config=True, session=f"s-637-{mine}", **more):
+        return run([hook, "--event", "Stop", fake, *(["--config", own] if config else [])], json.dumps({"session_id": session, "cwd": str(away), "say": say,
+                   "hook_event_name": "Stop", "stop_hook_active": False, **more}, ensure_ascii=False), cwd=away)
+
+    code, out, err = far("FAKE: REMIND 外面的事")
+    check("ki637: from a folder of no project the model is told once", "外面的事" in model_sees("Stop", code, out), out)
+    code, out, err = far("FAKE: REMIND 外面的事", stop_hook_active=True)
+    check("ki637: ... and the same line again is no lost line", "外面的事" in (json_answer(out) or {}).get("systemMessage", "") and "NOT_KEPT" not in out, out)
+    code, out, err = far("FAKE: REMIND 外面的事")
+    check("ki637: ... and does not wake it twice", not model_sees("Stop", code, out), out)
+    code, out, err = far("FAKE: REMIND 又一件", stop_hook_active=True)
+    check("ki637: a new line under stop_hook_active waits in the project's box", "NOT_KEPT" not in out and "又一件" in next_tool_call(f"s-637-{mine}"), out)
+    code, out, err = far("FAKE: REMIND 沒地方放", config=False, session=f"s-637b-{mine}", stop_hook_active=True)
+    check("ki637: no project at all: it says so, not that a box cannot be written", "NOT_KEPT" in out and "沒有信箱" in json.loads(out)["systemMessage"], out)
+    code, out, err = run([wrap, "--event", "Stop", fake], json.dumps({"session_id": f"s-637b-{mine}", "cwd": str(tmp), "say": "FAKE: REMIND 沒地方放",
+                         "hook_event_name": "Stop", "stop_hook_active": True}, ensure_ascii=False), cwd=tmp)
+    check("ki637: ... once in a conversation, in another folder too", "NOT_KEPT" not in out, out)
+    mutant = mutant_file(wrap, [(' or own_project(box)', '')], tmp / "ki637-m" / "hook_json.py")
+    code, out, err = far("FAKE: REMIND 突變", hook=mutant, session=f"s-637c-{mine}", stop_hook_active=True)
+    check("ki637 mutant killed: only the folder of the call is asked", "NOT_KEPT" in out, out)
+    if had is None:
+        own.unlink()
 
     # the real stop_gate.py: its own text is in the box too; told once, not twice
     cfg = repo / "DIRECTOR" / "director_work.json"

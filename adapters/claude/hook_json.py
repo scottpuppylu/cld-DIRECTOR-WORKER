@@ -84,6 +84,13 @@ def tools_beside(tool):
     return next((d for d in (pathlib.Path(tool).parent, HERE.parent.parent / "tools") if (d / "notices.py").is_file()), None)
 
 
+def own_project(box):
+    """KI-637: the state folder of the project whose settings started this hook (--config), for a conversation that stands in a folder of no project
+    at the moment; None without --config."""
+    config = next((pathlib.Path(b) for a, b in zip(sys.argv, sys.argv[1:]) if a == "--config"), None)
+    return box.home(config.parent) if config is not None and config.is_file() else None
+
+
 def mailbox(call, tool):
     """(notices module, the project's state folder), or (None, None): no project here, or a sample run of the install."""
     try:
@@ -91,7 +98,7 @@ def mailbox(call, tool):
         if folder is None or os.environ.get("DW_HOOK_SAMPLE"):
             return None, None
         box = load(folder / "notices.py", "dw_cld_notices")
-        state = box.home(call.get("cwd") or ".")
+        state = box.home(call.get("cwd") or ".") or own_project(box)
         return (box, state) if state is not None else (None, None)
     except Exception:  # noqa: BLE001 - no memory: the answer says more, never less
         return None, None
@@ -256,8 +263,8 @@ def parts(line):
 
 
 def first_time(call):
-    """True once for each conversation and folder. The box cannot be written here, so the mark is a file in the temporary folder; no mark can be left: True."""
-    name = hashlib.sha256(f"{call.get('session_id') or '-'}|{call.get('cwd') or '.'}".encode("utf-8")).hexdigest()[:20]
+    """True once for each conversation, whatever folder it stands in (KI-637). The box cannot be written here, so the mark is a file in the temporary folder; no mark can be left: True."""
+    name = hashlib.sha256(str(call.get("session_id") or "-").encode("utf-8")).hexdigest()[:20]
     try:
         with open(pathlib.Path(tempfile.gettempdir()) / f"dw-not-kept-{name}", "x", encoding="utf-8"):
             return True
@@ -290,7 +297,7 @@ def stop_answer(call, tool, lines):
         value["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": STOP_HEAD + "\n".join(now) + more}
     if lines:  # the user sees all of it, whatever the model gets (5.1.0)
         value["systemMessage"] = "\n".join(lines) + (
-            "\nNOT_KEPT 這段只有使用者看得到：信箱寫不進去，沒辦法轉給 Claude（這個對話只說這一次）" if wait and not kept and first_time(call) else "")
+            f"\nNOT_KEPT 這段只有使用者看得到：{'信箱寫不進去' if box else '現在的資料夾不屬於裝了 DIRECTOR-WORK 的專案，沒有信箱'}，沒辦法轉給 Claude（這個對話只說這一次）" if wait and not kept and first_time(call) else "")
     return value
 
 
