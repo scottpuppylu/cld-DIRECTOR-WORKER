@@ -4218,6 +4218,42 @@ def test_ki_638_639_cld_the_stop_hook(tmp):
     check("ki638 cld mutant killed: Claude is woken by the line", source.count(old) == 1 and line in woken.get("hookSpecificOutput", {}).get("additionalContext", ""), woken)
 
 
+def test_ki_645_programs_still_running_wake_nobody(tmp):
+    """6.1.1 KI-645: under each report the user saw "one program has not ended" and then one more answer of Claude to it. The line is for the model alone: it comes with the
+    next tool call, the user does not see it and the turn ends. Another reminder beside it is given as before, and where no box keeps it, it is not lost."""
+    repo, tools = project(tmp, "ki645")
+    (repo / "DIRECTOR" / "DIRECTOR_LOG.md").write_text("# log\n", encoding="utf-8")
+    fake, bare = tools / "fake_stop.py", tmp / "ki645_bare"
+    bare.mkdir()
+    fake.write_text("import json, sys\nprint(json.load(sys.stdin)['say'])\n", encoding="utf-8")
+    line = "HINT H-386: 這次開的程式還有 1 個沒看到結束：watch the round。還要用就留著，不用的關掉"
+
+    def stop(say, session, hook=HERE / "hook_json.py", folder=repo, tool=fake):
+        code, out, err = run([hook, "--event", "Stop", tool], json.dumps({"session_id": session, "cwd": str(folder), "say": say, "hook_event_name": "Stop", "stop_hook_active": False}, ensure_ascii=False), cwd=folder)
+        return (json_answer(out) or {}).get("systemMessage", ""), model_sees("Stop", code, out, err)
+
+    def next_tool_call(session):
+        code, out, err = run([tools / "hook_guard.py", "--hook", "pre-tool", "--hook-format", "pretool-json"], json.dumps({"session_id": session, "cwd": str(repo), "hook_event_name": "PreToolUse",
+                             "tool_name": "Read", "tool_input": {"file_path": str(repo / "app.py")}}), cwd=repo)
+        return model_sees("PreToolUse", code, out, err)
+    got = stop(line, "one")
+    check("ki645: the user does not see it and Claude is not woken", not any("H-386" in (x or "") for x in got), got)
+    check("ki645: the next tool call has it, once", "H-386" in next_tool_call("one") and "H-386" not in (next_tool_call("one") or ""))
+    got = stop(line + "\nFAKE: REMIND 先寫下一步", "two")
+    check("ki645: another reminder beside it is given as before", all("先寫下一步" in x and "H-386" not in x for x in got), got)
+    lone = bare / "fake_stop.py"
+    shutil.copy(fake, lone)
+    got = stop(line, "three", folder=bare, tool=lone)
+    check("ki645: no box keeps it: Claude gets it at once", "H-386" in (got[1] or ""), got)
+    source = (HERE / "hook_json.py").read_text(encoding="utf-8")
+    old = 'FOR_MODEL = "HINT H-386: "'
+    hook = type(sys)("hook645")
+    hook.__file__ = str(HERE / "hook_json.py")
+    exec(compile(source.replace(old, 'FOR_MODEL = "-- nothing --"'), hook.__file__, "exec"), hook.__dict__)
+    was = hook.stop_answer({"session_id": "four", "cwd": str(repo)}, str(fake), [line])
+    check("ki645 mutant killed: shown to the user and Claude woken", source.count(old) == 1 and "H-386" in was.get("systemMessage", "") and "H-386" in was.get("hookSpecificOutput", {}).get("additionalContext", ""), was)
+
+
 def test_ki_405_stop_reminder_now(tmp):
     """6.0.0 KI-405 (audit items 14, 15): a Stop reminder is additionalContext, the field the model gets at once (Claude Code
     >= 2.1.163), not only systemMessage. It wakes the model, so: never when stop_hook_active is true, once for the same
@@ -5321,7 +5357,7 @@ def all_groups():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
-                     test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now, test_ki_638_639_cld_the_stop_hook,
+                     test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now, test_ki_638_639_cld_the_stop_hook, test_ki_645_programs_still_running_wake_nobody,
                      test_ki_405_broken_check_is_said, test_520_small_ones,
                      test_600_upgrade_runs_no_hook_twice, test_ki_352_record_tools_run_alone, test_ki_417_name_in_text_is_no_approve,
                      test_c4v_a8_post_tool_hints,

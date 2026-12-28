@@ -275,7 +275,7 @@ Claude Code 的 PreToolUse 和 PostToolUse hook 在 exit 0 時印的純文字，
 | 剛寫好的回報檢查出什麼 H-522 | `rule_hints.py`（寫完在背景查，停下時說） | 同「到期沒查」那一列的 Stop | 基板的測試；這裡沒有另外測 |
 | 訊息太多、時間寫錯、派工沒查重、該自己決定的、設計改了沒查外面、規則檔讀不到東西、工作中途語言跑掉、日期沒依據：H-178M、H-179、H-180D、H-183、H-403、H-420、H-355、H-400 | `rule_hints.py`（動作後；`audit_log.py` 叫它，沒裝 `--audit` 時 `post_tool_hook.py` 自己叫） | `post_tool_hook.py` 的 PostToolUse `additionalContext` | 模擬 |
 | 總監自己改了專案的檔，沒有工單、或工單改過後沒再檢查：H-455 | `rule_hints.py`（動作後和停下時） | 動作後：`post_tool_hook.py` 的 `additionalContext`；停下時同下一列。同一張工單只說一次 | 模擬 |
-| 到期沒查、沒寫 DISPATCH、工單沒檢查、中斷的工作、還開著的程式：H-176、H-180P、H-405、H-177、H-386 | `stop_gate.py`（停下時） | `hook_json.py` 的 Stop `additionalContext`；給不了的放信箱，下一次呼叫工具時給。同一件事在擋下的理由裡說過，或 `stop_gate.py` 已放進信箱的，不說第二次（KI-486） | 模擬 |
+| 到期沒查、沒寫 DISPATCH、工單沒檢查、中斷的工作、還開著的程式：H-176、H-180P、H-405、H-177、H-386 | `stop_gate.py`（停下時） | `hook_json.py` 的 Stop `additionalContext`；給不了的放信箱，下一次呼叫工具時給。H-386（還開著的程式）只放信箱：不顯示給使用者，也不叫醒 Claude（KI-645）。同一件事在擋下的理由裡說過，或 `stop_gate.py` 已放進信箱的，不說第二次（KI-486） | 模擬 |
 | 停下的理由（N13、N16、N17、N2）、輪數；回覆語言只提醒 | `stop_gate.py`、`round_check.py`、`lang_check.py --hook stop` | 擋：`decision: block` 的理由。提醒：前兩支同上一列；`lang_check.py` 不經過 `hook_json.py`，停下時的提醒使用者當場看到，同時放進信箱，Claude 在下一次呼叫工具、或使用者下一則訊息時收到（KI-486） | 模擬 |
 | 使用者的話很像糾正過的事 H-343、專案清單（`heard.py`） | `lang_check.py --hook prompt`；沒裝時由 `approval_hook.py` 帶出（KI-496，預設安裝就有） | UserPromptSubmit 的純文字；信箱 | 模擬 |
 | 他在別的對話給過、還有效的同意（KI-496） | 同上 | UserPromptSubmit 的純文字，每筆每個對話一次 | 模擬 |

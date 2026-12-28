@@ -29,6 +29,8 @@ additionalContext reaches the model at once and the turn goes on (Claude Code >=
   - a line wakes one conversation once. The same line with other numbers is the same line;
   - at most MOST_LINES lines, what is broken first, `~ ` notes last.
 A line that begins with FOR_USER is never given to the model, here or later (6.1.1 KI-638).
+A line that begins with FOR_MODEL is the other way round (6.1.1 KI-645): it waits in the box and wakes nobody, and the user does not see it. Only
+where no box keeps it is it given like any other.
 What is not given that way, when its text is new, waits in the project's box
 (tools/notices.py) for the next tool call. A box that cannot be written: every new line is given at once; when
 stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT), once
@@ -64,6 +66,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 EVENTS = ("Stop", "PreToolUse")
 PASS = re.compile(r"^[A-Z][A-Z_]*: PASS\b")
 FOR_USER = "STOP_GATE: RUNNING "  # KI-638: his alone; the model is not woken to say it again
+FOR_MODEL = "HINT H-386: "  # KI-645: programs still running, often on purpose; the user got the line and one more answer to it under each report
 MOST_LINES = 3
 LIMIT, GIVE_UP = 60, 10  # KI-432: "timeout" of these hooks in the settings (setup_project_settings.py), and how much earlier they end
 TOLD, KEEP_SESSIONS, KEEP_LINES = "told_cld.json", 20, 60
@@ -288,7 +291,7 @@ def stop_answer(call, tool, lines):
     tell(box, state, session, [line for line in lines if line in handed or all(row in handed for row in parts(line))])
     known = told(state, session) if state is not None else []
     fresh = [line for line in lines if keys(line)[1] not in known]
-    now = [] if call.get("stop_hook_active") is True else fresh[:MOST_LINES]
+    now = [] if call.get("stop_hook_active") is True else [line for line in fresh if not line.startswith(FOR_MODEL)][:MOST_LINES]
     wait = [line for line in lines if line not in now and keys(line)[0] not in known]
     kept = keep(box, state, session, mine, base, wait, bool(now), known)
     if wait and not kept and call.get("stop_hook_active") is not True:
@@ -298,8 +301,9 @@ def stop_answer(call, tool, lines):
     if now:
         more = f"\n（還有 {len(wait)} 則，下一次呼叫工具時給你）" if wait else ""
         value["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": STOP_HEAD + "\n".join(now) + more}
-    if his or lines:  # the user sees all of it, whatever the model gets (5.1.0)
-        value["systemMessage"] = "\n".join(his + lines) + (
+    seen = his + [line for line in lines if not line.startswith(FOR_MODEL) or wait and not kept]
+    if seen:  # the user sees all of it, whatever the model gets (5.1.0), but what is for the model alone
+        value["systemMessage"] = "\n".join(seen) + (
             f"\nNOT_KEPT 這段只有使用者看得到：{'信箱寫不進去' if box else '現在的資料夾不屬於裝了 DIRECTOR-WORK 的專案，沒有信箱'}，沒辦法轉給 Claude（這個對話只說這一次）" if wait and not kept and first_time(call) else "")
     return value
 

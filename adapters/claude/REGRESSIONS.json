@@ -692,6 +692,14 @@
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py",
       "expect": "a program begun in the background after the change still runs: the turn is not held and the user alone reads one line, once; it failed, or was begun before the change: held. A warning of the project's own check is shown once"
+    },
+    {
+      "name": "test_ki_645_programs_still_running_wake_nobody",
+      "ki": "KI-645",
+      "added": "6.1.1",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py",
+      "expect": "\"programs have not ended\" waits for the next tool call: the user does not see it and Claude is not woken by it; another reminder is given as before; where no box keeps it Claude gets it at once"
     }
   ]
 }
