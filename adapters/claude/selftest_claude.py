@@ -1444,7 +1444,7 @@ def test_cld_wiring(tmp):
          ["--pause-hook", "PAUSE_FLAG"], "pause_on=0"),
         ("N3 usage stop", "usage_line.py", [('if result["state"] in ("STOP", "OVER_EXEMPT") and heavy(', 'if False and heavy(')],
          ["--usage-line"], "usage_stop=0"),
-        ("N16 stop block", "stop_gate.py", [('    return rt.hook_block(f"STOP_GATE: BLOCK {result[\'why\']}\\n{LAST_WORD}{tail}", fmt)\n',
+        ("N16 stop block", "stop_gate.py", [('    return rt.hook_block("\\n".join([f"STOP_GATE: BLOCK {result[\'why\']}", LAST_WORD, *([lost] if lost else [])]), fmt)\n',
                                                  "    return 0\n")], ["--stop-gate"], "stop_block=0"),
         ("stop_hook_active reminds only", "stop_gate.py", [('(call.get("stop_hook_active") is True or again or',
                                                             "(again or")], ["--stop-gate"], "stop_again=2"),
