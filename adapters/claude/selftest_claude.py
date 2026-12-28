@@ -4171,6 +4171,45 @@ def is_blocked(code, out):
         "permissionDecision") == "deny"
 
 
+def test_ki_638_639_cld_the_stop_hook(tmp):
+    """6.1.1 KI-638, KI-639, through the hook as it is installed (hook_json.py, stop_gate.py): tests begun in the background after the change are waited for, and the
+    same message is held once they failed; begun before it: held. A WARN of the project's own check is shown once. A mutant of each."""
+    repo, tools = project(tmp, "bg638")
+    config, chat = repo / "DIRECTOR" / "director_work.json", tmp / "bg638.jsonl"
+    config.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    (repo / "DIRECTOR" / "RESUME_STATE.md").write_text("# RESUME\n\n## TODO\n- [x] all done\n", encoding="utf-8")
+    (tools / "local_checks").mkdir(exist_ok=True)
+    at = lambda minutes: (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes)).isoformat()  # noqa: E731
+    row = lambda who, when, parts: json.dumps({"type": who, "timestamp": at(when), "cwd": str(repo), "message": {"role": who, "content": parts}}, ensure_ascii=False)  # noqa: E731
+
+    def used(n, when, name, given, said):
+        return [row("assistant", when, [{"type": "tool_use", "id": f"toolu_{n}", "name": name, "input": given}]), row("user", when, [{"type": "tool_result", "tool_use_id": f"toolu_{n}", "content": said}])]
+    begun = [row("user", 9, "改一下")]
+    edit = used(1, 6, "Edit", {"file_path": str(repo / "app.py"), "old_string": "hi", "new_string": "ho"}, "updated")
+    test = used(2, 5, "Bash", {"command": "python -m pytest -q", "run_in_background": True}, "Command running in background with ID: bg1")
+    end = [row("user", 1, "<task-notification><tool-use-id>toolu_2</tool-use-id><status>failed</status><summary>exit code 1</summary></task-notification>")]
+    last = [row("assistant", 0, [{"type": "text", "text": "測試在背景跑。"}])]
+
+    def stop(session, rows):
+        chat.write_text("\n".join(begun + rows + last) + "\n", encoding="utf-8")
+        code, out, err = run([HERE / "hook_json.py", "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", config], json.dumps({"session_id": session, "cwd": str(repo),
+                             "hook_event_name": "Stop", "stop_hook_active": False, "transcript_path": str(chat), "last_assistant_message": "測試在背景跑。"}, ensure_ascii=False), cwd=repo)
+        said = json_answer(out) or {}
+        return said.get("decision") == "block" and "N13" in said.get("reason", ""), said.get("systemMessage", ""), out + err
+    waits, _, seen = stop("bg", edit + test)
+    check("ki638 cld: tests begun after the change still run: not held", not waits, seen)
+    check("ki638 cld: they failed: the same message is held", stop("bg", edit + test + end)[0])
+    check("ki638 cld: begun before the change: held", stop("bg2", test + edit)[0])
+    (tools / "local_checks" / "lamp.py").write_text("def check(gate, context):\n    return [('WARN', 'the lamp is old')]\n", encoding="utf-8")
+    shown = ["the lamp is old" in stop("lamp", [])[1] for _ in range(2)]
+    check("ki639 cld: the user reads the same warning of a project check once", shown == [True, False], shown)
+    whole = (tools / "stop_gate.py").read_text(encoding="utf-8")
+    for name, old, new, wrong in (("ki638", "return (None, []) if waits or small", "return (None, []) if small", lambda: stop("bg3", edit + test)[0]),
+                                  ("ki639", "if mark not in heard]", "]", lambda: "the lamp is old" in [stop("lamp2", []) for _ in range(2)][1][1])):
+        (tools / "stop_gate.py").write_text(whole.replace(old, new), encoding="utf-8")
+        check(f"{name} cld mutant killed", whole.count(old) == 1 and wrong())
+
+
 def test_ki_405_stop_reminder_now(tmp):
     """6.0.0 KI-405 (audit items 14, 15): a Stop reminder is additionalContext, the field the model gets at once (Claude Code
     >= 2.1.163), not only systemMessage. It wakes the model, so: never when stop_hook_active is true, once for the same
@@ -5274,7 +5313,7 @@ def all_groups():
                      test_ki_078_director_glob_one_folder, test_ki_079_git_log_search_prelock,
                      test_dynamic_exec_approve_after_lock, test_c4v_cld1_encoded_from_base, test_c4v_variant_json,
                      test_c4v_cld3_chat_approval_kept, test_ki_354_whose_conversation,
-                     test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now,
+                     test_ki_359_stop_reminder_reaches_claude, test_ki_405_stop_reminder_now, test_ki_638_639_cld_the_stop_hook,
                      test_ki_405_broken_check_is_said, test_520_small_ones,
                      test_600_upgrade_runs_no_hook_twice, test_ki_352_record_tools_run_alone, test_ki_417_name_in_text_is_no_approve,
                      test_c4v_a8_post_tool_hints,
