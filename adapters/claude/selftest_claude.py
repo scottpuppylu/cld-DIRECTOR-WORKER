@@ -3064,6 +3064,30 @@ def test_ki_424_the_36_lost_messages(tmp):
           and not mail.report(after, early.me), (first, after["rows"]))
 
 
+def test_ki_637_the_book_stays_when_the_version_changes(tmp):
+    """6.1.1 KI-637: installed as <DIRECTOR>/dw_tools/<version>, the messages that were sent were noted in the folder of that version: after an update
+    nobody saw which had not arrived. One book for the project, whichever version writes; <DIRECTOR>/adapters as before. A mutant."""
+    world = mail_world(tmp, "ki637m")
+    director, books = world.repo / "DIRECTOR", {}
+    call = {"session_id": world.me, "cwd": str(tmp), "tool_name": "SendMessage", "tool_input": {"to": "worker 637", "message": "開始做"}, "tool_response": {"success": True}}
+    world.person("worker 637")
+    for where in ("dw_tools/6.1.0", "dw_tools/6.1.1", "."):
+        pack = (director / where).resolve()
+        (pack / "adapters" / "claude").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(HERE / "sent_mail.py", pack / "adapters" / "claude")
+        if pack != director:
+            shutil.copytree(world.tools, pack / "tools", ignore=shutil.ignore_patterns("__pycache__", "selftest*", "samples"))
+        books[where] = load_module(pack / "adapters" / "claude" / "sent_mail.py", f"cld_mail_{where}")
+    check("ki637: every version keeps the book of the project", {str(m.state_folder(call)) for m in books.values()} == {str(world.state.resolve())}, {k: str(m.state_folder(call)) for k, m in books.items()})
+    books["dw_tools/6.1.0"].after_tool(call)
+    kept = books["dw_tools/6.1.1"].read_book(books["dw_tools/6.1.1"].state_folder(call))["rows"]
+    check("ki637: a message noted by the version before is seen by the next", len(kept) == 1 and not list((director / "dw_tools").rglob("sent_messages.json")), kept)
+    old = mutant_file(HERE / "sent_mail.py", [("        return state if state is not None and state.parent in (director, *director.parents) else director / \".dw_state\"\n", "        return director / \".dw_state\"\n")],
+                      director / "dw_tools" / "6.1.2" / "adapters" / "claude" / "sent_mail.py")
+    (director / "dw_tools" / "6.1.2" / "tools").mkdir(parents=True)
+    check("ki637 mutant killed: the folder of the version", load_module(old, "cld_mail_old637").state_folder(call) != world.state.resolve())
+
+
 def test_ki_424_not_known_is_not_lost(tmp):
     """6.0.0 KI-424: what cannot be told is 沒查: never 已送達, never 沒送達. No transcript, one this file does not understand, one that
     starts after the sending (only a summary of the time before), a recipient that was compacted right after the sending. A short
@@ -5267,7 +5291,7 @@ def all_groups():
                      test_ki_284_transcripts_behind_a_junction, test_ki_285_no_transcript_degrades,
                      test_ki_311_read_only_filters_run, test_fix13_reading_does_not_wait, test_fix13_requests_may_be_written, test_ki_310_the_users_own_yes_approves,
                      test_ki_286_chat_line_switches_the_gate, test_ki_286_the_users_words_let_claude_switch_it_off,
-                     test_ki_424_the_36_lost_messages, test_ki_424_not_known_is_not_lost,
+                     test_ki_424_the_36_lost_messages, test_ki_424_not_known_is_not_lost, test_ki_637_the_book_stays_when_the_version_changes,
                      test_ki_424_before_and_after_sending,
                      test_identity) + tuple(EXTRA_GROUPS.values()) + (
                          (test_ki_264_cld_only_probe,) if os.environ.get("DW_CLD_ONLY_PROBE") else ())

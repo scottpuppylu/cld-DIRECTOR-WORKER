@@ -142,10 +142,14 @@ def stuck(call):
 # ---- the book ----------------------------------------------------------------------------------------------------
 
 def state_folder(call):
-    """The project's .dw_state: of the DIRECTOR this file is installed in, else of the folder the call runs in; or None."""
+    """The project's .dw_state: of the DIRECTOR this file is installed in, at any depth, else of the folder the call runs in; or None."""
     director = HERE.parent.parent
     if HERE.parent.name == "adapters" and not (HERE / "selftest_claude.py").is_file() and (director / "tools").is_dir():
-        return director / ".dw_state"
+        try:  # KI-637: installed as <DIRECTOR>/dw_tools/<version>, the book was kept in the folder of the version and the next one did not see it
+            state = tool("notices").home(director)
+        except Exception:  # noqa: BLE001 - the tools there do not load: the folder above them, as before
+            state = None
+        return state if state is not None and state.parent in (director, *director.parents) else director / ".dw_state"
     cwd = call.get("cwd")
     return tool("notices").home(cwd) if isinstance(cwd, str) and cwd else None
 
