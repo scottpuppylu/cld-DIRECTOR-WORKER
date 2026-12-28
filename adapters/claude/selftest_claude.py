@@ -3068,7 +3068,7 @@ def test_ki_637_the_book_stays_when_the_version_changes(tmp):
     """6.1.1 KI-637: installed as <DIRECTOR>/dw_tools/<version>, the messages that were sent were noted in the folder of that version: after an update
     nobody saw which had not arrived. One book for the project, whichever version writes; <DIRECTOR>/adapters as before. A mutant."""
     world = mail_world(tmp, "ki637m")
-    director, books = (world.repo / "DIRECTOR").resolve(), {}  # a TEMP with a short name (C:\\Users\\RUNNER~1) is another word for the same folder
+    director, books = (world.repo / "DIRECTOR").resolve(), {}  # a TEMP with a short Windows name (RUNNER~1) is another word for the same folder
     call = {"session_id": world.me, "cwd": str(tmp), "tool_name": "SendMessage", "tool_input": {"to": "worker 637", "message": "開始做"}, "tool_response": {"success": True}}
     world.person("worker 637")
     for where in ("dw_tools/6.1.0", "dw_tools/6.1.1", "."):
