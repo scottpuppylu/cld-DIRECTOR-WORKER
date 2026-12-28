@@ -668,6 +668,14 @@
       "expect": "approval_hook.py and spec_gate_hook.py hand the tool, the whole line, the folder, the conversation and the subagent mark to consent.check, without which a yes for several repositories never counts",
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude_600.py"
+    },
+    {
+      "name": "test_610_628_a_block_does_not_wait_for_the_mail",
+      "ki": "KI-628",
+      "added": "6.1.0",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py",
+      "expect": "looking up the messages that did not arrive takes 90 s: a stop with open work is held within the limit of the hook, and the mail is said at the next stop"
     }
   ]
 }

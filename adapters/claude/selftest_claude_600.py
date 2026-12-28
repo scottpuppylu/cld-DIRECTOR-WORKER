@@ -705,6 +705,35 @@ def test_ki_432_every_hook_has_a_time_limit(tmp):
               setup.hook_entry(protect, mode=mode)["hooks"][0].get("onFailure") == "block")
 
 
+def test_610_628_a_block_does_not_wait_for_the_mail(tmp):
+    """6.1.0 KI-628: a stop that is held looked up the messages that did not arrive before it answered; slow, Claude Code cut the hook off at its limit and the turn
+    ended although there was work. The block is said first, and the mail is there at the stop after it."""
+    repo, tools = project(tmp, "mail628")
+    pack, config = tmp / "mail628-pack", repo / "DIRECTOR" / "director_work.json"
+    shutil.copytree(HERE, pack / "adapters" / "claude", ignore=shutil.ignore_patterns("__pycache__", "selftest*"))
+    shutil.copytree(tools, pack / "tools", ignore=shutil.ignore_patterns("__pycache__", "selftest*"))
+    mail = pack / "adapters" / "claude" / "sent_mail.py"
+    config.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    for folder in (repo, repo / "DIRECTOR"):
+        (folder / "RESUME_STATE.md").write_text("# RESUME\n\n## TODO\n- [ ] write the file owner=Director due=2099-01-01\n", encoding="utf-8")
+
+    def stop(**more):
+        call = dict({"session_id": "s", "cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": False, "last_assistant_message": "先到這裡。"}, **more)
+        try:  # 60 seconds: the "timeout" of this hook in the settings
+            done = subprocess.run([sys.executable, "-I", str(pack / "adapters" / "claude" / "hook_json.py"), "--event", "Stop", str(pack / "tools" / "stop_gate.py"),
+                                   "--hook", "stop", "--config", str(config)], input=json.dumps(call), capture_output=True, encoding="utf-8", cwd=repo, timeout=60)
+        except subprocess.TimeoutExpired:
+            return {"cut off": "no answer in 60 s"}
+        return json.loads(done.stdout) if done.stdout.strip() else {}
+    mail.write_text("import time\n\n\ndef at_stop(call, now=None):\n    time.sleep(90)\n    return []\n", encoding="utf-8")
+    held = stop()
+    check("610 628 cld: held in time, with slow mail", held.get("decision") == "block" and "N16" in held.get("reason", ""), held)
+    mail.write_text("def at_stop(call, now=None):\n    return ['SENT_MAIL one did not arrive']\n", encoding="utf-8")
+    held, after = stop(session_id="s2"), stop(session_id="s2", stop_hook_active=True)
+    check("610 628 cld: the mail is not lost: the next stop says it", held.get("decision") == "block" and "decision" not in after
+          and "SENT_MAIL one did not arrive" in after.get("systemMessage", ""), (held, after))
+
+
 def test_ki_432_a_check_that_is_late_says_run_it_again(tmp):
     """KI-432: Claude Code ends a late hook with only "timed out". The programs of this folder stop a little earlier and say that the
     computer is busy and the same action can be run again; a call that would be stopped at the platform's limit is stopped here too."""

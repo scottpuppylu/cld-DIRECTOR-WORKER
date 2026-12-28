@@ -319,7 +319,7 @@ def with_sent_mail(value, call, tool):
     except Exception as error:  # noqa: BLE001 - said, and the stop goes on
         lines = [not_checked(call, path, type(error).__name__, "寄出的訊息有沒有送達，這次沒有查")]
         box, state = mailbox(call, tool)
-        if box is not None:
+        with contextlib.suppress(Exception):  # the user is told below, whatever the box does
             box.post(state, f"sent_mail:{call.get('session_id') or '-'}", lines[0], session=str(call.get("session_id") or "-"))
     if not lines:
         return value
@@ -392,7 +392,8 @@ def main(argv):
             err = said.decode("utf-8", "replace")
             value = answer(event, child.returncode, out.decode("utf-8", "replace"), err, call, tool)
             err = "" if child.returncode == 2 else err
-    if event == "Stop" and pathlib.Path(tool[0]).stem == "stop_gate" and not os.environ.get("DW_HOOK_SAMPLE"):
+    # 6.1.0 (KI-628): a block is said at once; the messages that did not arrive are looked up at the stop after it
+    if event == "Stop" and pathlib.Path(tool[0]).stem == "stop_gate" and not os.environ.get("DW_HOOK_SAMPLE") and (value or {}).get("decision") != "block":
         value = with_sent_mail(value, call, tool[0])
     if value:
         sys.stdout.write(json.dumps(value) + "\n")
