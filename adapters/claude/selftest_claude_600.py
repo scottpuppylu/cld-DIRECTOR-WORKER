@@ -11,7 +11,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import time
 
 if "all_groups" not in globals():
     _main = _pathlib.Path(__file__).with_name("selftest_claude.py")
@@ -719,15 +718,17 @@ def test_610_628_a_block_does_not_wait_for_the_mail(tmp):
 
     def stop(**more):
         call = dict({"session_id": "s", "cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": False, "last_assistant_message": "先到這裡。"}, **more)
-        try:  # 60 seconds: the "timeout" of this hook in the settings
-            done = subprocess.run([sys.executable, "-I", str(pack / "adapters" / "claude" / "hook_json.py"), "--event", "Stop", str(pack / "tools" / "stop_gate.py"),
-                                   "--hook", "stop", "--config", str(config)], input=json.dumps(call), capture_output=True, encoding="utf-8", cwd=repo, timeout=60)
-        except subprocess.TimeoutExpired:
-            return {"cut off": "no answer in 60 s"}
+        done = subprocess.run([sys.executable, "-I", str(pack / "adapters" / "claude" / "hook_json.py"), "--event", "Stop", str(pack / "tools" / "stop_gate.py"),
+                               "--hook", "stop", "--config", str(config)], input=json.dumps(call), capture_output=True, encoding="utf-8", cwd=repo)
         return json.loads(done.stdout) if done.stdout.strip() else {}
-    mail.write_text("import time\n\n\ndef at_stop(call, now=None):\n    time.sleep(90)\n    return []\n", encoding="utf-8")
+    asked = mail.with_name("asked")
+    mail.write_text(f"import pathlib\n\n\ndef at_stop(call, now=None):\n    pathlib.Path({str(asked)!r}).touch()\n    return []\n", encoding="utf-8")
     held = stop()
-    check("610 628 cld: held in time, with slow mail", held.get("decision") == "block" and "N16" in held.get("reason", ""), held)
+    check("610 628 cld: held, and the mail was not looked at for it", held.get("decision") == "block" and "N16" in held.get("reason", "") and not asked.exists(), held)
+    mutant_file(HERE / "hook_json.py", [(' and (value or {}).get("decision") != "block":', ":")], pack / "adapters" / "claude" / "hook_json.py")
+    stop(session_id="s1")
+    check("610 628 cld mutation caught: the mail is looked at before the block is said", asked.exists())
+    shutil.copy2(HERE / "hook_json.py", pack / "adapters" / "claude" / "hook_json.py")
     mail.write_text("def at_stop(call, now=None):\n    return ['SENT_MAIL one did not arrive']\n", encoding="utf-8")
     held, after = stop(session_id="s2"), stop(session_id="s2", stop_hook_active=True)
     check("610 628 cld: the mail is not lost: the next stop says it", held.get("decision") == "block" and "decision" not in after
@@ -751,26 +752,25 @@ def test_ki_432_a_check_that_is_late_says_run_it_again(tmp):
     brief = repo / "DIRECTOR" / "BRIEF.md"
 
     def ask(script, args, **call):
-        began = time.time()
         code, out, err = run([adapter / script, *args], json.dumps(dict({"session_id": "s", "cwd": str(repo), "tool_input": {"command": "python build.py"}}, **call)))
-        return code, json.loads(out) if out.strip().startswith("{") else {}, err, time.time() - began
+        return code, json.loads(out) if out.strip().startswith("{") else {}, err
     pre = ["--event", "PreToolUse", slow / "tools" / "usage_line.py"]
     stop = ["--event", "Stop", slow / "tools" / "stop_gate.py"]
-    code, said, _, took = ask("hook_json.py", pre, hook_event_name="PreToolUse", tool_name="Bash")
+    code, said, _ = ask("hook_json.py", pre, hook_event_name="PreToolUse", tool_name="Bash")
     inner = said.get("hookSpecificOutput") or {}
     check("ki432 late: an action is stopped, and told to run again", code == 0 and inner.get("permissionDecision") == "deny" and "電腦忙" in inner.get(
-        "permissionDecisionReason", "") and "再跑一次" in inner["permissionDecisionReason"] and took < 30, (said, took))
-    code, said, _, _ = ask("hook_json.py", pre, hook_event_name="PreToolUse", tool_name="Read", tool_input={"file_path": "a"})
+        "permissionDecisionReason", "") and "再跑一次" in inner["permissionDecisionReason"], said)  # these words come from the clock of the hook only
+    code, said, _ = ask("hook_json.py", pre, hook_event_name="PreToolUse", tool_name="Read", tool_input={"file_path": "a"})
     inner = said.get("hookSpecificOutput") or {}
     check("ki432 late: reading goes on, and says that nothing was looked at", "permissionDecision" not in inner and "沒有查" in inner.get("additionalContext", ""), said)
-    code, said, _, _ = ask("hook_json.py", stop, hook_event_name="Stop", stop_hook_active=False)
+    code, said, _ = ask("hook_json.py", stop, hook_event_name="Stop", stop_hook_active=False)
     check("ki432 late: a stop nobody checked is sent back once", said.get("decision") == "block" and "再結束一次" in said.get("reason", ""), said)
-    code, said, _, _ = ask("hook_json.py", stop, hook_event_name="Stop", stop_hook_active=True)
+    code, said, _ = ask("hook_json.py", stop, hook_event_name="Stop", stop_hook_active=True)
     check("ki432 late: ... and goes the next time, the user is told", "decision" not in said and "電腦忙" in said.get("systemMessage", ""), said)
-    code, _, err, took = ask("spec_gate_hook.py", ["--tools", slow / "tools", "--brief", brief, "--director", repo / "DIRECTOR"], hook_event_name="PreToolUse",
+    code, _, err = ask("spec_gate_hook.py", ["--tools", slow / "tools", "--brief", brief, "--director", repo / "DIRECTOR"], hook_event_name="PreToolUse",
                              tool_name="Write", tool_input={"file_path": str(repo / "app.py")})
-    check("ki432 late: the spec gate blocks, and says to run it again", code == 2 and "電腦忙" in err and "再跑一次" in err and took < 30, (code, err[-400:], took))
-    code, said, _, _ = ask("post_tool_hook.py", ["--audit", slow / "tools" / "audit_log.py", "--log", tmp / "late600.jsonl"], hook_event_name="PostToolUse",
+    check("ki432 late: the spec gate blocks, and says to run it again", code == 2 and "電腦忙" in err and "再跑一次" in err, (code, err[-400:]))
+    code, said, _ = ask("post_tool_hook.py", ["--audit", slow / "tools" / "audit_log.py", "--log", tmp / "late600.jsonl"], hook_event_name="PostToolUse",
                            tool_name="Bash", tool_response={"stdout": "ok"})
     check("ki432 late: after an action it says what was not looked at", code == 0 and "電腦忙" in str((said.get("hookSpecificOutput") or {}).get("additionalContext")), said)
     limits = load_module(HERE / "hook_json.py", "cld_st_limits")
