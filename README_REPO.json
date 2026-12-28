@@ -10,8 +10,9 @@
  "p22_note": ["量的是五個版本共用的守門程式；接上 Claude Code 之後，每次還會多一點時間。", " This is the guard all five versions share; connected to Claude Code, each check takes a little longer."],
  "p4_setup": ["這六個時機都接在 Claude Code 的掛鉤上，由 [`hooks.py`](adapters/claude/hooks.py) 一次裝好，寫在專案的 `.claude/settings.local.json`。", "All six are hooks of Claude Code. [`hooks.py`](adapters/claude/hooks.py) sets them up in one go, in the project's `.claude/settings.local.json`."],
  "p14_back": ["`install.py install --execute`，再跑 `adapters/claude/hooks.py apply`；退回是 `install.py rollback --execute`。舊的整包留著備份。", "`install.py install --execute`, then `adapters/claude/hooks.py apply`; to go back, `install.py rollback --execute`. The old package is kept as a backup."],
+ "p5_modes": ["| 模式 | 花錢、公開、救不回來的刪除、放寬安全、讀金鑰 | 其他有風險的指令 |\n|---|---|---|\n| `remind`（預設） | 停 | 照跑，附一行提醒 |\n| `ask` | 停 | 停下，由你當場決定 |\n| `block` | 停 | 停 |\n\n上表是一般模式。小白模式裡，花錢、公開、救不回來的刪除、放寬安全一樣由程式停下；放密碼的檔案由總監照規則不去讀。想要程式也看著這一項，說一句「把守門裝上」。", "| Mode | Paying, publishing, deletes that cannot be undone, loosening safety, reading keys | Other risky commands |\n|---|---|---|\n| `remind` (default) | stops | runs, with a one-line reminder |\n| `ask` | stops | stops, and you decide on the spot |\n| `block` | stops | stops |\n\nThe table shows general mode. In beginner mode a program stops paying, publishing, deletes that cannot be undone and loosening safety just the same; the director keeps away from files with passwords by rule. If you want the program to watch those as well, say “install the guard”."],
  "measured": {
-  "read_bytes": "16,728",
+  "read_bytes": "16,735",
   "read_tokens": "8,400"
  },
  "words": {
