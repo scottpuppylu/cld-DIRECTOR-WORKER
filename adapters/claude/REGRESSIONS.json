@@ -676,6 +676,22 @@
       "layer": "cld",
       "suite": "adapters/claude/selftest_claude.py",
       "expect": "looking up the messages that did not arrive takes 90 s: a stop with open work is held within the limit of the hook, and the mail is said at the next stop"
+    },
+    {
+      "name": "test_ki_637_the_book_stays_when_the_version_changes",
+      "ki": "KI-637",
+      "added": "6.1.1",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py",
+      "expect": "what was sent and did not arrive is still known after the version changed"
+    },
+    {
+      "name": "test_ki_638_639_cld_the_stop_hook",
+      "ki": "KI-638",
+      "added": "6.1.1",
+      "layer": "cld",
+      "suite": "adapters/claude/selftest_claude.py",
+      "expect": "a program begun in the background after the change still runs: the turn is not held and the user alone reads one line, once; it failed, or was begun before the change: held. A warning of the project's own check is shown once"
     }
   ]
 }

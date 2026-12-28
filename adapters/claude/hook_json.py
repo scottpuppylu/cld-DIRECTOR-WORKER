@@ -28,6 +28,7 @@ additionalContext reaches the model at once and the turn goes on (Claude Code >=
   - never when stop_hook_active is true: the turn already goes on because of a Stop hook;
   - a line wakes one conversation once. The same line with other numbers is the same line;
   - at most MOST_LINES lines, what is broken first, `~ ` notes last.
+A line that begins with FOR_USER is never given to the model, here or later (6.1.1 KI-638).
 What is not given that way, when its text is new, waits in the project's box
 (tools/notices.py) for the next tool call. A box that cannot be written: every new line is given at once; when
 stop_hook_active forbids that too, the user is told that only he sees it (NOT_KEPT), once
@@ -62,6 +63,7 @@ import threading
 HERE = pathlib.Path(__file__).resolve().parent
 EVENTS = ("Stop", "PreToolUse")
 PASS = re.compile(r"^[A-Z][A-Z_]*: PASS\b")
+FOR_USER = "STOP_GATE: RUNNING "  # KI-638: his alone; the model is not woken to say it again
 MOST_LINES = 3
 LIMIT, GIVE_UP = 60, 10  # KI-432: "timeout" of these hooks in the settings (setup_project_settings.py), and how much earlier they end
 TOLD, KEEP_SESSIONS, KEEP_LINES = "told_cld.json", 20, 60
@@ -277,7 +279,8 @@ def first_time(call):
 def stop_answer(call, tool, lines):
     """The answer of a Stop with reminder LINES (see the top of this file); with none, the box forgets the old ones."""
     session, (box, state) = str(call.get("session_id") or "-"), mailbox(call, tool)
-    lines, stem = sorted(lines, key=rank), pathlib.Path(tool).stem
+    his = [line for line in lines if line.startswith(FOR_USER)]
+    lines, stem = sorted((line for line in lines if line not in his), key=rank), pathlib.Path(tool).stem
     mine, base = f"stop:{stem}:{session}", f"stop:{session}" if stem == "stop_gate" else None  # stop_gate posts its own text
     entries = box.read_box(state) if box else {}
     handed = "\n".join(e.get("text", "") for e in (entries.get(mine) or {}, entries.get(base) or {})
@@ -295,8 +298,8 @@ def stop_answer(call, tool, lines):
     if now:
         more = f"\n（還有 {len(wait)} 則，下一次呼叫工具時給你）" if wait else ""
         value["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": STOP_HEAD + "\n".join(now) + more}
-    if lines:  # the user sees all of it, whatever the model gets (5.1.0)
-        value["systemMessage"] = "\n".join(lines) + (
+    if his or lines:  # the user sees all of it, whatever the model gets (5.1.0)
+        value["systemMessage"] = "\n".join(his + lines) + (
             f"\nNOT_KEPT 這段只有使用者看得到：{'信箱寫不進去' if box else '現在的資料夾不屬於裝了 DIRECTOR-WORK 的專案，沒有信箱'}，沒辦法轉給 Claude（這個對話只說這一次）" if wait and not kept and first_time(call) else "")
     return value
 

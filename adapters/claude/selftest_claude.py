@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test of the Claude Code adapter (6.1.0+cld.9). Run from anywhere:
+"""Self-test of the Claude Code adapter (6.1.1+cld.10). Run from anywhere:
 
   python -I -X utf8 adapters/claude/selftest_claude.py [--keep] [--only NAME[,NAME]]
 
@@ -3415,7 +3415,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 6.1.0+cld.9", version == "6.1.0+cld.9", version)
+    check("identity: VERSION is 6.1.1+cld.10", version == "6.1.1+cld.10", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -4172,8 +4172,8 @@ def is_blocked(code, out):
 
 
 def test_ki_638_639_cld_the_stop_hook(tmp):
-    """6.1.1 KI-638, KI-639, through the hook as it is installed (hook_json.py, stop_gate.py): tests begun in the background after the change are waited for, and the
-    same message is held once they failed; begun before it: held. A WARN of the project's own check is shown once. A mutant of each."""
+    """6.1.1 KI-638, KI-639, through the hook as it is installed (hook_json.py, stop_gate.py): tests begun in the background after the change are waited for: the
+    user reads one line about it, once, and Claude is not woken by it. The same message is held once they failed; begun before it: held. A WARN of the project's own check is shown once. A mutant of each."""
     repo, tools = project(tmp, "bg638")
     config, chat = repo / "DIRECTOR" / "director_work.json", tmp / "bg638.jsonl"
     config.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
@@ -4195,19 +4195,27 @@ def test_ki_638_639_cld_the_stop_hook(tmp):
         code, out, err = run([HERE / "hook_json.py", "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", config], json.dumps({"session_id": session, "cwd": str(repo),
                              "hook_event_name": "Stop", "stop_hook_active": False, "transcript_path": str(chat), "last_assistant_message": "測試在背景跑。"}, ensure_ascii=False), cwd=repo)
         said = json_answer(out) or {}
+        given.append(said.get("hookSpecificOutput", {}).get("additionalContext", ""))
         return said.get("decision") == "block" and "N13" in said.get("reason", ""), said.get("systemMessage", ""), out + err
-    waits, _, seen = stop("bg", edit + test)
-    check("ki638 cld: tests begun after the change still run: not held", not waits, seen)
+    given, line = [], "背景的 python -m pytest -q 還在跑，app.py 的修改還沒驗證完"
+    waits, shown, seen = stop("bg", edit + test)
+    check("ki638 cld: tests begun after the change still run: not held, the user reads so, Claude does not", not waits and line in shown and "修改還沒驗證完" not in given[-1], seen)
+    check("ki638 cld: the next stop does not say it again", line not in (again := stop("bg", edit + test))[1] and not again[0], again)
     check("ki638 cld: they failed: the same message is held", stop("bg", edit + test + end)[0])
     check("ki638 cld: begun before the change: held", stop("bg2", test + edit)[0])
     (tools / "local_checks" / "lamp.py").write_text("def check(gate, context):\n    return [('WARN', 'the lamp is old')]\n", encoding="utf-8")
     shown = ["the lamp is old" in stop("lamp", [])[1] for _ in range(2)]
     check("ki639 cld: the user reads the same warning of a project check once", shown == [True, False], shown)
     whole = (tools / "stop_gate.py").read_text(encoding="utf-8")
-    for name, old, new, wrong in (("ki638", "return (None, []) if waits or small", "return (None, []) if small", lambda: stop("bg3", edit + test)[0]),
+    for name, old, new, wrong in (("ki638", "(did, files, waits)", "(did, files, None)", lambda: stop("bg3", edit + test)[0]),
                                   ("ki639", "if mark not in heard]", "]", lambda: "the lamp is old" in [stop("lamp2", []) for _ in range(2)][1][1])):
         (tools / "stop_gate.py").write_text(whole.replace(old, new), encoding="utf-8")
         check(f"{name} cld mutant killed", whole.count(old) == 1 and wrong())
+    source, hook = (HERE / "hook_json.py").read_text(encoding="utf-8"), type(sys)("hook638")
+    hook.__file__, old = str(HERE / "hook_json.py"), "if line not in his)"
+    exec(compile(source.replace(old, ")"), hook.__file__, "exec"), hook.__dict__)
+    woken = hook.stop_answer({"session_id": "bg4", "cwd": str(repo)}, str(tools / "stop_gate.py"), [f"STOP_GATE: RUNNING {line}"])
+    check("ki638 cld mutant killed: Claude is woken by the line", source.count(old) == 1 and line in woken.get("hookSpecificOutput", {}).get("additionalContext", ""), woken)
 
 
 def test_ki_405_stop_reminder_now(tmp):
