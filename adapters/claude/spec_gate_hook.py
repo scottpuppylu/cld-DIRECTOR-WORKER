@@ -1244,8 +1244,35 @@ def main(argv=None):
     except Exception as error:  # noqa: BLE001 - any error blocks a call that is not a read
         if off_already(argv, call):
             return 0  # 5.1.0 KI-286: the user switched the gate off; its own error is no reason to stop the work
+        if mends(call, argv):
+            return 0
+        folder, tools = HERE.as_posix(), pathlib.Path((argv_values(argv, "--tools") or [HERE.parent.parent / "tools"])[-1]).as_posix()
         return blocked(f"hook error: {type(error).__name__}: {str(error)[:300]}",
-                       ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下；跑 `hooks.py check` 找原因。"])
+                       ["spec_gate_hook 本身出錯，非讀取的呼叫先擋下。這三件照樣能做，指令要單獨一行：",
+                        f'找原因：python -I -X utf8 "{folder}/hooks.py" check',
+                        f'換回好的檔：python -I -X utf8 "{tools}/safe_hook_guard.py" --restore',
+                        "存進度：改 DIRECTOR 裡的 RESUME_STATE.md"])
+
+
+MEND = re.compile(r"""\s*python(?:3|\.exe)?(?: -[IBu]| -X utf8)*\s+(?:"([^"$`\n]+)"|'([^'\n]+)'|([\w./:~-]+)) ([\w -]+?)\s*""")
+
+
+def mends(call, argv):
+    """6.2.0 (KI-683): a gate that is broken stopped the command its own message named, the repair, and the saving of where the work is. They go on, as they do
+    while it works: this kit's own two programs, alone on the line, and RESUME_STATE*.md of this project. Only the standard library is used here."""
+    try:
+        tool, given = call.get("tool_name"), call.get("tool_input")
+        tools = pathlib.Path((argv_values(argv, "--tools") or [HERE.parent.parent / "tools"])[-1])
+        if tool in ("Write", "Edit"):
+            path, home = pathlib.Path(given["file_path"]), argv_values(argv, "--director")
+            return bool(home) and path.is_absolute() and re.fullmatch(r"RESUME_STATE[\w-]*\.md", path.name) is not None and key(path.parent) == key(home[-1]) and not path.is_symlink()
+        found = MEND.fullmatch(given["command"]) if tool in ("Bash", "PowerShell") else None
+        if not found:
+            return False
+        where = pathlib.Path(call.get("cwd") or ".") / (found[1] or found[2] or found[3])
+        return (key(where), found[4]) in ((key(HERE / "hooks.py"), "check"), (key(tools / "safe_hook_guard.py"), "--restore"))
+    except Exception:  # noqa: BLE001 - not known is not allowed
+        return False
 
 
 def off_already(argv, call=None):

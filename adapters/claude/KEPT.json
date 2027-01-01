@@ -1,19 +1,14 @@
 {
  "schema": "dw-kept/1",
- "about": "6.1.1+cld.10: where each thing 6.1.0+cld.9 offered went, when it is not simply still there. Check: python -I -X utf8 tools/regress_all.py --kept v6.1.0+cld.9",
- "from": "6.1.0+cld.9",
+ "about": "6.2.0+cld.11: where each thing 6.1.1+cld.10 offered went, when it is not simply still there. Check: python -I -X utf8 tools/regress_all.py --kept v6.1.1+cld.10",
+ "from": "6.1.1+cld.10",
  "rows": [
   {
    "kind": "check",
-   "name": "identity: VERSION is 6.1.0+cld.9",
-   "now": "identity: VERSION is 6.1.1+cld.10",
-   "because": "版號換了，每次發版都會換"
-  },
-  {
-   "kind": "check",
-   "name": "610 628 cld: held in time, with slow mail",
-   "now": "610 628 cld: held, and the mail was not looked at for it",
-   "because": "KI-634：看秒數，電腦忙時會紅；改看擋下之前有沒有去查信件，弄壞會紅"
+   "name": "identity: VERSION is 6.1.1+cld.10",
+   "now": "identity: VERSION is 6.2.0+cld.11",
+   "because": "標題帶版號，每次發版都跟著改"
   }
- ]
+ ],
+ "calls": []
 }

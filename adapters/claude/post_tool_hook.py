@@ -41,6 +41,7 @@ import sys
 
 MASKED_NOTE = ("audit_log: [MASKED:...] 只有顯示被遮，檔案沒變；要改那個檔，不要把 [MASKED:...] 寫進去，"  # 6.0.0
                "那一行真的要看，就用不含密鑰的方式讀（例如只看行號和欄位名）。")
+MASKED_AGAIN = "audit_log: [MASKED:...] 只有顯示被遮，不要寫進檔案。"  # 6.2.0: the whole text once in a conversation, and again after a compaction
 INJECT_MATCHER = re.compile(r"Read|WebFetch|WebSearch|Bash|PowerShell|Grep|mcp__.*")  # setup_project_settings.INJECT_MATCHER
 
 
@@ -179,10 +180,22 @@ def dispatch(a, raw):
             merged["updatedToolOutput"] = part["updatedToolOutput"]
     notes = [p["additionalContext"] for p in parts if isinstance(p.get("additionalContext"), str) and p["additionalContext"]]
     if "updatedToolOutput" in merged and "[MASKED:" in json.dumps(merged["updatedToolOutput"], ensure_ascii=False):
-        notes.insert(0, MASKED_NOTE)
+        notes.insert(0, masked_note(call, a.audit))
     if notes:
         merged["additionalContext"] = "\n\n".join(notes)
     return code, merged
+
+
+def masked_note(call, audit):
+    """6.2.0: the same long note came with every masked answer. Where it cannot be told what this conversation has, it is said whole."""
+    try:
+        guard = load(pathlib.Path(audit).with_name("hook_guard.py"), "hook_guard")
+        if guard.told_already(call, "masked"):
+            return MASKED_AGAIN
+        guard.now_told(call, "masked")
+    except Exception:  # noqa: BLE001 - see above
+        pass
+    return MASKED_NOTE
 
 
 def in_time(raw, work):

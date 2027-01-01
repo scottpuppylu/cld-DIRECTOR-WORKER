@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test of the Claude Code adapter (6.1.1+cld.10). Run from anywhere:
+"""Self-test of the Claude Code adapter (6.2.0+cld.11). Run from anywhere:
 
   python -I -X utf8 adapters/claude/selftest_claude.py [--keep] [--only NAME[,NAME]]
 
@@ -577,6 +577,18 @@ def test_gate(tmp):
             check(f"r6 P1-5 {label}: {name} -> {want}", code == want and "Traceback" not in err, f"{code} {err[-300:]}")
     code, _, err = gate("Write", {"file_path": str(repo / "app.py")}, cmd=broken)
     check("r6 P1-5: a hook error says so", "BLOCKED (hook error:" in err, err)
+    # 6.2.0 (KI-683): broken, it stopped the command its own message named, the repair and the saving of where the work is
+    here, kit = HERE.as_posix(), (tmp / "no-tools").as_posix()
+    check("683 broken: the message names three things that still go", f'"{here}/hooks.py" check' in err and f'"{kit}/safe_hook_guard.py" --restore' in err and "RESUME_STATE.md" in err, err)
+    for command, want in ((f'python -I -X utf8 "{here}/hooks.py" check', 0), (f'python -I -X utf8 "{kit}/safe_hook_guard.py" --restore', 0), (f"python {here}/hooks.py check", 0),
+                          (f'python -I -X utf8 "{here}/hooks.py" apply', 2), (f'python -I -X utf8 "{here}/hooks.py" check; rm -rf x', 2), (f'python -I -X utf8 "{here}/hooks.py" check > app.py', 2),
+                          (f'python -I -X utf8 "{here}/hooks.py" check\nrm x', 2), ("python hooks.py check", 2), (f'python -I -X utf8 "{here}/$(rm x)/hooks.py" check', 2),
+                          (f'python "{tmp.as_posix()}/safe_hook_guard.py" --restore', 2), (f'X=1 python "{here}/hooks.py" check', 2)):
+        code, _, err = gate("Bash", {"command": command}, cmd=broken)
+        check(f"683 broken: {command[-40:]!r} -> {want}", code == want, f"{command} {code} {err[:200]}")
+    for path, want in ((director / "RESUME_STATE.md", 0), (director / "RESUME_STATE_B.md", 0), (director / "director_work.json", 2), (repo / "RESUME_STATE.md", 2), (director / "x" / "RESUME_STATE.md", 2)):
+        code, _, err = gate("Write", {"file_path": str(path), "content": "x"}, cmd=broken)
+        check(f"683 broken: a write of {path.name} in {path.parent.name} -> {want}", code == want, err[:200])
     mut = tmp / "mutants"
     for label, swaps, call, wrong in (
             ("the read answer after the loads", [("    if isinstance(call, dict) and read_call(call, argv):\n"
@@ -3415,7 +3427,7 @@ def test_identity():
     first = next((l for l in heads if not (l.startswith("## 5.0.0 ") and "未發版" in l)), "")
     check("identity: VERSION is BASE_VERSION+cld.N (PEP 440 mark, B8a)", version.startswith(base + "+cld.")
           and version.split(".")[-1].isdigit(), f"{version} {base}")
-    check("identity: VERSION is 6.1.1+cld.10", version == "6.1.1+cld.10", version)
+    check("identity: VERSION is 6.2.0+cld.11", version == "6.2.0+cld.11", version)
     check("identity: the first released CHANGELOG heading is VERSION (a coming 5.0.0 未發版 section above it is "
           "allowed)", first.startswith(f"## {version} ") and heads.index(first) <= 1, heads[:2])
     section = log.split(first, 1)[1].split("\n## ", 1)[0]
@@ -4612,6 +4624,15 @@ def test_520_small_ones(tmp):
                         json.dumps(dict(call, tool_response={"stdout": text, "stderr": ""})))
         check(f"mask note: {label}", ("只有顯示被遮，檔案沒變" in answer(out).get("additionalContext", "")) == want
               and SECRET not in out, out)
+    talk, told = tmp / "sm-talk.jsonl", []
+    talk.write_text(json.dumps({"type": "user", "uuid": "u1", "message": {"role": "user", "content": "x"}}) + "\n", encoding="utf-8")
+    for step in range(3):
+        if step == 2:
+            talk.write_text(talk.read_text(encoding="utf-8") + json.dumps({"type": "system", "subtype": "compact_boundary"}, separators=(",", ":")) + "\n", encoding="utf-8")
+        _, out, _ = run([HERE / "post_tool_hook.py", "--audit", tools / "audit_log.py", "--log", log],
+                        json.dumps(dict(call, cwd=str(repo), transcript_path=str(talk), tool_response={"stdout": f"token {SECRET}", "stderr": ""})))
+        told.append("檔案沒變" in answer(out).get("additionalContext", "") if "只有顯示被遮" in out else None)
+    check("mask note: whole once in a conversation, then one short line, whole again after a compaction", told == [True, False, True], told)
 
 
 def test_c4v_a8_post_tool_hints(tmp):

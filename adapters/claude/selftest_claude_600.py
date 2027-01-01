@@ -1034,12 +1034,13 @@ def test_ki_449_cld_what_a_message_tells_to_run_runs(tmp):
                  "_runtime.py --check", f"_runtime.py --check {own}", "audit_log.py verify --log a.jsonl", "handoff.py export", "handoff.py verify --director DIRECTOR", "notices.py answer x1 --text 我處理",
                  "loop_guard.py scan --transcript a.jsonl", "loop_guard.py scan --json --out DIRECTOR/evidence/loops.json", "loop_guard.py scan --out DIRECTOR/loops.json", "pack_check.py check review/pack", "poll_hint.py report --log a.jsonl",
                  "round_check.py --across DIRECTOR", "safety_gate.py --lock-tests tests/a.py", "safety_gate.py --plan-hash PLAN.md --order DIRECTOR/orders/WO-1.md",
-                 "transcript_audit.py blind --pack p --transcript a.jsonl", "have_it.py told", 'dw.py have "a login page"', "dw.py list", "dw.py list --repo . --all",
+                 "transcript_audit.py blind --pack p --transcript a.jsonl", "have_it.py told", 'dw.py have "a login page"', "dw.py list", "dw.py list --repo . --all", "dw.py start", "dw.py start --repo .", "safe_hook_guard.py --restore",  # 6.2.0 KI-682: its own start and repair line
+                
                  'rule_hints.py approve --action "npm publish" --message m1'):
         check(f"ki449: runs before the brief: {rest[:90]}", why(t + rest) == (None, None), why(t + rest))
     foreign, inner = (other / "DIRECTOR" / "director_work.json").as_posix(), "DIRECTOR/orders/director_work.json"
     for what, rest in (("dw.py runs the project's checks", "dw.py done DIRECTOR/reports/r.md DIRECTOR/orders/WO-1.md"), ("the same before a test", "dw.py pretest"), ("dw.py with a config it is given", "dw.py list --config x.json"),
-                       ("dw.py in another project", f'dw.py list --repo "{other.as_posix()}"'), ("dw.py writes a record of its own", "dw.py list --record app.py"),
+                       ("dw.py in another project", f'dw.py list --repo "{other.as_posix()}"'), ("dw.py writes a record of its own", "dw.py list --record app.py"), ("the start with a record", "dw.py start r.md WO-1.md --record app.py"), ("the start in another project", f'dw.py start --repo "{other.as_posix()}"'),
                        ("an approval in Claude's own words", "rule_hints.py approve --action x --words ok --scope once --source chat"), ("an approval from another record", "rule_hints.py approve --action x --message m1 --transcript a.jsonl"),
                        ("an approval kept elsewhere", f'rule_hints.py approve --action x --message m1 --state-dir "{other.as_posix()}"'), ("rule_hints.py as a hook", "rule_hints.py event Stop"),
                        ("another project's config", f'{wake} --config "{foreign}"'), ("the same, shortened", f'{wake} --conf="{foreign}"'), ("a config written beside the orders", f"{wake} --config {inner}"),
