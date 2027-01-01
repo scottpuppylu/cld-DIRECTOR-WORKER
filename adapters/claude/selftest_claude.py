@@ -4370,6 +4370,8 @@ def test_ki_405_stop_reminder_now(tmp):
     # the real stop_gate.py: its own text is in the box too; told once, not twice
     cfg = repo / "DIRECTOR" / "director_work.json"
     cfg.write_text(json.dumps(CLD_CONFIG, ensure_ascii=False), encoding="utf-8")
+    # 6.2.0: the words of a message stop nothing; work somebody was given, past its date, does
+    (repo / "DIRECTOR" / "RESUME_STATE.md").write_text("# state\n\n## TODO\n- [ ] the report owner=WO-1 due=2020-01-01\n", encoding="utf-8")
     raw = json.dumps({"session_id": "s-real", "cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": True,
                       "last_assistant_message": "All done."})
     code, out, err = run([wrap, "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", cfg], raw, cwd=repo)
@@ -4385,7 +4387,7 @@ def test_ki_405_stop_reminder_now(tmp):
         code, out, err = run([wrap, "--event", "Stop", tools / "stop_gate.py", "--hook", "stop", "--config", cfg], call, cwd=repo)
         return model_sees("Stop", code, out)
     blocked, again, later = real("s-twice", False), real("s-twice", True), next_tool_call("s-twice")
-    check("ki486: what the block said is not said a second time after the next stop", "N13:" in blocked and not again and "N13:" not in later and "N13:" in first,
+    check("ki486: what the block said is not said a second time after the next stop", "N16:" in blocked and not again and "N16:" not in later and "N16:" in first,
           (blocked, again, later))
 
     for label, swaps, wakes in (
