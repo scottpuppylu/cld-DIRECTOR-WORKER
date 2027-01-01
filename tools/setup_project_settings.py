@@ -830,12 +830,13 @@ def cld_works(want, status, director):
             gate = dict(runtime.get("stop_gate") or {}, state_dir="state", todo_file="TODO.md", todo_json=None,
                         wake_file="TODO.md", dispatch_log=None, done_needs_output=True, done_claim=None)
             (tmp / "stop.json").write_text(json.dumps(dict(data, runtime=dict(runtime, stop_gate=gate))), encoding="utf-8")
+            (tmp / "TODO.md").write_text("## TODO\n- [ ] setup test owner=setup due=2026-01-01\n", encoding="utf-8")  # 6.2.0: a fact, no words: one thing is not done
             stop = {"hook_event_name": "Stop", "session_id": "dw-setup-test", "stop_hook_active": False,
-                    "last_assistant_message": "All done."}
+                    "last_assistant_message": "See above."}
             swap = {"swap": ("--config", str(tmp / "stop.json"))}
             checks.append(("stop_block", want["stop_gate"], stop, swap, "2(json)"))
             checks.append(("stop_again", want["stop_gate"], dict(stop, stop_hook_active=True,
-                           last_assistant_message="Finished."), swap, "0(json)"))
+                           last_assistant_message="See below."), swap, "0(json)"))
         if "round_guard" in want:
             # a copy of the config in two temp folders: one RESUME_STATE at round 2, one at round 4 with no study
             command = shlex.split(want["round_guard"]["hooks"][0]["command"])
